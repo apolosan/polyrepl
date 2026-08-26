@@ -1,7 +1,9 @@
 // RF-10/RF-11/RF-12/RNF-07: toggle de tools built-in do pi via comando /luarepl.
-// SEM estado em closure: modo deriva sempre de getActiveTools+getAllTools
-// (idempotente e à prova de /reload). COMANDO ≠ TOOL `luarepl`.
+// RF-28/RF-29/RF-30: domínio adicional `extensions` (tools de outras extensions/MCP),
+// delegado a extension-toggle.ts. SEM estado em closure: modo deriva sempre de
+// getActiveTools+getAllTools (idempotente e à prova de /reload). COMANDO ≠ TOOL `luarepl`.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { handleExtensionSubcommand } from "./extension-toggle.js";
 
 export interface BuiltinToggleApi {
   getActiveTools(): string[];
@@ -56,20 +58,32 @@ export function activateBuiltins(api: BuiltinToggleApi): ToggleResult {
 }
 
 const USAGE =
-  "uso: /luarepl builtin activate|deactivate (ativa/restaura ou desativa as tools built-in do pi)";
+  "uso: /luarepl builtin activate|deactivate | /luarepl extensions activate|deactivate";
 
 /** Registra o comando /luarepl (COMANDO — não confundir com a tool `luarepl`). */
-export function registerBuiltinToggleCommand(
-  api: Pick<ExtensionAPI, "registerCommand"> & BuiltinToggleApi,
-): void {
+export function registerBuiltinToggleCommand(api: ExtensionAPI): void {
   api.registerCommand("luarepl", {
     description:
-      "Controla tools built-in do pi: '/luarepl builtin deactivate' deixa somente luarepl (+extensions/MCP); 'activate' restaura.",
+      "Controla tools do pi: '/luarepl builtin deactivate|activate' (tools built-in) ou '/luarepl extensions deactivate|activate' (tools de OUTRAS extensions/MCP; a tool luarepl é preservada).",
     handler: async (args, ctx) => {
       const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
       const notify = (msg: string, level?: string): void => {
         (ctx as { ui?: { notify(m: string, l?: string): void } } | undefined)?.ui?.notify(msg, level);
       };
+      // RF-28/29/30: domínio "extensions" roteado para extension-toggle.
+      if (parts[0] === "extensions") {
+        try {
+          // dominio ja filtrado acima; ?? cobre o tipo (null so ocorre fora de "extensions")
+          const extResult = handleExtensionSubcommand(parts, api) ?? {
+            changed: false,
+            message: "uso: /luarepl extensions activate|deactivate",
+          };
+          notify(extResult.message, extResult.changed ? "info" : "warning");
+        } catch (e) {
+          notify((e as Error).message, "warning");
+        }
+        return;
+      }
       if (parts[0] !== "builtin" || (parts[1] !== "activate" && parts[1] !== "deactivate")) {
         notify(USAGE, "warning");
         return;
