@@ -1,0 +1,13 @@
+# build & deps
+dist/
+node_modules/
+coverage/
+*.tsbuildinfo
+data/
+
+# TODOS os diretórios ocultos (.pi/, .agent/, .vector-memory/, ...)
+.*/
+
+# documentos vivos do agente/diretrizes (não versionar)
+AGENTS.md
+tests/REQUIREMENTS.md

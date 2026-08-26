@@ -1,0 +1,42 @@
+{
+  "name": "luarepl",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "pi extension: exclusive Lua REPL execution environment (RLM) with persistent agent state, print-gating and episodic memory",
+  "keywords": ["pi-package", "pi-extension", "lua", "repl", "rlm"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "tsc --noEmit",
+    "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\""
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.32.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "typescript": "^5.4.0",
+    "vitest": "^2.1.9"
+  },
+  "pi": {
+    "extensions": ["./dist/index.js"]
+  }
+}
