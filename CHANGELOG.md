@@ -2,6 +2,16 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer 2.0.0](https://semver.org/).
 
+## [0.4.1] — 2026-08-27
+
+### Fixed
+- **TUI whole-frame collapse (RF-59)**: ctrl+o left the luarepl result frame tall
+  (per-section truncation kept all six envelope sections). `buildCollapsedPreview` now
+  emits a compact few-line summary (env, state keys, INPUT/OUTPUT line counts, DUMP
+  status, expand hint) so the entire frame collapses like every other pi tool. Expanded
+  view and [INPUT] Lua syntax highlighting are unchanged; the full envelope still ships
+  to the model context.
+
 ## [0.3.0] — 2026-08-26
 
 ### Added (MINOR)

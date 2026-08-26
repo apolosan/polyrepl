@@ -9,31 +9,31 @@
 // Previous versions wrapped [OUTPUT] in a Lua long comment (--[[ ... ]]).
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
-
 export interface EnvelopeInput {
   env: { lua: string; rep: string; luarepl: string };
   stateKeys: string[];
   agentVersion: number;
   input: string;
   output: string;
+  /** RF-66: optional one-shot helper catalog text rendered between [ENV] and [STATE]. */
+  helpers?: string;
+  /** Optional execution reflection (P4E-style [REFLECTION] section). */
+  reflection?: string;
   dump:
     | { ok: true; path: string; bytes: number; keyCount: number }
     | { ok: false; reason: string };
 }
-
 export interface EnvelopeSection {
   /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "STATE" | "INPUT" | "OUTPUT" | "DUMP" | "END";
+  label: "ENV" | "HELPERS" | "STATE" | "INPUT" | "OUTPUT" | "REFLECTION" | "DUMP" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
   lang?: string;
 }
-
 const FENCE_LUA = "\x60\x60\x60lua";
 const FENCE_TEXT = "\x60\x60\x60text";
 const FENCE_CLOSE = "\x60\x60\x60";
-
 /**
  * Build a Markdown-flavoured envelope as a sequence of sections.
  *
@@ -44,7 +44,6 @@ const FENCE_CLOSE = "\x60\x60\x60";
 export function buildEnvelope(input: EnvelopeInput): string {
   return buildEnvelopeSections(input).map(renderSection).join("\n\n");
 }
-
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
 export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   const keys =
@@ -56,21 +55,87 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   const dumpBody = input.dump.ok
     ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
     : `ERROR ${input.dump.reason}`;
-
-  return [
+  const sections: EnvelopeSection[] = [
     { label: "ENV", body: envBody, lang: "text" },
+  ];
+  if (input.helpers !== undefined) {
+    sections.push({
+      label: "HELPERS",
+      body: input.helpers || "(helpers catalog unavailable)",
+      lang: "text",
+    });
+  }
+  sections.push(
     { label: "STATE", body: stateBody, lang: "text" },
     { label: "INPUT", body: input.input, lang: "lua" },
     { label: "OUTPUT", body: input.output, lang: "text" },
-    { label: "DUMP", body: dumpBody, lang: "text" },
+    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: input.reflection, lang: "text" as const }] : []),
+        { label: "DUMP", body: dumpBody, lang: "text" },
     { label: "END", body: "", lang: undefined },
-  ];
+  );
+  return sections;
 }
-
 /** Render one section to its Markdown fragment (header + fenced body when present). */
 function renderSection(section: EnvelopeSection): string {
   const header = `## [${section.label}]`;
   if (!section.body) return header;
   const fence = section.lang === "lua" ? FENCE_LUA : FENCE_TEXT;
   return `${header}\n${fence}\n${section.body}\n${FENCE_CLOSE}`;
+}
+/**
+ * RF-59: collapsed TUI frame — a compact whole-frame summary of an envelope.
+ *
+ * Collapsing the luarepl tool result must shrink the ENTIRE frame to a few
+ * lines (same as other pi tools), not merely truncate section bodies. The
+ * summary surfaces one line per dimension: environment ([ENV] body),
+ * AGENT_STATE (key count + AGENT_VERSION), [INPUT]/[OUTPUT] line counts,
+ * [DUMP] status, and an expand hint. Display-only helper — the full envelope
+ * stays in content/details and in the model context (never altered here).
+ */
+const SECTION_MARKER = /^##\s*(\[[A-Z]+\])/;
+const FENCE = "```";
+interface ParsedSection {
+  label: string;
+  body: string[];
+}
+function parseEnvelopeSections(envelope: string): ParsedSection[] {
+  const sections: ParsedSection[] = [];
+  let cur: ParsedSection | undefined;
+  for (const line of envelope.split("\n")) {
+    const m = line.match(SECTION_MARKER);
+    if (m) {
+      cur = { label: m[1]!, body: [] };
+      sections.push(cur);
+    } else if (cur) {
+      cur.body.push(line);
+    }
+  }
+  return sections;
+}
+/** Body lines of a section, excluding fence lines and blank padding. */
+function sectionBody(sections: ParsedSection[], label: string): string[] {
+  const sec = sections.find((s) => s.label === `[${label}]`);
+  if (!sec) return [];
+  return sec.body.filter((l) => l.trim().length > 0 && !l.startsWith(FENCE));
+}
+export function buildCollapsedPreview(envelope: string): string {
+  const sections = parseEnvelopeSections(envelope);
+  if (sections.length === 0) return envelope;
+  const envLine = sectionBody(sections, "ENV")[0] ?? "";
+  const stateBody = sectionBody(sections, "STATE")[0] ?? "";
+  const stateMatch = stateBody.match(/\((\d+) entries, AGENT_VERSION=(\d+)\)/);
+  const stateSummary = stateMatch
+    ? `${stateMatch[1]} keys (AGENT_VERSION=${stateMatch[2]})`
+    : stateBody;
+  const inputLines = sectionBody(sections, "INPUT").length;
+  const outputLines = sectionBody(sections, "OUTPUT").length;
+  const reflectionLines = sectionBody(sections, "REFLECTION").length;
+  const dumpBody = sectionBody(sections, "DUMP")[0] ?? "";
+  const dumpSummary = dumpBody.startsWith("path=") ? "ok" : dumpBody || "unknown";
+  return [
+    "## [LUAREPL]",
+    envLine,
+    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · DUMP: ${dumpSummary}`,
+    "_ctrl+o to expand — full envelope preserved in model context_",
+  ].join("\n");
 }

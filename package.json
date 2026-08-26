@@ -1,6 +1,6 @@
 {
   "name": "luarepl",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "pi extension: exclusive Lua REPL execution environment (RLM) with persistent agent state, print-gating and episodic memory",
   "keywords": ["pi-package", "pi-extension", "lua", "repl", "rlm"],
@@ -14,7 +14,7 @@
   },
   "files": ["dist", "README.md", "LICENSE"],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

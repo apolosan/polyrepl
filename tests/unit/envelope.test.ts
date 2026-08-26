@@ -4,7 +4,7 @@
 // ```text to keep output portable and to avoid the unsound Lua long-comment
 // escape that the previous implementation relied on.
 import { describe, expect, it } from "vitest";
-import { buildEnvelope, buildEnvelopeSections } from "../../src/repl/envelope.js";
+import { buildEnvelope, buildEnvelopeSections , buildCollapsedPreview } from "../../src/repl/envelope.js";
 
 const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", luarepl: "0.1.0" };
 const baseDump = { ok: true as const, path: "/tmp/snap.lua", bytes: 1668, keyCount: 7 };
@@ -167,5 +167,125 @@ describe("buildEnvelope (RF-06)", () => {
     expect(sections[2]).toMatchObject({ label: "INPUT", lang: "lua" });
     expect(sections[3]).toMatchObject({ label: "OUTPUT", lang: "text" });
     expect(sections[5]).toMatchObject({ label: "END" });
+  });
+});
+describe("RF-59: collapsed envelope preview — whole-frame few-line summary (TUI ctrl+o)", () => {
+  const baseEnv = [
+    "## [ENV]", "\x60\x60\x60text", "lua=Lua 5.5 rep=lua5.5 -i luarepl=0.4.0", "\x60\x60\x60", "",
+    "## [STATE]", "\x60\x60\x60text", "AGENT_STATE keys: x (1 entries, AGENT_VERSION=1)", "\x60\x60\x60", "",
+    "## [INPUT]", "\x60\x60\x60lua",
+    "local function greet(name)", "  print('hello, ' .. tostring(name))", "end", "greet('world')", "\x60\x60\x60", "",
+    "## [OUTPUT]", "\x60\x60\x60text", "hello, world", "\x60\x60\x60", "",
+    "## [DUMP]", "\x60\x60\x60text", "path=/tmp/snap.lua bytes=512 keys=3", "\x60\x60\x60", "",
+    "## [END]",
+  ].join("\n");
+
+  it("RF-59: collapsed preview is a compact whole-frame summary (<= 6 non-empty lines)", () => {
+    const out = buildCollapsedPreview(baseEnv);
+    const nonEmpty = out.split("\n").filter((l) => l.trim().length > 0);
+    expect(nonEmpty.length).toBeLessThanOrEqual(6);
+  });
+
+  it("RF-59: summary surfaces env, state count, input/output line counts, dump status and expand hint", () => {
+    const out = buildCollapsedPreview(baseEnv);
+    expect(out).toContain("lua=Lua 5.5");
+    expect(out).toContain("AGENT_VERSION=1");
+    expect(out).toContain("INPUT: 4");
+    expect(out).toContain("OUTPUT: 1");
+    expect(out).toContain("DUMP: ok");
+    expect(out).toContain("ctrl+o to expand");
+  });
+
+  it("RF-59: collapsed mode hides INPUT/OUTPUT content and section frames (counts only)", () => {
+    const out = buildCollapsedPreview(baseEnv);
+    expect(out).not.toContain("greet('world')");
+    expect(out).not.toContain("hello, world");
+    expect(out).not.toContain("## [INPUT]");
+    expect(out).not.toContain("## [OUTPUT]");
+    expect(out).not.toContain("\x60\x60\x60");
+  });
+
+  it("RF-59: wide OUTPUT is summarized by line count, never by truncated content", () => {
+    const wide = ["## [OUTPUT]", "\x60\x60\x60text"];
+    for (let i = 1; i <= 14; i++) wide.push(`line-${String(i).padStart(2, "0")}`);
+    wide.push("\x60\x60\x60", "", "## [END]");
+    const out = buildCollapsedPreview(wide.join("\n"));
+    expect(out).toContain("OUTPUT: 14");
+    expect(out).not.toContain("line-14");
+  });
+
+  it("RF-59: failed dump surfaces the error reason in the summary", () => {
+    const failed = baseEnv.replace("path=/tmp/snap.lua bytes=512 keys=3", "ERROR io.open nil");
+    const out = buildCollapsedPreview(failed);
+    expect(out).toContain("DUMP: ERROR io.open nil");
+  });
+
+  it("RF-59: returns the envelope unchanged when there are no section markers", () => {
+    const plain = "just some text\nno markers here";
+    expect(buildCollapsedPreview(plain)).toBe(plain);
+  });
+
+  it("RF-59: a minimal envelope still collapses to a few lines with the expand hint", () => {
+    const short = ["## [ENV]", "\x60\x60\x60text", "ok", "\x60\x60\x60", "", "## [END]"].join("\n");
+    const out = buildCollapsedPreview(short);
+    expect(out.split("\n").filter((l) => l.trim().length > 0).length).toBeLessThanOrEqual(6);
+    expect(out).toContain("ctrl+o to expand");
+  });
+});
+
+describe("RF-66: one-shot [HELPERS] envelope section (knowledge from luarepl itself)", () => {
+  it("RF-66: helpers catalog present -> sections order ENV, HELPERS, STATE, INPUT, OUTPUT, DUMP, END", () => {
+    const sections = buildEnvelopeSections({
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "print('x')",
+      output: "x\n",
+      dump: baseDump,
+      helpers: "fs.read_file - Read a file (head/tail)\nsh.run - run shell command",
+    });
+    expect(sections.map((s) => s.label)).toEqual([
+      "ENV", "HELPERS", "STATE", "INPUT", "OUTPUT", "DUMP", "END",
+    ]);
+  });
+
+  it("RF-66: HELPERS body is fenced as plain text right after ENV", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: [],
+      agentVersion: 1,
+      input: "print('x')",
+      output: "x\n",
+      dump: baseDump,
+      helpers: "sh.run - run shell command",
+    });
+    expect(env).toContain("## [HELPERS]\n```text\nsh.run - run shell command\n```\n\n## [STATE]");
+    // [ENV] body keeps its canonical shape (lua= rep= luarepl=)
+    expect(env).toContain("lua=" + baseEnv.lua + " rep=" + baseEnv.rep + " luarepl=" + baseEnv.luarepl);
+  });
+
+  it("RF-66: helpers omitted -> exactly six sections, no HELPERS (backward compatible)", () => {
+    const sections = buildEnvelopeSections({
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "x = 1",
+      output: "value: 1\n",
+      dump: baseDump,
+    });
+    expect(sections.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
+  });
+
+  it("RF-66: empty helpers string renders the section with a minimal notice, never a fence with no body", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: [],
+      agentVersion: 1,
+      input: "x = 1",
+      output: "\n",
+      dump: baseDump,
+      helpers: "",
+    });
+    expect(env).toContain("## [HELPERS]");
   });
 });

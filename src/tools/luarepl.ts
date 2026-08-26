@@ -16,29 +16,38 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { buildEnvelope } from "../repl/envelope.js";
+import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
+import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
 import { createHostRegistryBackend } from "../rlm/backend.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { buildToolText, type TruncationShape } from "./format.js";
-
-export const LUAREPL_VERSION = "0.3.0";
-
+export const LUAREPL_VERSION = "0.4.0";
 const sessions = new Map<string, LuaReplSession>();
-
+// RF-67: one-shot [HELPERS] gate — armed on extension load (first interaction
+// of a session) and re-armed by index.ts on session_start / session_compact.
+let helpersSectionVisible = true;
+/** RF-67: re-arm the one-shot [HELPERS] section (session boundary events). */
+export function setHelpersSectionVisible(visible: boolean): void {
+  helpersSectionVisible = visible;
+}
+/** RF-67: consume the gate — true only for the first interaction after arming. */
+export function consumeHelpersSection(): boolean {
+  const visible = helpersSectionVisible;
+  helpersSectionVisible = false;
+  return visible;
+}
 /** RF-12: guard injected by the factory — applies `deactivate` on every turn (usage invariant). */
 let builtinGuard: (() => void) | null = null;
 export function setBuiltinGuard(fn: () => void): void {
   builtinGuard = fn;
 }
-
 /** Tests: clear singletons (kill any live subprocesses) between tmpdirs. */
 export function resetSessionsForTests(): void {
   for (const s of sessions.values()) s.kill();
   sessions.clear();
 }
-
 async function getSession(projectRoot: string): Promise<LuaReplSession> {
   let session = sessions.get(projectRoot);
   if (!session) {
@@ -48,7 +57,6 @@ async function getSession(projectRoot: string): Promise<LuaReplSession> {
   }
   return session;
 }
-
 interface LuareplDetails {
   status?: "ok" | "error";
   returns?: string[];
@@ -59,7 +67,6 @@ interface LuareplDetails {
   /** Full envelope kept verbatim for the renderer — never truncated here. */
   envelope?: string;
 }
-
 export const luareplTool = {
   name: "luarepl",
   label: "Lua REPL",
@@ -67,12 +74,16 @@ export const luareplTool = {
     "Exclusive action execution environment: persistent Lua REPL (RLM). " +
     "Context-as-variable: data lives in Lua variables (AGENT_STATE is the root for state between turns); " +
     "only what the script prints (print/io.write) or returns enters the context window. " +
-    "File I/O via io.open/os.execute inside the REPL. Limits: configurable timeout, output truncated at 50KB / 2000 lines.",
+    "Prefer the bundled helper packs for file I/O and shell work — fs.read_file/fs.write_file/fs.ls, sh.run — they are token-cheap; raw io.open/os.execute or any other Lua stdlib remain available when no helper fits (nothing is locked). " +
+    "Limits: configurable timeout, output truncated at 50KB / 2000 lines. " +
+    "Ships a pre-built helper library (pure-Lua packs: fs, sh, json, web, mcp, text, state, time, path, vcs, proc) — run helpers.list() / helpers.help('<name>') to discover. " +
+    "MCP tools (vector-memory, design-patterns, codebase-state-manager, taskmanager, sequential-thinking, ripgrep) are invoked directly from pi — luarepl is not required for them.",
   promptSnippet: "Execute Lua code in a persistent REPL (exclusive action environment)",
   promptGuidelines: [
     "Use luarepl for EVERY action on the system (file read/write/edit/search/execution/build/tests/git) — it replaces granular tools.",
     "Use luarepl state rules: keep data in Lua variables (AGENT_STATE persists across turns); print only what you need to see.",
     "Use luarepl for inspection discipline: check metadata first (#t, type(t), sliced previews), never dump raw data.",
+    "Within luarepl, PREFER helpers over raw stdlib: fs.read_file(path,{head})/fs.write_file/fs.ls, sh.run(cmd), json.encode/decode, web.fetch, mcp.call, state.get/set, text.peek — helpers return (value, err), never throw; raw io.open/os.execute only when no helper matches. Discover BEFORE scripting: helpers.list(), helpers.help('<name>') (params+contract), helpers.search('<kw>').",
   ],
   parameters: Type.Object({
     code: Type.String({
@@ -98,8 +109,17 @@ export const luareplTool = {
     builtinGuard?.();
     const timeoutMs = params.timeout_ms ?? 60_000;
     const t0 = Date.now();
-
     const session = await getSession(projectRoot);
+    // RF-66/RF-67: catalog text comes from the Lua helper registry itself
+    let helpersCatalog: string | undefined;
+    const prevStateKeys: string[] = []; // captured before execution for reflection diff
+    if (consumeHelpersSection()) {
+      try {
+        helpersCatalog = await session.getHelpersCatalog();
+      } catch {
+        helpersCatalog = undefined;
+      }
+    }
     // M1 / RF-13: route the turn through the host-call bridge when RLM is available
     let rlm: Rlm | null = null;
     if (process.env.LUAREPL_RLM !== "0" && ctx?.modelRegistry && ctx?.model) {
@@ -152,6 +172,20 @@ export const luareplTool = {
       agentVersion: session.agentVersion,
       input: params.code,
       output: buildToolText(result, null),
+      helpers: helpersCatalog,
+      reflection: formatReflection(generateReflection({
+        input: params.code,
+        output: buildToolText(result, null),
+        ok: result.ok,
+        ...(result.ok ? {} : { error: result.error }),
+        stateKeys: dump.ok ? ((dump.keys as string[]) ?? []) : [],
+        prevStateKeys,
+        durationMs,
+        scriptBytes: Buffer.byteLength(params.code),
+        outputBytes: Buffer.byteLength(result.output),
+        truncated: false,
+        dumpOk: !!(dump as { ok?: boolean }).ok,
+      })),
       dump: dump.ok
         ? { ok: true, path: dump.path as string, bytes: dump.bytes as number, keyCount: dump.keyCount as number }
         : { ok: false, reason: dump.reason as string },
@@ -189,26 +223,42 @@ export const luareplTool = {
       },
     };
   },
-
   /**
    * Custom TUI rendering for the tool result. Renders the envelope as a
    * Markdown document so the `[INPUT]` ```lua fence is syntax-highlighted
    * (via `cli-highlight`). Falls back to the truncated content text when the
    * envelope is missing in details.
    */
-  renderResult(result: AgentToolResult<LuareplDetails>, _options: ToolRenderResultOptions, theme: Theme): Component {
+  renderResult(result: AgentToolResult<LuareplDetails>, options: ToolRenderResultOptions | undefined, theme: Theme): Component {
     const envelope = (result.details as LuareplDetails | undefined)?.envelope
       ?? result.content.find((c) => c.type === "text")?.text
       ?? "";
-    return new Markdown(envelope, 1, 0, getMarkdownTheme(), undefined, { renderLatex: false });
+        // RF-45: custom renderers must honor ToolRenderResultOptions.expanded —
+    // pi only collapses output through the fallback text renderer otherwise.
+    // Collapsed is display-only: the full envelope still ships to the model.
+    // RF-48: size-based default — large envelopes collapse even when the
+    // toggle option is absent (pi 0.84.x passes expanded; older builds may not).
+    const COLLAPSE_MIN_LINES = 25;
+    const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
+    return new Markdown(
+      expanded ? envelope : buildCollapsedPreview(envelope),
+      1,
+      0,
+      getMarkdownTheme(),
+      undefined,
+      { renderLatex: false },
+    );
   },
-
   /**
    * Custom TUI rendering for the in-flight call: shows the script as Lua code
    * so the user sees what is being executed with proper highlighting.
    */
   renderCall(args: { code?: string }, _theme: Theme): Component {
+    // RF-31: renderCall emits a brief summary only — the raw script body
+    // is rendered (with the [INPUT] tag + Lua syntax highlight) by renderResult
+    // via buildEnvelope. Echoing the body here duplicates it in the TUI.
     const code = typeof args?.code === "string" ? args.code : "";
-    return new Text(code, 0, 0);
+    const bytes = Buffer.byteLength(code, "utf8");
+    return new Text(`lua script (${bytes} bytes)`, 0, 0);
   },
 };

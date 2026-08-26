@@ -1,186 +1,186 @@
-# luarepl — Relatório de Análise: RLM, Otimização e Melhorias Futuras
+# luarepl — Analysis Report: RLM, Optimization, and Future Improvements
 
-> **Versão do projeto analisado**: luarepl v0.2.0 (M0 atingido em 2026-08-26)
-> **Runtime**: interpretador Lua puro em modo `-i` (`lua5.5 -i`), sem `rep.lua`
-> **Escopo**: fundação M0 concluída (45/45 testes verdes, smoke real verde);
-> este relatório avalia (1) o que já é "RLM" por design, (2) o que ainda falta
-> para fechar o paradigma do paper, (3) quais técnicas adicionais adotar.
+> **Project version analyzed**: luarepl v0.2.0 (M0 reached on 2026-08-26)
+> **Runtime**: pure Lua interpreter in `-i` mode (`lua5.5 -i`), without `rep.lua`
+> **Scope**: M0 foundation complete (45/45 tests green, real smoke green);
+> this report evaluates (1) what is already "RLM" by design, (2) what is still
+> missing to close the paper's paradigm, (3) which additional techniques to adopt.
 
 ---
 
 ## 1. TL;DR
 
-- **luarepl NÃO está otimizado nem é "melhor que agente tradicional" ainda.**
-  M0 entrega a **fundação** que viabiliza RLM (REPL persistente, contexto
-  como variável `AGENT_STATE`, print-gating, snapshot/restore, journal,
-  envelope auditável). Falta o **núcleo** do RLM: chamadas recursivas de
-  sub-LLM (Programmatic Tool-Calling) sobre fatias do contexto.
-- **Vs agente tradicional**: já vence em 3 eixos — (a) zero context rot nas
-  variáveis Lua, (b) estado persistente entre turnos, (c) truncamento
-  determinístico com trilha em disco. Perde em (d) capacidade real de
-  decomposição programática sobre contexto longo (paper RLM mostra
-  >114% ganho no OOLONG).
-- **Prioridades (M1→M4)**: sub-LLM PTC → chunking/strategies → memory tiers
-  completos (semantic + codebase) → compaction + structured notes.
+- **luarepl is NOT yet optimized nor "better than a traditional agent".**
+  M0 delivers the **foundation** that makes RLM viable (persistent REPL,
+  context-as-variable `AGENT_STATE`, print-gating, snapshot/restore, journal,
+  auditable envelope). The **core** of RLM is missing: recursive sub-LLM
+  calls (Programmatic Tool-Calling) over slices of context.
+- **Vs traditional agent**: already wins on 3 axes — (a) zero context rot in
+  Lua variables, (b) persistent state across turns, (c) deterministic
+  truncation with disk trail. Loses on (d) real programmatic decomposition
+  capacity over long context (RLM paper shows >114% gain on OOLONG).
+- **Priorities (M1→M4)**: sub-LLM PTC → chunking/strategies → complete memory
+  tiers (semantic + codebase) → compaction + structured notes.
 
 ---
 
-## 2. O que é RLM e como o luarepl se enquadra
+## 2. What is RLM and how luarepl fits
 
-### 2.1 Definição canônica (Zhang et al., 2026 — arXiv:2512.24601)
+### 2.1 Canonical definition (Zhang et al., 2026 — arXiv:2512.24601)
 
 > "Recursive Language Models (RLMs) are a task-agnostic inference paradigm for
 > language models to handle near-infinite length contexts by enabling the LM
 > to programmatically examine, decompose, and recursively call itself over its
 > input."
 
-Dois design choices irredutíveis:
+Two irreducible design choices:
 
-1. **Contexto como variável** em ambiente REPL (Python notebook no paper;
-   Lua REPL puro no luarepl). O root LM nunca vê o contexto inteiro — só
-   faz `peek`, `grep`, `partition`, `map` sobre ele.
-2. **Sub-LM calls como funções em código** (Programmatic Tool-Calling).
-   O root LM escreve código que invoca sub-LMs sobre fatias; resultados
-   voltam como valores no REPL.
+1. **Context-as-variable** in a REPL environment (Python notebook in the paper;
+   pure Lua REPL in luarepl). The root LM never sees the whole context — it
+   only does `peek`, `grep`, `partition`, `map` over it.
+2. **Sub-LM calls as functions in code** (Programmatic Tool-Calling).
+   The root LM writes code that invokes sub-LMs over slices; results
+   return as values in the REPL.
 
-### 2.2 Estado atual do luarepl (M0)
+### 2.2 Current state of luarepl (M0)
 
-| Camada RLM                              | Estado | Evidência |
-|----------------------------------------|--------|-----------|
-| Contexto-como-variável em REPL         | ✅     | `AGENT_STATE` global, scripts Lua arbitrários |
-| REPL persistente entre turnos          | ✅     | `src/repl/session.ts:11381B` — `LuaReplSession` |
-| Snapshot/restore entre processos       | ✅     | RF-03, `session.ts` — `persistSnapshot` |
-| Print-gating com sentinel único        | ✅     | `src/repl/protocol.ts` — `<<LUAREPL:<nonce>:OK>>` |
-| Truncamento head 50KB/2000 linhas      | ✅     | RF-04, `src/tools/format.ts` |
-| Journal append-only por turno          | ✅     | RF-05, `src/repl/journal.ts` |
-| Envelope auditável `[ENV]..[END]`      | ✅     | RF-06, `src/repl/envelope.ts` |
-| Cancelamento via `AbortSignal`         | ✅     | RF-09, `src/tools/luarepl.ts:L59` |
-| Desativação de builtins do host        | ✅     | RF-10/11/12, `src/tools/builtin-toggle.ts` |
-| **Sub-LLM call (PTC) sobre contexto**  | ❌     | 0 hits em src (`sub-llm`, `sub_llm`, `subLLM`, `PTC`) |
-| **Chunking/strategies module**         | ❌     | ausente |
-| **Decomposição recursiva explícita**   | ❌     | 1 hit genérico em src |
-| **Sub-RLM (recursão depth>1)**         | ❌     | não implementado |
-| **Memory tiers (semantic + codebase)** | ❌     | só T1 (REPL) + T2 (journal); T3/T4 delegados a MCP externo |
-| **Embeddings / retrieval semântico**   | ❌     | não no core (MCP `vector-memory` cobre via host) |
-| **Compaction de contexto**             | ❌     | não implementado |
-| **Structured notes / scratchpad**      | <<WIP>>     | não formalizado |
-| **Streaming output**                   | ❌     | coleta síncrona |
-| **Circuit breaker / retry adaptativo** | ❌     | só timeout fixo |
-| **Adaptive timeout**                   | ❌     | configurável manualmente; sem heurística |
+| RLM Layer                              | State | Evidence |
+|----------------------------------------|-------|----------|
+| Context-as-variable in REPL            | ✅    | `AGENT_STATE` global, arbitrary Lua scripts |
+| Persistent REPL across turns           | ✅    | `src/repl/session.ts:11381B` — `LuaReplSession` |
+| Snapshot/restore across processes      | ✅    | RF-03, `session.ts` — `persistSnapshot` |
+| Print-gating with unique sentinel      | ✅    | `src/repl/protocol.ts` — `<<LUAREPL:<nonce>:OK>>` |
+| Head truncation 50KB/2000 lines        | ✅    | RF-04, `src/tools/format.ts` |
+| Append-only journal per turn           | ✅    | RF-05, `src/repl/journal.ts` |
+| Auditable envelope `[ENV]..[END]`      | ✅    | RF-06, `src/repl/envelope.ts` |
+| Cancellation via `AbortSignal`         | ✅    | RF-09, `src/tools/luarepl.ts:L59` |
+| Host built-ins deactivation            | ✅    | RF-10/11/12, `src/tools/builtin-toggle.ts` |
+| **Sub-LLM call (PTC) over context**    | ❌    | 0 hits in src (`sub-llm`, `sub_llm`, `subLLM`, `PTC`) |
+| **Chunking/strategies module**         | ❌    | absent |
+| **Explicit recursive decomposition**   | ❌    | 1 generic hit in src |
+| **Sub-RLM (depth>1 recursion)**        | ❌    | not implemented |
+| **Memory tiers (semantic + codebase)** | ❌    | only T1 (REPL) + T2 (journal); T3/T4 delegated to external MCP |
+| **Embeddings / semantic retrieval**    | ❌    | not in core (host's MCP `vector-memory` covers it) |
+| **Context compaction**                 | ❌    | not implemented |
+| **Structured notes / scratchpad**      | <<WIP>>    | not formalized |
+| **Streaming output**                   | ❌    | synchronous collection |
+| **Circuit breaker / adaptive retry**   | ❌    | only fixed timeout |
+| **Adaptive timeout**                   | ❌    | manually configurable; no heuristic |
 
-**Resumo**: fundação 10/18. Núcleo RLM 0/5. Memória estendida 0/4. Robustez 1/3.
+**Summary**: foundation 10/18. RLM core 0/5. Extended memory 0/4. Robustness 1/3.
 
 ---
 
-## 3. luarepl vs agente IA tradicional
+## 3. luarepl vs traditional AI agent
 
-### 3.1 Onde luarepl já vence (sem sub-LLM)
+### 3.1 Where luarepl already wins (without sub-LLM)
 
-| Eixo | Agente tradicional (CLI/SDK) | luarepl M0 |
-|------|-------------------------------|------------|
-| Context rot em prompts longos | Degrada após ~30-50 tool calls | Variáveis Lua isoladas do contexto; LLM só vê `print()` |
-| Estado entre turnos | Inexistente ou serializado ad-hoc | `AGENT_STATE` com snapshot Memento atômico |
-| Truncamento de output | `head -c 50000` ou heurística | 50KB/2000L + head/tail + arquivo completo em `.agent/` |
-| Auditoria por turno | Logs de tool calls sem envelope canônico | `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]` |
-| Reproducibilidade | Difícil (estado em memória) | Snapshot serializável + replay de journal |
-| Segurança built-ins | Sem mecanismo de toggle | `deactivateBuiltins` por guarda em todo turno (RF-12) |
-| Custo por turno | Acumula tokens no histórico | Truncado por print-gating; tokens = só `print()` |
+| Axis | Traditional agent (CLI/SDK) | luarepl M0 |
+|------|------------------------------|------------|
+| Context rot on long prompts | Degrades after ~30-50 tool calls | Lua variables isolated from context; LLM only sees `print()` |
+| State across turns | Non-existent or ad-hoc serialized | `AGENT_STATE` with atomic Memento snapshot |
+| Output truncation | `head -c 50000` or heuristic | 50KB/2000L + head/tail + complete file at `.agent/` |
+| Per-turn audit | Tool call logs without canonical envelope | `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]` |
+| Reproducibility | Hard (state in memory) | Serializable snapshot + journal replay |
+| Built-ins security | No toggle mechanism | `deactivateBuiltins` by guard every turn (RF-12) |
+| Cost per turn | Tokens accumulate in history | Truncated by print-gating; tokens = only `print()` |
 
-### 3.2 Onde luarepl AINDA PERDE (e o paper mostra que vale o investimento)
+### 3.2 Where luarepl STILL LOSES (and the paper shows the investment is worth it)
 
-| Capacidade | Paper RLM (Zhang 2026) | luarepl hoje |
+| Capability | RLM paper (Zhang 2026) | luarepl today |
 |-----------|------------------------|---------------|
-| Processar 10M+ tokens de contexto | Trivial — REPL lê arquivo lazy | Impossível sem sub-LM (REPL aceita mas LLM não decompõe) |
-| Ganho OOLONG 132k | RLM(GPT-5-mini) > GPT-5 em **114%** | n/a |
-| Ganho OOLONG 263k | RLM > GPT-5 em **49%** | n/a |
-| BrowseComp-Plus 1000 docs | RLM(GPT-5) perfeito, custo escala linear | n/a |
-| Padrões emergentes (peek/grep/partition+map/summarize) | Implementados pelo próprio LM em código | Não há LM dentro do REPL |
+| Process 10M+ context tokens | Trivial — REPL reads file lazily | Impossible without sub-LM (REPL accepts but LLM does not decompose) |
+| OOLONG 132k gain | RLM(GPT-5-mini) > GPT-5 by **114%** | n/a |
+| OOLONG 263k gain | RLM > GPT-5 by **49%** | n/a |
+| BrowseComp-Plus 1000 docs | RLM(GPT-5) perfect, linear cost scaling | n/a |
+| Emergent patterns (peek/grep/partition+map/summarize) | Implemented by the LM itself in code | No LM inside the REPL |
 
-**Conclusão**: luarepl tem o **substrato certo** (variáveis, REPL persistente,
-truncamento) mas falta o **motor** (sub-LM como função em código).
+**Conclusion**: luarepl has the **right substrate** (variables, persistent REPL,
+truncation) but lacks the **engine** (sub-LM as a function in code).
 
 ---
 
-## 4. Técnicas a acrescentar (Roadmap)
+## 4. Techniques to add (Roadmap)
 
-### 4.1 M1 — Sub-LLM PTC (núcleo RLM) — PRIORIDADE MÁXIMA
+### 4.1 M1 — Sub-LLM PTC (RLM core) — TOP PRIORITY
 
-**O que**: tool interna `llm_query(prompt, context, opts)` invocável de dentro
-do REPL. Contexto é passado como **referência a variável Lua** (string grande),
-não como literal — preserva o invariante "contexto como variável" do paper.
+**What**: internal tool `llm_query(prompt, context, opts)` callable from
+inside the REPL. Context is passed as **reference to a Lua variable** (large
+string), not as a literal — preserving the paper's "context-as-variable"
+invariant.
 
-**API proposta (Lua-side)**:
+**Proposed API (Lua side)**:
 
 ```lua
--- chamada simples
-local resp = llm_query("Resuma este trecho", ctx_chunk_42)
+-- simple call
+local resp = llm_query("Summarize this excerpt", ctx_chunk_42)
 
--- batch paralela (max_concurrent)
+-- parallel batch (max_concurrent)
 local summaries = llm_query_batched({
-  {"Resuma", ctx_chunk_42},
-  {"Resuma", ctx_chunk_43},
-  {"Resuma", ctx_chunk_44},
+  {"Summarize", ctx_chunk_42},
+  {"Summarize", ctx_chunk_43},
+  {"Summarize", ctx_chunk_44},
 }, { max_concurrent = 4, depth = 1 })
 
--- recursão (depth=2; chamada explícita)
+-- recursion (depth=2; explicit call)
 local sub_rlm = rlm_query(query, sliced_ctx, { depth = 2 })
 ```
 
-**No host (TS)**:
-- `src/rlm/llm_query.ts` — wrapper sobre `pi-ai` `complete()`.
-- Limite de profundidade (default `max_depth=1` como no paper; configurável).
-- Limite de fan-out (default `max_concurrent=4`).
-- Batching paralelo via `Promise.allSettled`.
+**On the host (TS)**:
+- `src/rlm/llm_query.ts` — wrapper over `pi-ai` `complete()`.
+- Depth limit (default `max_depth=1` as in the paper; configurable).
+- Fan-out limit (default `max_concurrent=4`).
+- Parallel batching via `Promise.allSettled`.
 
-**RF novos**: RF-20..RF-24 (sub-LLM sync/async, batch, recursão, limites).
+**New RFs**: RF-20..RF-24 (sub-LLM sync/async, batch, recursion, limits).
 
 ### 4.2 M2 — Chunking/Strategies
 
-**O que**: módulo `src/rlm/chunking/` com strategies intercambiáveis (Strategy
-pattern do catálogo GOF).
+**What**: module `src/rlm/chunking/` with interchangeable strategies (Strategy
+pattern from the GOF catalog).
 
-| Strategy | Caso de uso |
-|----------|-------------|
-| `chunk_by_lines(n)` | Texto estruturado (logs, código) |
-| `chunk_by_tokens(n, model)` | Texto natural; usa tiktoken-like counter |
-| `chunk_by_separator(sep)` | Markdown/JSON com cabeçalhos |
-| `chunk_by_regex(pattern)` | "Pergunta+linha" estilo OOLONG |
-| `chunk_overlap(n, base)` | Preserva continuidade entre chunks |
-| `peek(slice)` | Lê só N chars (sub-LM decide se quer mais) |
-| `grep(pattern)` | Reduz search space sem semantic retriever |
-| `partition(separator)` | Split em N partes para map |
+| Strategy | Use case |
+|----------|----------|
+| `chunk_by_lines(n)` | Structured text (logs, code) |
+| `chunk_by_tokens(n, model)` | Natural text; uses tiktoken-like counter |
+| `chunk_by_separator(sep)` | Markdown/JSON with headers |
+| `chunk_by_regex(pattern)` | "Question+line" OOLONG-style |
+| `chunk_overlap(n, base)` | Preserves continuity between chunks |
+| `peek(slice)` | Reads only N chars (sub-LM decides if it wants more) |
+| `grep(pattern)` | Reduces search space without semantic retriever |
+| `partition(separator)` | Splits into N parts for map |
 
-Implementação Lua-pura (sem dependência nativa), com wrappers TS para
-heurísticas que precisem do modelo.
+Pure Lua implementation (no native dependency), with TS wrappers for
+heuristics that need the model.
 
-**RNF**: deterministic chunking (mesmo input → mesmas fronteiras) salvo
-sobreposição aleatória explícita.
+**RNF**: deterministic chunking (same input → same boundaries) except for
+explicit random overlap.
 
-### 4.3 M3 — Memory tiers completos
+### 4.3 M3 — Complete memory tiers
 
-Já temos T1 (variáveis) e T2 (journal). Faltam:
+We already have T1 (variables) and T2 (journal). Missing:
 
-| Tier | Implementação proposta | Status |
-|------|------------------------|--------|
-| **T3 Semântica** | Wrapper Lua sobre MCP `vector-memory` (search/store/update) | não iniciado |
-| **T4 Codebase** | Wrapper Lua sobre MCP `codebase-state-manager` | não iniciado |
-| **T0 Working** | Print-gating já garante | ✅ |
+| Tier | Proposed implementation | Status |
+|------|-------------------------|--------|
+| **T3 Semantic** | Lua wrapper over MCP `vector-memory` (search/store/update) | not started |
+| **T4 Codebase** | Lua wrapper over MCP `codebase-state-manager` | not started |
+| **T0 Working** | Print-gating already guarantees it | ✅ |
 
-API Lua:
+Lua API:
 
 ```lua
 -- T3
-memory.store("RF-03 Memento: snapshot serializa AGENT_STATE", {tags={"decision","m0"}})
-local hits = memory.search("como persistimos estado", {limit=5, intent="continuity"})
+memory.store("RF-03 Memento: snapshot serializes AGENT_STATE", {tags={"decision","m0"}})
+local hits = memory.search("how we persist state", {limit=5, intent="continuity"})
 
 -- T4
 state.save({scope="luarepl", prompt="M1 sub-LLM PTC"})
-state.load()  -- restore snapshot anterior
+state.load()  -- restore previous snapshot
 ```
 
 ### 4.4 M4 — Compaction + Structured notes
 
-Do paper Anthropic (effective context engineering) — citação direta:
+From the Anthropic paper (effective context engineering) — direct quote:
 
 > "Compaction is the practice of taking a conversation nearing the context
 > window limit, summarizing its contents, and reinitiating a new context
@@ -189,202 +189,201 @@ Do paper Anthropic (effective context engineering) — citação direta:
 > "Structured note-taking, or agentic memory, is a technique where the agent
 > regularly writes notes persisted to memory outside of the context window."
 
-**Implementação**:
-- `src/rlm/compaction.ts` — detecta `AGENT_STATE._meta.estimated_tokens >
-  threshold` (heurística: 4 chars/token); invoca sub-LLM para resumir;
-  cria nova "era" de estado; arquiva era anterior.
-- `src/rlm/notes.ts` — helpers `note.write()`, `note.read()` que serializam
-  para `.agent/notes/` em append-only; LLM decide o que anotar.
-- Trigger automático em `[OUTPUT]` quando tamanho passa de N tokens.
+**Implementation**:
+- `src/rlm/compaction.ts` — detects `AGENT_STATE._meta.estimated_tokens >
+  threshold` (heuristic: 4 chars/token); invokes sub-LLM to summarize;
+  creates a new "era" of state; archives previous era.
+- `src/rlm/notes.ts` — helpers `note.write()`, `note.read()` that serialize
+  to `.agent/notes/` in append-only mode; LLM decides what to note.
+- Automatic trigger in `[OUTPUT]` when size exceeds N tokens.
 
 ### 4.5 M5 — Just-in-time retrieval + Progressive disclosure
 
 Anthropic: "agents maintain lightweight identifiers and use these references
 to dynamically load data into context at runtime using tools".
 
-No luarepl, isso é parcialmente nativo (REPL lê arquivo a qualquer momento),
-mas falta a heurística "o que carregar". Implementar:
+In luarepl, this is partially native (REPL reads file at any time),
+but the "what to load" heuristic is missing. Implement:
 
-- `src/rlm/jit_retrieve.ts` — dado `file_path`, retorna apenas
-  `peek_size` inicial + assinatura estrutural (linhas, símbolos). Sub-LM
-  decide se quer `load_full()`.
-- Progressive disclosure via `glob`/`grep` do REPL já funciona; falta
-  padronizar como "API RLM".
+- `src/rlm/jit_retrieve.ts` — given `file_path`, returns only initial
+  `peek_size` + structural signature (lines, symbols). Sub-LM decides
+  if it wants `load_full()`.
+- Progressive disclosure via REPL `glob`/`grep` already works; missing
+  standardization as "RLM API".
 
-### 4.6 M6 — Sub-agent decomposition (mapa + reduce)
+### 4.6 M6 — Sub-agent decomposition (map + reduce)
 
-Paper Anthropic sobre sub-agents:
+Anthropic paper on sub-agents:
 
 > "Specialized sub-agents can handle focused tasks with clean context windows.
 > The main agent coordinates with a high-level plan while subagents perform
-> deep technical work. Each subagent might explore extensively, using tens of
-> thousands of tokens or more, but returns only a condensed, distilled
+> deep technical work. Each subagent might explore extensively, using tens
+> of thousands of tokens or more, but returns only a condensed, distilled
 > summary (often 1,000-2,000 tokens)."
 
-No luarepl M0, o "main agent" é o próprio LLM no host. Falta a parte de
-**sub-agent explícito** com contexto isolado. Implementar:
+In luarepl M0, the "main agent" is the LLM itself on the host. The **explicit
+sub-agent** with isolated context is missing. Implement:
 
-- `src/rlm/subagent.ts` — spawna sub-REPL isolado (mesmo `lua -i` mas com
-  `AGENT_STATE` segregado por namespace) + sub-LLM budget.
-- Retorno: `summary` de 1-2k tokens (configurável).
-- Tracing: cada sub-agent tem `subagent_id` registrado no journal T2.
+- `src/rlm/subagent.ts` — spawns isolated sub-REPL (same `lua -i` but with
+  namespaced `AGENT_STATE`) + sub-LLM budget.
+- Return: `summary` of 1-2k tokens (configurable).
+- Tracing: each sub-agent has `subagent_id` registered in T2 journal.
 
 ### 4.7 M7 — Self-reflection / critique loop (Reflexion)
 
-Técnica clássica (Shinn et al. 2023, ainda state-of-art em 2026):
+Classic technique (Shinn et al. 2023, still state-of-the-art in 2026):
 
 ```
 loop:
-  tentativa = llm_query(task, context)
-  crítica   = llm_query("Avalie: "..tentativa, rubric)
-  if crítica.satisfies: break
-  context += crítica.feedback
+  attempt = llm_query(task, context)
+  critique = llm_query("Evaluate: "..attempt, rubric)
+  if critique.satisfies: break
+  context += critique.feedback
 ```
 
-**Implementação**: helper Lua `rlm_reflect(task, ctx, rubric, max_iters)`.
-Integra com T2 (journal) para auditoria de iterações. RNF: `max_iters` default 3.
+**Implementation**: Lua helper `rlm_reflect(task, ctx, rubric, max_iters)`.
+Integrates with T2 (journal) for iteration auditing. RNF: `max_iters` default 3.
 
 ### 4.8 M8 — Adaptive timeout + circuit breaker
 
-Hoje: timeout fixo (default 60s, min 100ms). Falta:
+Today: fixed timeout (default 60s, min 100ms). Missing:
 
-- **Adaptive timeout**: baseado em duração histórica de scripts similares
-  (`AGENT_STATE._meta.timeout_p50`) × fator 1.5.
-- **Circuit breaker**: se N turnos seguidos falham com timeout, recuar e
-  escalar. Implementação Memento: `AGENT_STATE.cb = { failures, open_until }`.
-- **Retry com backoff**: para falhas transientes (subprocess crashed antes
-  de qualquer output). Já temos respawn automático (RF-04); falta política
-  de retry.
+- **Adaptive timeout**: based on historical duration of similar scripts
+  (`AGENT_STATE._meta.timeout_p50`) × factor 1.5.
+- **Circuit breaker**: if N turns in a row fail with timeout, retreat and
+  escalate. Memento implementation: `AGENT_STATE.cb = { failures, open_until }`.
+- **Retry with backoff**: for transient failures (subprocess crashed before
+  any output). Automatic respawn already exists (RF-04); retry policy missing.
 
 ### 4.9 M9 — Streaming + parallel sub-calls
 
-Hoje: output coletado síncrono. Para contextos grandes com map-reduce,
-streaming reduz latência percebida.
+Today: synchronous collected output. For large contexts with map-reduce,
+streaming reduces perceived latency.
 
-- `src/rlm/stream.ts` — wrapper sobre stream de `complete()`; chunks
-  emitidos via `io.write` incremental no REPL.
-- `llm_query_batched(...)` com fan-out paralelo (já em M1).
+- `src/rlm/stream.ts` — wrapper over `complete()` stream; chunks emitted
+  via incremental `io.write` in the REPL.
+- `llm_query_batched(...)` with parallel fan-out (already in M1).
 
 ### 4.10 M10 — Tree/Graph of Thoughts strategies
 
-Para tarefas de raciocínio multi-caminho (não só context-heavy):
+For multi-path reasoning tasks (not just context-heavy):
 
-- `src/rlm/tot.ts` — expansion tree de soluções candidatas, avaliadas
-  por sub-LM, podadas por threshold.
-- Pattern GOF: **Composite** (nó = pensamento) + **Visitor** (avaliação).
-- Ativação por heurística: quando `task_type == "reasoning_multi_path"`.
+- `src/rlm/tot.ts` — tree expansion of candidate solutions, evaluated
+  by sub-LM, pruned by threshold.
+- GOF pattern: **Composite** (node = thought) + **Visitor** (evaluation).
+- Activation by heuristic: when `task_type == "reasoning_multi_path"`.
 
-### 4.11 M11 — Embeddings / semantic retrieval (opcional)
+### 4.11 M11 — Embeddings / semantic retrieval (optional)
 
-Hoje delegado a MCP `vector-memory`. Se quisermos **prime-class**:
-- `src/rlm/embed.ts` — embedding local (e.g. `@xenova/transformers` para
-  modelos pequenos) ou remote API.
+Currently delegated to MCP `vector-memory`. If we want **first-class**:
+- `src/rlm/embed.ts` — local embedding (e.g. `@xenova/transformers` for
+  small models) or remote API.
 - Chunk → embed → store → retrieve top-k.
-- Útil quando MCP indisponível (fallback local).
+- Useful when MCP unavailable (local fallback).
 
 ---
 
-## 5. Métricas e critérios de sucesso
+## 5. Metrics and success criteria
 
-### 5.1 RNF novos propostos
+### 5.1 Proposed new RNFs
 
-| ID | Métrica | Meta |
-|----|---------|------|
-| RNF-10 | Latência sub-LLM (P50) | < 2s para sub-call simples |
-| RNF-11 | Fan-out máximo efetivo | ≥ 8 paralelas sem degradação |
-| RNF-12 | Token economy | RLM consome ≤ 1.5× do modelo-base em tarefa equivalente |
-| RNF-13 | Profundidade de recursão | até depth=2 (paper: depth=1 suficiente p/ maioria) |
-| RNF-14 | Compaction ratio | ≥ 10× (10k tokens → 1k sumário) preservando factos críticos |
-| RNF-15 | Memory tier latency (T3 search) | < 200ms para k=5 |
-| RNF-16 | Circuit breaker recovery | respawn < 5s após open |
-| RNF-17 | Streaming first-byte | < 300ms após prompt |
+| ID | Metric | Target |
+|----|--------|--------|
+| RNF-10 | Sub-LLM latency (P50) | < 2s for simple sub-call |
+| RNF-11 | Effective max fan-out | ≥ 8 parallel without degradation |
+| RNF-12 | Token economy | RLM consumes ≤ 1.5× of base model on equivalent task |
+| RNF-13 | Recursion depth | up to depth=2 (paper: depth=1 sufficient for majority) |
+| RNF-14 | Compaction ratio | ≥ 10× (10k tokens → 1k summary) preserving critical facts |
+| RNF-15 | Memory tier latency (T3 search) | < 200ms for k=5 |
+| RNF-16 | Circuit breaker recovery | respawn < 5s after open |
+| RNF-17 | Streaming first-byte | < 300ms after prompt |
 
-### 5.2 Benchmarks-alvo para validar o "M1 done"
+### 5.2 Target benchmarks to validate "M1 done"
 
-Adaptar suíte interna com base no paper RLM:
+Adapt internal suite based on the RLM paper:
 
-- **OOLONG-lite** (versão reduzida, ~100 queries, contexto 50-100k tokens)
-  → meta: RLM(luarepl) ≥ baseline direct-call em ≥30%.
-- **BrowseComp-lite** (~50 queries, ~500 docs por query) → meta: ≥ baseline.
-- **LoCoDiff-lite** (git diff tracking longo) → meta: ≥80% em históricos ≤ 50k tokens.
-- **Internal: stress test de profundidade** (recursão depth=2 sobre tarefa
-  sintética) → meta: terminação em ≤ 5 iterações com ≥90% acurácia.
+- **OOLONG-lite** (reduced version, ~100 queries, 50-100k token context)
+  → target: RLM(luarepl) ≥ baseline direct-call by ≥30%.
+- **BrowseComp-lite** (~50 queries, ~500 docs per query) → target: ≥ baseline.
+- **LoCoDiff-lite** (long git diff tracking) → target: ≥80% on histories ≤ 50k tokens.
+- **Internal: depth stress test** (depth=2 recursion on synthetic task)
+  → target: terminate in ≤ 5 iterations with ≥90% accuracy.
 
-### 5.3 Critério de "melhor que agente tradicional"
+### 5.3 Criterion for "better than traditional agent"
 
-Definido operacionalmente: para uma tarefa de long-context (>100k tokens),
-RLM(luarepl) deve:
-1. Resolver tarefa que direct-call falha (context rot).
-2. Custar ≤ 2× em tokens (aceitável pelo ganho).
-3. Terminar em ≤ N× tempo direto (com paralelização).
-
----
-
-## 6. Riscos e mitigações
-
-| Risco | Probabilidade | Impacto | Mitigação |
-|-------|---------------|---------|-----------|
-| Custo de API explode (fan-out sem limite) | Alta | Alto | RNF obrigatório `max_concurrent=4`, `max_depth=1` default; logs em T2 |
-| Recursão infinita / loop de sub-LM | Média | Alto | `max_depth` hard cap; circuit breaker detecta ciclos |
-| Sub-LM alucina em chunk pequeno | Média | Médio | Reflexion (M7) + temperature baixa (0.2) por padrão |
-| Snapshot cresce demais | Baixa | Médio | Cap em `_G` antes de dump; purgar funções/userdata (já faz, RF-03) |
-| MCP `vector-memory` indisponível | Baixa | Médio | Fallback local em `.agent/memory/` (FTS5) já previsto em AGENTS.md §6.4 |
-| Dependência de modelo (precisa de LM capaz) | Alta | Alto | Documentar limites; suportar modelos locais via vLLM (paper RLM recomenda) |
-| Sub-LM bypassa print-gating e enche contexto | Média | Alto | Sub-LLM roda em REPL **isolado** (M6); só `summary` retorna ao root |
-| Secrets em logs de sub-LLM | Baixa | Alto | RNF-02 já cobre para `AGENT_STATE`; estender para `sub_llm_io.log` |
+Operationally defined: for a long-context task (>100k tokens),
+RLM(luarepl) must:
+1. Solve task that direct-call fails (context rot).
+2. Cost ≤ 2× in tokens (acceptable for the gain).
+3. Finish in ≤ N× direct time (with parallelization).
 
 ---
 
-## 7. Roadmap priorizado
+## 6. Risks and mitigations
 
-| Marco | Escopo | Dependência | Esforço | Valor |
-|-------|--------|-------------|---------|-------|
-| **M0** ✅ | Fundação REPL + persistência | — | feito | alto |
-| **M1** | Sub-LLM PTC (`llm_query`, `llm_query_batched`) | M0 | 2-3 sem | **crítico** |
-| **M2** | Chunking strategies | M1 | 1-2 sem | alto |
-| **M3** | Memory tiers T3/T4 wrappers | M0 | 1 sem | médio |
-| **M4** | Compaction + structured notes | M1 | 1-2 sem | alto |
-| **M5** | JIT retrieval + progressive disclosure | M2 | 1 sem | médio |
-| **M6** | Sub-agent decomposition | M1, M2 | 2 sem | alto |
-| **M7** | Self-reflection loop | M1 | 1 sem | médio |
-| **M8** | Adaptive timeout + circuit breaker | M0 | 1 sem | médio |
-| **M9** | Streaming output | M1 | 1 sem | baixo |
-| **M10** | Tree-of-thoughts strategies | M2, M7 | 2 sem | médio |
-| **M11** | Embeddings locais (fallback) | M3 | 2 sem | baixo |
-| **M12** | Benchmarks OOLONG/BrowseComp-lite | M1, M2 | 2 sem | **validação** |
-
-**Sequência ótima**: M1 → M2 → M4 → M6 → M8 → M12 (validação) → demais.
+| Risk | Probability | Impact | Mitigation |
+|------|-------------|--------|------------|
+| API cost explodes (unbounded fan-out) | High | High | Mandatory RNF `max_concurrent=4`, `max_depth=1` default; logs in T2 |
+| Infinite recursion / sub-LM loop | Medium | High | `max_depth` hard cap; circuit breaker detects cycles |
+| Sub-LM hallucinates on small chunk | Medium | Medium | Reflexion (M7) + low temperature (0.2) by default |
+| Snapshot grows too large | Low | Medium | Cap on `_G` before dump; purge functions/userdata (already does, RF-03) |
+| MCP `vector-memory` unavailable | Low | Medium | Local fallback at `.agent/memory/` (FTS5) already foreseen in AGENTS.md §6.4 |
+| Model dependency (needs capable LM) | High | High | Document limits; support local models via vLLM (RLM paper recommends) |
+| Sub-LM bypasses print-gating and fills context | Medium | High | Sub-LLM runs in **isolated** REPL (M6); only `summary` returns to root |
+| Secrets in sub-LLM logs | Low | High | RNF-02 already covers `AGENT_STATE`; extend to `sub_llm_io.log` |
 
 ---
 
-## 8. Conclusão executiva
+## 7. Prioritized roadmap
 
-luarepl M0 entrega um **substrato RLM correto** (REPL persistente, contexto
-como variável, truncamento determinístico, auditoria) mas **não é ainda um
-RLM funcional** no sentido do paper — falta a peça que move o ponteiro:
-chamadas recursivas de sub-LM como funções em código.
+| Milestone | Scope | Dependency | Effort | Value |
+|-----------|-------|------------|--------|-------|
+| **M0** ✅ | REPL + persistence foundation | — | done | high |
+| **M1** | Sub-LLM PTC (`llm_query`, `llm_query_batched`) | M0 | 2-3 wk | **critical** |
+| **M2** | Chunking strategies | M1 | 1-2 wk | high |
+| **M3** | Memory tiers T3/T4 wrappers | M0 | 1 wk | medium |
+| **M4** | Compaction + structured notes | M1 | 1-2 wk | high |
+| **M5** | JIT retrieval + progressive disclosure | M2 | 1 wk | medium |
+| **M6** | Sub-agent decomposition | M1, M2 | 2 wk | high |
+| **M7** | Self-reflection loop | M1 | 1 wk | medium |
+| **M8** | Adaptive timeout + circuit breaker | M0 | 1 wk | medium |
+| **M9** | Streaming output | M1 | 1 wk | low |
+| **M10** | Tree-of-thoughts strategies | M2, M7 | 2 wk | medium |
+| **M11** | Local embeddings (fallback) | M3 | 2 wk | low |
+| **M12** | OOLONG/BrowseComp-lite benchmarks | M1, M2 | 2 wk | **validation** |
 
-**Recomendação**: priorizar M1 (sub-LLM PTC) imediatamente. É o único marco
-que transforma luarepl de "infraestrutura de execução" em "agente RLM". M2-M4
-fazem o sistema escalar e ficar production-grade. M5-M11 são otimizações
-incrementais que podem ser adiadas até ter benchmark concreto (M12) mostrando
-onde está o gargalo.
-
-A fundação já feita é uma vantagem competitiva real — reimplementar REPL
-persistente + Memento + sentinel + print-gating + journal é ~3-4 semanas
-de trabalho que já está pronto e validado com 45 testes verdes.
+**Optimal sequence**: M1 → M2 → M4 → M6 → M8 → M12 (validation) → remaining.
 
 ---
 
-## Anexo A — Arquivos do projeto analisados
+## 8. Executive conclusion
+
+luarepl M0 delivers a **correct RLM substrate** (persistent REPL,
+context-as-variable, deterministic truncation, audit) but **is not yet a
+functional RLM** in the paper's sense — the piece that moves the needle
+is missing: recursive sub-LLM calls as functions in code.
+
+**Recommendation**: prioritize M1 (sub-LLM PTC) immediately. It is the only
+milestone that transforms luarepl from "execution infrastructure" into
+"RLM agent". M2-M4 make the system scale and become production-grade.
+M5-M11 are incremental optimizations that can be deferred until a concrete
+benchmark (M12) shows where the bottleneck is.
+
+The foundation already done is a real competitive advantage — reimplementing
+persistent REPL + Memento + sentinel + print-gating + journal is ~3-4 weeks
+of work that is already done and validated with 45 green tests.
+
+---
+
+## Annex A — Project files analyzed
 
 - `package.json` (1196B) — `"pi": { "extensions": ["./dist/index.js"] }`
 - `README.md` (1570B)
-- `AGENTS.md` (36752B) — diretrizes soberanas
+- `AGENTS.md` (36752B) — sovereign directives
 - `tests/REQUIREMENTS.md` (4501B) — RF-01..RF-12, RNF-01..RNF-06
 - `src/index.ts` (1213B)
 - `src/tools/luarepl.ts` (5822B) — tool definition, AbortSignal, builtin guard
-- `src/tools/format.ts` (2079B) — truncation 50KB/2000L
+- `src/tools/format.ts` (2079B) — 50KB/2000L truncation
 - `src/tools/builtin-toggle.ts` (3190B) — RF-10/11/12
 - `src/repl/session.ts` (11381B) — LuaReplSession, snapshot
 - `src/repl/protocol.ts` (1878B) — sentinel, stripReplNoise
@@ -393,19 +392,19 @@ de trabalho que já está pronto e validado com 45 testes verdes.
 - `src/repl/journal.ts` (802B) — appendEvent
 - `src/repl/interpreter.ts` (1754B) — discoverInterpreter (lua5.5→lua5.1)
 
-Testes (45 verdes, ~4.7s):
+Tests (45 green, ~4.7s):
 - `tests/unit/{format,envelope,protocol,turnchunk,builtin-toggle,interpreter}.test.ts`
 - `tests/integration/{session,tool,cancel,registration}.test.ts`
 - `tests/e2e/sdk-session.test.ts`
 
-## Anexo B — Referências primárias
+## Annex B — Primary references
 
 1. **Zhang, A. L., Kraska, T., Khattab, O.** (2026). *Recursive Language Models*.
    arXiv:2512.24601. <https://arxiv.org/abs/2512.24601>
 2. **alexzhang13/rlm** (MIT OASYS lab). <https://github.com/alexzhang13/rlm>
-   — referência de implementação; suporta backends (OpenAI/Anthropic), REPL
+   — implementation reference; supports backends (OpenAI/Anthropic), REPL
    environments (local, ipython, docker, modal, prime, daytona, e2b),
-   `llm_query`, `llm_query_batched`, `rlm_query` (recursivo), `compaction`,
+   `llm_query`, `llm_query_batched`, `rlm_query` (recursive), `compaction`,
    `persistent` sessions, `custom_tools`/`custom_sub_tools`.
 3. **alexzhang13/rlm-minimal**. <https://github.com/alexzhang13/rlm-minimal>
 4. **Prime Intellect — prime-agent**. <https://github.com/PrimeIntellect-ai/prime-agent>
@@ -420,21 +419,21 @@ Testes (45 verdes, ~4.7s):
 9. **HALO — RLM-based Automatic Agent Optimization Loop** (context-labs).
    <https://github.com/context-labs/halo>
 10. **Shinn et al. (2023)** — *Reflexion: Language Agents with Verbal
-    Reinforcement Learning*. (base para M7 self-reflection)
+    Reinforcement Learning*. (basis for M7 self-reflection)
 11. **Yao et al. (2023)** — *Tree of Thoughts*. arXiv:2305.10601
 12. **adaptive Graph of Thoughts** (2026). arXiv:2602.02007
 
-## Anexo C — Métricas de complexidade estimadas (paper RLM)
+## Annex C — Estimated complexity metrics (RLM paper)
 
-Para contextualizar o que "RLM funcionando" entrega:
+To contextualize what a "working RLM" delivers:
 
-- **OOLONG 132k tokens**: GPT-5 score baseline → RLM(GPT-5-mini) score
+- **OOLONG 132k tokens**: GPT-5 baseline score → RLM(GPT-5-mini) score
   +114% (paper Fig. 4a).
 - **OOLONG 263k tokens**: GPT-5 → RLM(GPT-5-mini) +49% (Fig. 4b).
-- **BrowseComp-Plus 1000 docs**: GPT-5 colapsa; RLM(GPT-5) mantém
-  performance máxima com custo linear (Fig. 5).
-- **Sem degradação a 10M+ tokens** (paper afirma); custo escala linear com
-  contexto via `peek`+`partition`+`map`.
+- **BrowseComp-Plus 1000 docs**: GPT-5 collapses; RLM(GPT-5) maintains
+  maximum performance with linear cost (Fig. 5).
+- **No degradation at 10M+ tokens** (paper claims); cost scales linearly with
+  context via `peek`+`partition`+`map`.
 
-Adaptação luarepl: implementar micro-bench com `AGENT_STATE.corpus_size` para
-medir degradação antes/depois de M1.
+luarepl adaptation: implement micro-bench with `AGENT_STATE.corpus_size` to
+measure degradation before/after M1.
