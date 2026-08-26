@@ -3,7 +3,7 @@ import { registerBuiltinToggleCommand } from "../../src/tools/builtin-toggle.js"
 
 // RF-10/RF-11/RNF-07: comando /luarepl builtin activate|deactivate.
 // Handler testado contra API real do pi (getActiveTools/getAllTools/setActiveTools
-// simuladas por captura — o contrato sob teste é a LÓGICA de toggle, não os stubs).
+// simuladas por captura — o contrato sob teste é a LÓGICA de toggle, not os stubs).
 function makeFakePi(opts?: { builtinExtra?: string[] }) {
   const active = ["read", "bash", "edit", "write", "grep", "luarepl", "mcp_outro"];
   const all = [...active.map((name) => ({ name, sourceInfo: { source: name === "luarepl" ? "extension" : name === "mcp_outro" ? "mcp" : "builtin" } }))];
@@ -40,10 +40,10 @@ describe("/luarepl builtin toggle (RF-10, RF-11, RNF-07)", () => {
     expect(pi.setActiveTools).toHaveBeenCalledTimes(1);
     const next = pi.setActiveTools.mock.calls[0]![0] as string[];
     expect(next.sort()).toEqual(["luarepl", "mcp_outro"]);
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/desativada/i);
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/deactivated/i);
   });
 
-  it("RF-11: activate restaura builtins preservando o que já estava ativo", async () => {
+  it("RF-11: activate restaura builtins preserving o que já estava ativo", async () => {
     const pi = makeFakePi();
     await run(pi, "builtin deactivate");
     // usuário habilita algo próprio entre deactivate/activate
@@ -62,18 +62,18 @@ describe("/luarepl builtin toggle (RF-10, RF-11, RNF-07)", () => {
     expect(last.sort()).toEqual(["luarepl", "mcp_outro"]);
   });
 
-  it("RNF-07: activate sem deactivate prévio é no-op seguro (notifica)", async () => {
+  it("RNF-07: activate sem deactivate prévio é no-op safe (notifica)", async () => {
     const pi = makeFakePi();
     await run(pi, "builtin activate");
     expect(pi.setActiveTools).not.toHaveBeenCalled();
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/nada a restaurar|já ativas/i);
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/nothing to restore|already active/i);
   });
-  it("args inválidos não tocam setActiveTools e informam uso", async () => {
+  it("invalid args do not touch setActiveTools and report usage", async () => {
     const pi = makeFakePi();
     // NOTA: args undefined/vazio NAO e invalido — dispara o default (help + deactivate-all).
     await run(pi, "builtin explodir");
     await run(pi, "activate"); // falta subcomando builtin
     expect(pi.setActiveTools).not.toHaveBeenCalled();
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/uso/i);
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
   });
 });

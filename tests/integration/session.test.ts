@@ -5,9 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { LuaReplSession } from "../../src/repl/session.js";
 import { appendEvent, readEvents } from "../../src/repl/journal.js";
 
-// Integração REAL: spawn de /usr/local/bin/rep.lua (Lua 5.1). Sem mocks da camada sob teste.
-// @slow: cada teste spawna processo real (~30-80ms) — integração com subprocesso é caso
-// legítimo da lista taxativa (skill §Estratégia para Testes Demorados).
+// Real integration: spawn of /usr/local/bin/rep.lua (Lua 5.1). No mocks of the layer under test.
+// @slow: each test spawns a real process (~30-80ms) — subprocess integration is a legitimate
+// case from the exhaustive list (skill §Strategy for Slow Tests).
 
 let root: string;
 
@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  // limpeza dos tmpdirs criados
+  // cleanup of the tmpdirs created
   for (const d of fs.readdirSync(os.tmpdir())) {
     if (d.startsWith("luarepl-int-")) {
       fs.rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true });
@@ -24,9 +24,9 @@ afterAll(() => {
   }
 });
 
-describe("LuaReplSession — persistência em processo (RF-02)", () => {
-  // @slow: dois turnos contra rep.lua real para provar continuidade de globals
-  it("variável global definida num turno é legível no turno seguinte", async () => {
+describe("LuaReplSession — in-process persistence (RF-02)", () => {
+  // @slow: two turns against real rep.lua to prove globals continuity
+  it("global variable set in one turn is readable in the next turn", async () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     try {
       await s.execute("AGENT_STATE.contador = 41", { timeoutMs: 5000 });
@@ -39,7 +39,7 @@ describe("LuaReplSession — persistência em processo (RF-02)", () => {
   });
 
   // @slow: função global definida num turno, chamada no turno seguinte
-  it("função global definida num turno executa no turno seguinte", async () => {
+  it("global function defined in one turn executes in the next turn", async () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     try {
       await s.execute("function dobro(n) return n * 2 end", { timeoutMs: 5000 });
@@ -50,7 +50,7 @@ describe("LuaReplSession — persistência em processo (RF-02)", () => {
     }
   });
 
-  // @slow: multi-retorno via canal RET hex-encoded
+  // @slow: multi-return via hex-encoded RET channel
   it("'return 1, \"dois\"' produz dois valores na ordem", async () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     try {
@@ -62,15 +62,15 @@ describe("LuaReplSession — persistência em processo (RF-02)", () => {
   });
 });
 
-describe("LuaReplSession — snapshot/restore Memento (RF-03)", () => {
-  // @slow: duas sessões (dois spawns) + dump em disco — o teste canônico RF-03 do AGENTS.md §5
-  it("estado gravado pela sessão A é lido pela sessão B após restore", async () => {
+describe("LuaReplSession — Memento snapshot/restore (RF-03)", () => {
+  // @slow: two sessions (two spawns) + dump to disk — the canonical RF-03 test from AGENTS.md §5
+  it("state saved by session A is read by session B after restore", async () => {
     const a = await LuaReplSession.start({ projectRoot: root });
     await a.execute("AGENT_STATE.total = 41", { timeoutMs: 5000 });
     await a.persistSnapshot({ timeoutMs: 5000 });
     a.kill();
 
-    const b = await LuaReplSession.start({ projectRoot: root }); // restaura snapshot existente
+    const b = await LuaReplSession.start({ projectRoot: root }); // restores the existing snapshot
     try {
       const r = await b.execute("return AGENT_STATE.total", { timeoutMs: 5000 });
       expect(r.ok && r.returns).toEqual(["41"]);
@@ -79,8 +79,8 @@ describe("LuaReplSession — snapshot/restore Memento (RF-03)", () => {
     }
   });
 
-  // @slow: serializador precisa sobreviver a strings com aspas/newlines e tabelas aninhadas
-  it("serialização preserva strings com aspas, newlines e tabelas aninhadas", async () => {
+  // @slow: serializer must survive strings with quotes/newlines and nested tables
+  it("serialisation preserves strings with quotes, newlines and nested tables", async () => {
     const a = await LuaReplSession.start({ projectRoot: root });
     await a.execute(
       'AGENT_STATE.doc = \'linha1\\nlinha2 "citado" \\\\ fim\'\nAGENT_STATE.cfg = { deep = { v = true }, nome = "x" }',
@@ -103,8 +103,8 @@ describe("LuaReplSession — snapshot/restore Memento (RF-03)", () => {
 });
 
 describe("LuaReplSession — erros propagados (RF-07)", () => {
-  // @slow: erro de sintaxe real no loadstring; sessão deve permanecer utilizável
-  it("erro de COMPILAÇÃO retorna falha com mensagem original e não mata a sessão", async () => {
+  // @slow: real syntax error in loadstring; session must stay usable
+  it("COMPILATION error returns failure with the original message and does not kill the session", async () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     try {
       const r = await s.execute("if then end", { timeoutMs: 5000 });
@@ -117,8 +117,8 @@ describe("LuaReplSession — erros propagados (RF-07)", () => {
     }
   });
 
-  // @slow: erro de runtime via error(); sessão deve permanecer utilizável
-  it("erro de RUNTIME retorna falha com a mensagem e não mata a sessão", async () => {
+  // @slow: runtime error via error(); session must stay usable
+  it("RUNTIME error returns failure with the message and does not kill the session", async () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     try {
       const r = await s.execute('error("boom explosivo")', { timeoutMs: 5000 });
@@ -131,8 +131,8 @@ describe("LuaReplSession — erros propagados (RF-07)", () => {
     }
   });
 
-  // @slow: print antes do erro — output parcial deve ser preservado junto à falha
-  it("output impresso ANTES do erro é preservado no resultado de falha", async () => {
+  // @slow: print before the error — partial output must be preserved alongside the failure
+  it("output printed BEFORE the error is preserved in the failure result", async () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     try {
       const r = await s.execute('print("parcial visível")\nerror("depois")', { timeoutMs: 5000 });
@@ -159,7 +159,7 @@ describe("LuaReplSession — resiliência (RNF-02, RNF-04)", () => {
     const s = await LuaReplSession.start({ projectRoot: root });
     await s.execute("AGENT_STATE.sobreviveu = 'sim'", { timeoutMs: 5000 });
     await s.persistSnapshot({ timeoutMs: 5000 });
-    s.simulateCrash(); // mata sem passar pelo fluxo normal
+    s.simulateCrash(); // kills without going through the normal flow
 
     const r = await s.execute("return AGENT_STATE.sobreviveu", { timeoutMs: 8000 });
     expect(r.ok).toBe(true);
@@ -169,8 +169,8 @@ describe("LuaReplSession — resiliência (RNF-02, RNF-04)", () => {
 });
 
 describe("journal episódico (RF-05)", () => {
-  // @slow: execução real para gerar evento com duração mensurável
-  it("cada turno apenda uma linha JSON com campos obrigatórios", async () => {
+  // @slow: real execution to generate an event with measurable duration
+  it("each turn appends a JSON line with the required fields", async () => {
     const logPath = path.join(root, "events.log");
     const s = await LuaReplSession.start({ projectRoot: root });
     const t0 = Date.now();
@@ -196,7 +196,7 @@ describe("journal episódico (RF-05)", () => {
     expect(typeof events[0]!.ts).toBe("string");
   });
 
-  it("append-only: dois eventos produzem duas linhas preservando a ordem", () => {
+  it("append-only: two events produce two lines preserving the order", () => {
     const logPath = path.join(root, "events.log");
     appendEvent(logPath, { event: "turn", status: "ok", durationMs: 1, scriptBytes: 2, outputBytes: 3 });
     appendEvent(logPath, { event: "turn", status: "err", durationMs: 4, scriptBytes: 5, outputBytes: 6 });

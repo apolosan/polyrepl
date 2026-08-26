@@ -1,11 +1,12 @@
-// RF-01: construção do chunk de turno — script do usuário codificado como
-// string Lua com escapes (\n, \", \\), garantindo UMA linha física única
-// (requisito do modo interativo, que lê linhas físicas), executado via
-// loadstring/load protegido, com sentinel e canal RET para retornos.
+// RF-01: per-turn chunk construction — user script encoded as a Lua
+// string literal with escapes (\n, \", \\), guaranteeing ONE single physical
+// line (required by interactive mode, which reads physical lines), executed
+// through a guarded loadstring/load, with a sentinel and a RET channel for
+// return values.
 
 /**
- * Codifica script arbitrário como literal de string Lua em uma só linha física.
- * Escapa barra invertida, aspas, quebras e NUL.
+ * Encode an arbitrary script as a Lua string literal on a single physical line.
+ * Escapes backslashes, quotes, line breaks and NUL.
  */
 export function quoteLuaString(s: string): string {
   return (
@@ -23,7 +24,7 @@ export function quoteLuaString(s: string): string {
 export function buildTurnChunk(script: string, nonce: string): string {
   const encoded = quoteLuaString(script);
 
-  // Uma única linha física sempre.
+  // Always a single physical line.
   const chunk =
     `do local __f,__e=(LUAREPL_LOADFN or loadstring or load)(${encoded},"=luarepl_turn");` +
     `if not __f then io.write("<<LUAREPL:${nonce}:ERR:" .. LUAREPL_HEX("compile: " .. tostring(__e)) .. ">>\\n") ` +
@@ -34,8 +35,10 @@ export function buildTurnChunk(script: string, nonce: string): string {
 
   return chunk;
 }
-// RF-13 (M1): chunks da ponte host-call — script roda dentro de coroutine;
-// yield do lado Lua vira sentinela REQ; host devolve resultado com resume.
+
+// RF-13 (M1): chunks for the host-call bridge — script runs inside a coroutine;
+// a yield on the Lua side becomes a REQ sentinel; the host returns the result
+// with resume.
 function makeHostDispatch(nonce: string): string {
   return (
     `local function __d(__r)` +
@@ -47,7 +50,7 @@ function makeHostDispatch(nonce: string): string {
   );
 }
 
-/** Primeiro estágio: cria coroutine com o script e dá o resume inicial. */
+/** First stage: create the coroutine holding the script and run its initial resume. */
 export function buildHostCallTurnChunk(script: string, nonce: string): string {
   return (
     `do ` + makeHostDispatch(nonce) +
@@ -57,7 +60,7 @@ export function buildHostCallTurnChunk(script: string, nonce: string): string {
   );
 }
 
-/** Estágios seguintes: resume com o resultado produzido pelo host. */
+/** Subsequent stages: resume with the result produced by the host. */
 export function buildHostResumeChunk(result: string, nonce: string): string {
   return `do ` + makeHostDispatch(nonce) + `;__d({coroutine.resume(__CO,${quoteLuaString(result)})}) end`;
 }

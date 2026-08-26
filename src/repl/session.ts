@@ -1,7 +1,7 @@
-// Sessão REPL persistente: spawn do interpretador Lua puro em modo -i,
-// protocolo sentinel por turno, snapshot/restore Memento (RF-03),
-// timeout SIGKILL (RNF-02) e re-spawn automático com restore (RNF-04).
-// DECISÃO DO USUÁRIO (2026-08-26): sem rep.lua/luarepl — interpretador ativo direto.
+// Persistent REPL session: spawn of the pure Lua interpreter in -i mode,
+// per-turn sentinel protocol, Memento snapshot/restore (RF-03),
+// SIGKILL timeout (RNF-02), and automatic re-spawn with restore (RNF-04).
+// USER DECISION (2026-08-26): no rep.lua/luarepl — active interpreter is direct.
 import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -23,7 +23,7 @@ export interface SnapshotInfo {
 
 export interface ExecuteOptions {
   timeoutMs: number;
-  /** RF-09: abort interrompe o turno imediatamente (mata subprocesso). */
+  /** RF-09: abort interrupts the turn immediately (kills the subprocess). */
   signal?: AbortSignal;
 }
 
@@ -89,7 +89,7 @@ export class LuaReplSession {
 
   constructor(public readonly projectRoot: string) {}
 
-  /** Fábrica canônica (padrão RF-03 do AGENTS.md §5): sessão pronta, snapshot restaurado. */
+  /** Canonical factory (AGENTS.md §5 RF-03 pattern): session ready, snapshot restored. */
   static async start(opts: Partial<SessionOptions> & { projectRoot: string }): Promise<LuaReplSession> {
     const session = new LuaReplSession(opts.projectRoot);
     await session.start(opts);
@@ -100,14 +100,14 @@ export class LuaReplSession {
     return path.join(this.projectRoot, ".agent", "snapshots", "agent_state.lua");
   }
 
-  /** RF-08/RNF-04: resolve interpretador, spawna em modo -i e instala o preamble. */
+  /** RF-08/RNF-04: resolves the interpreter, spawns it in -i mode, installs the preamble. */
   async start(opts: Partial<SessionOptions> = {}): Promise<void> {
     this.killedByUser = false;
     const interp = await discoverInterpreter(opts.luaBin ? { envLua: opts.luaBin } : {});
     this.luaBin = interp.bin;
 
-    // -i força modo interativo => processamento linha-a-linha com pipe aberto
-    // (sem a flag, lua trata stdin como script-arquivo e só executa no EOF).
+    // -i forces interactive mode => line-by-line processing with the pipe open
+    // (without the flag, lua treats stdin as a script file and only runs at EOF).
     this.interpreterBin = interp.bin;
     const child = spawn(interp.bin, ["-i"], { stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
@@ -118,29 +118,29 @@ export class LuaReplSession {
     this.leftover = "";
     this.firstReadDone = false;
 
-    // Preamble via buildTurnChunk => linha física única + sentinel próprio.
+    // Preamble via buildTurnChunk => single physical line + own sentinel.
     const initRes = await this.executeRaw(INIT_PREAMBLE, 10_000);
-    if (!initRes.ok) throw new Error(`falha ao inicializar REPL: ${initRes.error}`);
+    if (!initRes.ok) throw new Error(`failed to initialise REPL: ${initRes.error}`);
 
     const verRes = await this.executeRaw("return _VERSION", 5000);
     if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
 
-    // RF-03 restore: snapshot existente carregado silenciosamente (ausente = ok)
+    // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
     if (fs.existsSync(this.snapshotPath)) {
       const escPath = this.snapshotPath.replace(/[[\]]/g, "");
       const rn = randomNonce();
       const chunk =
         `do local __f=loadfile([==[${escPath}]==]);` +
-        `if not __f then io.write("<<LUAREPL:${rn}:ERR:"..LUAREPL_HEX("restore: loadfile falhou")..">>\\n") ` +
+        `if not __f then io.write("<<LUAREPL:${rn}:ERR:"..LUAREPL_HEX("restore: loadfile failed")..">>\\n") ` +
         `else local ok,err=pcall(__f);if not ok then io.write("<<LUAREPL:${rn}:ERR:"..LUAREPL_HEX(tostring(err))..">>\\n") else io.write("<<LUAREPL:${rn}:OK>>\\n") end end end`;
       const res = await this.writeAndCollect(chunk + "\n", 10_000, rn);
-      if (!res.ok) throw new Error(`restore de snapshot falhou: ${res.error}`);
+      if (!res.ok) throw new Error(`snapshot restore failed: ${res.error}`);
     }
   }
 
-  /** RF-02: executa código no processo vivo; globals persistem entre turnos. */
+  /** RF-02: executes code in the live process; globals persist across turns. */
   async execute(code: string, opts: ExecuteOptions): Promise<TurnResult> {
-    // RF-09/RNF-05: sinal já-abortado falha imediatamente, sem spawn nem execução
+    // RF-09/RNF-05: a pre-aborted signal fails immediately, without spawn or execution
     if (opts.signal?.aborted) {
       return { ok: false, error: "turn cancelled by abort signal", output: "" };
     }
@@ -148,7 +148,7 @@ export class LuaReplSession {
     return this.executeRaw(code, opts.timeoutMs, opts.signal);
   }
 
-  /** RNF-03/RF-03: serializa AGENT_STATE para disco; retorna metadados do dump. */
+  /** RNF-03/RF-03: serialises AGENT_STATE to disk; returns dump metadata. */
   async persistSnapshot(opts: ExecuteOptions): Promise<SnapshotInfo> {
     await this.ensureAlive();
     fs.mkdirSync(path.dirname(this.snapshotPath), { recursive: true });
@@ -162,18 +162,18 @@ export class LuaReplSession {
       `io.write("<<LUAREPL_RET>>"..LUAREPL_HEX(tostring(n)).."\\n");` +
       `io.write("<<LUAREPL:${nonce}:OK>>\\n") end`;
     const res = await this.writeAndCollect(chunk + "\n", opts.timeoutMs, nonce);
-    if (!res.ok) throw new Error(`dump de AGENT_STATE falhou: ${res.error}`);
+    if (!res.ok) throw new Error(`AGENT_STATE dump failed: ${res.error}`);
     const keyCount = Number(res.returns[0] ?? "0");
     const keysJoined = res.returns[1] ?? "";
     const keys = keysJoined.length > 0 ? keysJoined.split(",") : [];
     const bytes = fs.existsSync(this.snapshotPath) ? fs.statSync(this.snapshotPath).size : 0;
     if (keyCount < 0 || bytes === 0) {
-      throw new Error(`dump de AGENT_STATE falhou: io.open retornou nil para ${this.snapshotPath}`);
+      throw new Error(`AGENT_STATE dump failed: io.open returned nil for ${this.snapshotPath}`);
     }
     return { path: this.snapshotPath, bytes, keyCount, keys };
   }
 
-  /** Mata o processo SEM fluxo normal — usado em testes de resiliência (RNF-04). */
+  /** Kills the process WITHOUT the normal flow — used in resilience tests (RNF-04). */
   simulateCrash(): void {
     this.child?.kill("SIGKILL");
     this.child = null;
@@ -186,9 +186,9 @@ export class LuaReplSession {
   }
 
   /**
-   * RF-13 (M1): executa script com suporte a sub-chamadas ao host.
-   * Yield Lua => sentinela REQ => handler TS => resume com o resultado.
-   * Deadline único cobre todos os estágios; abort mata o subprocesso.
+   * RF-13 (M1): runs a script with host sub-call support.
+   * Lua yield => REQ sentinel => TS handler => resume with the result.
+   * A single deadline covers every stage; abort kills the subprocess.
    */
   async execWithHostCalls(
     script: string,
@@ -230,7 +230,7 @@ export class LuaReplSession {
 
   private async ensureAlive(): Promise<void> {
     if (this.child) return;
-    if (this.killedByUser) throw new Error("sessão encerrada explicitamente");
+    if (this.killedByUser) throw new Error("session closed explicitly");
     await this.start({ luaBin: this.luaBin || undefined });
     this.agentVersion++;
   }
@@ -249,7 +249,7 @@ export class LuaReplSession {
   ): Promise<TurnResult> {
     const child = this.child;
     if (!child || !child.stdin || !child.stdout) {
-      return Promise.resolve({ ok: false, error: "subprocesso morto", output: "" });
+      return Promise.resolve({ ok: false, error: "subprocess dead", output: "" });
     }
     const stdin = child.stdin;
     const stdout = child.stdout;
@@ -264,7 +264,7 @@ export class LuaReplSession {
       const timer = setTimeout(() => {
         cleanup();
         settled = true;
-        // RNF-02: loop infinito => SIGKILL; próxima chamada respawna (RNF-04)
+        // RNF-02: infinite loop => SIGKILL; next call re-spawns (RNF-04)
         this.simulateCrash();
         resolve({
           ok: false,
@@ -293,7 +293,7 @@ export class LuaReplSession {
         signal?.removeEventListener("abort", onAbort);
       };
 
-      // RF-09: abort durante o turno mata o subprocesso imediatamente (RNF-05 <1s)
+      // RF-09: abort during the turn kills the subprocess immediately (RNF-05 <1s)
       const onAbort = (): void => {
         if (settled) return;
         cleanup();
@@ -322,8 +322,8 @@ export class LuaReplSession {
           const lineOut = this.leftover.slice(0, nl);
           this.leftover = this.leftover.slice(nl + 1);
 
-          // modo interativo ecoa o input (prompt colado: "> <linha>");
-          // normaliza prefixos de prompt SÓ na comparação de eco
+          // Interactive mode echoes input (pasted prompt: "> <line>");
+          // normalises prompt prefixes ONLY for the echo comparison
           if (!this.echoSkipped) {
             const bare = lineOut.replace(/^(?:> )+/, "");
             if (bare === this.pendingEchoLine) {

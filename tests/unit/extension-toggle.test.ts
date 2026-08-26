@@ -46,15 +46,15 @@ async function run(pi: ReturnType<typeof makeFakePi>, args: string): Promise<voi
 }
 
 describe("/luarepl extensions toggle (RF-28, RF-29, RF-30)", () => {
-  it("RF-28: deactivate desativa SOMENTE tools de outras extensions/MCP; luarepl e builtins permanecem", async () => {
+  it("RF-28: deactivate only toggles tools from OTHER extensions/MCP; luarepl and built-ins remain", async () => {
     const pi = makeFakePi();
     await run(pi, "extensions deactivate");
     expect(pi.setActiveToolsCalls.length).toBe(1);
     expect([...pi.setActiveToolsCalls[0]!].sort()).toEqual(["bash", "edit", "luarepl", "read"]);
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/desativada/i);
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/deactivated/i);
   });
 
-  it("RF-29: activate restaura tools de extensions preservando selecao corrente", async () => {
+  it("RF-29: activate restores extension tools preserving the current selection", async () => {
     const pi = makeFakePi();
     await run(pi, "extensions deactivate");
     pi.setActiveTools(["luarepl", "read"]);
@@ -64,7 +64,7 @@ describe("/luarepl extensions toggle (RF-28, RF-29, RF-30)", () => {
     for (const keep of ["luarepl", "read"]) expect(next).toContain(keep);
   });
 
-  it("RF-30: luarepl nunca e alvo - deactivate repetido mantem luarepl sempre ativa", async () => {
+  it("RF-30: luarepl is never a target — repeated deactivate keeps luarepl always active", async () => {
     const pi = makeFakePi();
     await run(pi, "extensions deactivate");
     await run(pi, "extensions deactivate");
@@ -74,20 +74,20 @@ describe("/luarepl extensions toggle (RF-28, RF-29, RF-30)", () => {
     }
   });
 
-  it("RNF-07: activate sem deactivate previo e no-op seguro (notifica, nao chama setActiveTools)", async () => {
+  it("RNF-07: activate without a prior deactivate is a safe no-op (notifies, does not call setActiveTools)", async () => {
     const pi = makeFakePi();
     await run(pi, "extensions activate");
     expect(pi.setActiveToolsCalls.length).toBe(0);
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/nada a restaurar|ja ativas/i);
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/nada a restaurar|already active/i);
   });
 
-  it("RF-28: extensoes extras sao alcancaveis (deriva de getAllTools, sem cache)", async () => {
+  it("RF-28: extra extensions are reachable (derived from getAllTools, no cache)", async () => {
     const pi = makeFakePi({ extraExtensionTools: ["nova_tool"] });
     await run(pi, "extensions deactivate");
     expect(pi.setActiveToolsCalls.at(-1)).not.toContain("nova_tool");
   });
 
-  it("funcoes puras: deactivateExtensions/activateExtensions expoem ToggleResult coerente", () => {
+  it("pure functions: deactivateExtensions/activateExtensions expose a coherent ToggleResult", () => {
     const pi = makeFakePi();
     const api = {
       getActiveTools: pi.getActiveTools,
@@ -98,19 +98,19 @@ describe("/luarepl extensions toggle (RF-28, RF-29, RF-30)", () => {
     const a = api as any;
     const off = deactivateExtensions(a);
     expect(off.changed).toBe(true);
-    expect(off.message).toMatch(/desativada/i);
+    expect(off.message).toMatch(/deactivated/i);
     const offAgain = deactivateExtensions(a);
     expect(offAgain.changed).toBe(false);
     const on = activateExtensions(a);
     expect(on.changed).toBe(true);
-    expect(on.message).toMatch(/restaurada/i);
+    expect(on.message).toMatch(/restored/i);
   });
 
-  it("args invalidos do subcomando extensions nao tocam setActiveTools e informam uso", async () => {
+  it("invalid args for the extensions subcommand do not touch setActiveTools and report usage", async () => {
     const pi = makeFakePi();
     await run(pi, "extensions explodir");
     await run(pi, "extensios deactivate");
     expect(pi.setActiveToolsCalls.length).toBe(0);
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/uso/i);
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
   });
 });

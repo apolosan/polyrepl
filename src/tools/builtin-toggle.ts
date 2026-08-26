@@ -1,7 +1,8 @@
-// RF-10/RF-11/RF-12/RNF-07: toggle de tools built-in do pi via comando /luarepl.
-// RF-28/RF-29/RF-30: domínio adicional `extensions` (tools de outras extensions/MCP),
-// delegado a extension-toggle.ts. SEM estado em closure: modo deriva sempre de
-// getActiveTools+getAllTools (idempotente e à prova de /reload). COMANDO ≠ TOOL `luarepl`.
+// RF-10/RF-11/RF-12/RNF-07: toggle pi's built-in tools via the /luarepl command.
+// RF-28/RF-29/RF-30: extra `extensions` domain (tools from other extensions/MCP),
+// delegated to extension-toggle.ts. NO closure state: the mode is always derived
+// from getActiveTools + getAllTools (idempotent and /reload-proof).
+// COMMAND != TOOL `luarepl`.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
 
@@ -25,68 +26,68 @@ function builtinNames(api: BuiltinToggleApi): Set<string> {
   );
 }
 
-/** RF-10: remove builtins das ativas; extensions/MCP/luarepl ficam. */
+/** RF-10: remove built-ins from the active set; extensions/MCP/luarepl stay. */
 export function deactivateBuiltins(api: BuiltinToggleApi): ToggleResult {
   const builtins = builtinNames(api);
   const active = api.getActiveTools();
   const next = active.filter((n) => !builtins.has(n));
   if (next.length === active.length) {
-    return { changed: false, message: "luarepl builtin: já desativadas — nada a fazer." };
+    return { changed: false, message: "luarepl builtin: already deactivated — nothing to do." };
   }
   api.setActiveTools(next);
   const removed = active.length - next.length;
   return {
     changed: true,
-    message: `luarepl builtin: ${removed} tool(s) built-in DESATIVADA(S); ${next.length} ativa(s) (luarepl + extensions/MCP).`,
+    message: `luarepl builtin: ${removed} built-in tool(s) DEACTIVATED; ${next.length} active (luarepl + extensions/MCP).`,
   };
 }
 
-/** RF-11: une builtins de volta às ativas, preservando seleção atual. */
+/** RF-11: re-add built-ins to the active set, preserving the current selection. */
 export function activateBuiltins(api: BuiltinToggleApi): ToggleResult {
   const builtins = builtinNames(api);
   const active = new Set(api.getActiveTools());
   const missing = [...builtins].filter((n) => !active.has(n));
   if (missing.length === 0) {
-    return { changed: false, message: "luarepl builtin: nada a restaurar — todas já ativas." };
+    return { changed: false, message: "luarepl builtin: nothing to restore — all already active." };
   }
   const next = [...active, ...missing];
   api.setActiveTools(next);
   return {
     changed: true,
-    message: `luarepl builtin: ${missing.length} tool(s) built-in RESTAURADA(S); ${next.length} ativa(s) no total.`,
+    message: `luarepl builtin: ${missing.length} built-in tool(s) RESTORED; ${next.length} active in total.`,
   };
 }
 
 const USAGE =
-  "uso: /luarepl builtin activate|deactivate | /luarepl extensions activate|deactivate";
+  "usage: /luarepl builtin activate|deactivate | /luarepl extensions activate|deactivate";
 
 const HELP = [
-  "luarepl — gerenciador de tools do pi coding agent",
+  "luarepl — pi coding agent tool manager",
   "",
-  "Uso:",
-  "  /luarepl                          Mostra esta ajuda + desativa builtins e extensions",
-  "  /luarepl builtin activate         Restaura tools built-in do pi",
-  "  /luarepl builtin deactivate       Remove tools built-in (extensions + luarepl ficam)",
-  "  /luarepl extensions activate      Restaura tools de outras extensions/MCP",
-  "  /luarepl extensions deactivate    Remove tools de outras extensions/MCP (luarepl fica)",
+  "Usage:",
+  "  /luarepl                          Show this help + deactivate built-ins and extensions",
+  "  /luarepl builtin activate         Restore pi built-in tools",
+  "  /luarepl builtin deactivate       Remove built-in tools (extensions + luarepl remain)",
+  "  /luarepl extensions activate      Restore tools from other extensions/MCP",
+  "  /luarepl extensions deactivate    Remove tools from other extensions/MCP (luarepl remains)",
   "",
-  "Comportamento padrão (sem argumentos):",
-  "  Desativa builtins + extensions — apenas a tool luarepl permanece ativa.",
+  "Default behaviour (no arguments):",
+  "  Deactivates built-ins + extensions — only the luarepl tool stays active.",
   "",
-  "A tool luarepl NUNCA é afetada por estes comandos.",
+  "The luarepl tool is NEVER affected by these commands.",
 ].join("\n");
 
-/** Registra o comando /luarepl (COMANDO — não confundir com a tool `luarepl`). */
+/** Registers the /luarepl command (COMMAND — do not confuse with the `luarepl` tool). */
 export function registerBuiltinToggleCommand(api: ExtensionAPI): void {
   api.registerCommand("luarepl", {
     description:
-      "Controla tools do pi: '/luarepl builtin deactivate|activate' (tools built-in) ou '/luarepl extensions deactivate|activate' (tools de OUTRAS extensions/MCP; a tool luarepl é preservada).",
+      "Controls pi tools: '/luarepl builtin deactivate|activate' (built-in tools) or '/luarepl extensions deactivate|activate' (tools from OTHER extensions/MCP; the luarepl tool is preserved).",
     handler: async (args, ctx) => {
       const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
       const notify = (msg: string, level?: string): void => {
         (ctx as { ui?: { notify(m: string, l?: string): void } } | undefined)?.ui?.notify(msg, level);
       };
-      // Sem argumentos: help + defaults (RF-30: deactivate builtins + extensions)
+      // No arguments: help + defaults (RF-30: deactivate built-ins + extensions)
       if (parts.length === 0) {
         notify(HELP, "info");
         const builtinResult = deactivateBuiltins(api);
@@ -96,13 +97,12 @@ export function registerBuiltinToggleCommand(api: ExtensionAPI): void {
         notify(msgs.join("\n"), "info");
         return;
       }
-      // RF-28/29/30: domínio "extensions" roteado para extension-toggle.
+      // RF-28/29/30: the `extensions` domain is routed to extension-toggle.
       if (parts[0] === "extensions") {
         try {
-          // dominio ja filtrado acima; ?? cobre o tipo (null so ocorre fora de "extensions")
           const extResult = handleExtensionSubcommand(parts, api) ?? {
             changed: false,
-            message: "uso: /luarepl extensions activate|deactivate",
+            message: "usage: /luarepl extensions activate|deactivate",
           };
           notify(extResult.message, extResult.changed ? "info" : "warning");
         } catch (e) {

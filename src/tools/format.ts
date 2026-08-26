@@ -1,5 +1,5 @@
-// RF-04: formatação do texto voltado ao modelo — output impresso,
-// valores de retorno, anotação de truncamento (50KB/2000 linhas) e bloco de erro.
+// RF-04: formatting of model-facing text — printed output, return values,
+// truncation annotation (50KB / 2000 lines) and error block.
 
 export interface TurnOk {
   ok: true;
@@ -13,7 +13,7 @@ export interface TurnErr {
 }
 export type TurnResult = TurnOk | TurnErr;
 
-/** Forma estrutural do resultado de truncateHead (pi-coding-agent). */
+/** Structural shape of truncateHead (pi-coding-agent) result. */
 export interface TruncationShape {
   truncated: boolean;
   content: string;
@@ -24,8 +24,8 @@ export interface TruncationShape {
 }
 
 /**
- * Retorna a linha de anotação quando houve truncamento; null caso contrário.
- * Formato segue a doc oficial do pi ([Output truncated: N of M lines ...]).
+ * Returns the annotation line when truncation occurred; null otherwise.
+ * Format follows pi's official doc ([Output truncated: N of M lines ...]).
  */
 export function annotateTruncation(
   truncation: TruncationShape | null,

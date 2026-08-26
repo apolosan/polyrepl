@@ -1,5 +1,5 @@
-// RF-01: canal de protocolo entre host TS e o subprocesso Lua em modo -i.
-// Sentinel por turno + payloads hex-encoded + remoção de ruído (banner/prompt).
+// RF-01: protocol channel between the TS host and the Lua subprocess in -i mode.
+// One sentinel per turn + hex-encoded payloads + noise stripping (banner/prompt).
 
 export interface SentinelOk {
   kind: "ok";
@@ -13,7 +13,7 @@ export interface SentinelErr {
 export interface SentinelReq {
   kind: "req";
   nonce: string;
-  /** payload decodificado: "<kind>\x01<prompt>" */
+  /** decoded payload: "<kind>\x01<prompt>" */
   payload: string;
 }
 export type Sentinel = SentinelOk | SentinelErr | SentinelReq;
@@ -28,7 +28,7 @@ export function hexDecode(hex: string): string {
   return Buffer.from(hex, "hex").toString("utf8");
 }
 
-/** Reconhece uma linha-sentinel; retorna null se a linha não for sentinel. */
+/** Recognises a sentinel line; returns null if the line is not a sentinel. */
 export function parseSentinelLine(line: string): Sentinel | null {
   const trimmed = line.replace(/\r$/, "");
   const m = SENTINEL_RE.exec(trimmed);
@@ -40,22 +40,22 @@ export function parseSentinelLine(line: string): Sentinel | null {
 }
 
 /**
- * Remove ruído do REPL: banner de abertura (primeira leitura) e prefixos de
- * prompt "> " exatos no início do fluxo. Nunca altera conteúdo interno
- * (ex.: "x > y" permanece intacto).
+ * Strip REPL noise: opening banner (first read only) and exact "> " prompt
+ * prefixes at the start of the stream. Never mutates payload content
+ * (e.g. "x > y" stays intact).
  */
 export function stripReplNoise(raw: string, opts: { firstRead: boolean }): string {
   let out = raw;
   if (opts.firstRead) {
-    // banner do interpretador puro: "Lua 5.5.1  Copyright (C) ..."
+    // Pure interpreter banner: "Lua 5.5.1  Copyright (C) ..."
     out = out.replace(/^Lua \d+\.\d+[^\n]*\n/, "");
   }
-  // sequência exata de prompts no início ("> " repetido)
+  // Exact prompt sequence at the start ("> " repeated)
   out = out.replace(/^(?:> )+/, "");
   return out;
 }
 
-/** Gera um nonce hexadecimal aleatório de N bytes (default 4 => 8 chars). */
+/** Generates a random hexadecimal nonce of N bytes (default 4 => 8 chars). */
 export function randomNonce(bytes = 4): string {
   const buf = Buffer.alloc(bytes);
   for (let i = 0; i < bytes; i++) buf[i] = Math.floor(Math.random() * 256);
