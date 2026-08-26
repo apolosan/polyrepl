@@ -1,10 +1,14 @@
-// RF-06: envelope auditavel por turno — modelo [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]
-// ordenado conforme AGENTS.md S10, restricao 11.
+// RF-06: per-turn audit envelope — model [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END].
+// Order follows AGENTS.md §10, restriction 11.
 //
-// [INPUT] e envolto em fences lua para syntax highlighting no TUI.
-// [OUTPUT] fica como texto plano (nao e codigo Lua).
-// O bloco [OUTPUT] e encapsulado em --[[ ... ]] (com escape de ]]]) —
-// e dado de runtime, nao codigo executavel.
+// [INPUT] is wrapped in a lua fence so the Markdown component (renderResult)
+// calls the Lua syntax highlighter; [OUTPUT] is rendered as a fenced plain-text
+// block (`text`) — it is runtime output, not executable code, so we keep it
+// outside the Lua language hint.
+//
+// Previous versions wrapped [OUTPUT] in a Lua long comment (--[[ ... ]]).
+// That escape was unsound (a `]]` in the agent output would close the comment)
+// and broke copy/paste. The fenced `text` block is portable and safe.
 
 export interface EnvelopeInput {
   env: { lua: string; rep: string; luarepl: string };
@@ -17,41 +21,56 @@ export interface EnvelopeInput {
     | { ok: false; reason: string };
 }
 
-/** Escapa sequencias ]] no corpo do [OUTPUT] para --[[ ... ]] validos. */
-function blockCommentEscape(s: string): string {
-  return s.replace(/\]\]/g, "]]\\]");
+export interface EnvelopeSection {
+  /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
+  label: "ENV" | "STATE" | "INPUT" | "OUTPUT" | "DUMP" | "END";
+  /** Markdown body for this section (no surrounding fence). */
+  body: string;
+  /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
+  lang?: string;
 }
 
-const FENCE_OPEN = "```lua";
-const FENCE_CLOSE = "```";
+const FENCE_LUA = "\x60\x60\x60lua";
+const FENCE_TEXT = "\x60\x60\x60text";
+const FENCE_CLOSE = "\x60\x60\x60";
 
+/**
+ * Build a Markdown-flavoured envelope as a sequence of sections.
+ *
+ * The Markdown renderer in pi-tui turns ```lua blocks into syntax-highlighted
+ * code (via cli-highlight exposed by highlightCode from pi-coding-agent);
+ * ```text blocks render as monospace plain text.
+ */
 export function buildEnvelope(input: EnvelopeInput): string {
-  const keys = input.stateKeys.length > 0
-    ? `${input.stateKeys.join(", ")} `
-    : "";
-  const stateLine = `[STATE] AGENT_STATE keys: ${keys}(${input.stateKeys.length} entries, AGENT_VERSION=${input.agentVersion})`;
-  const envLine = `[ENV] lua=${input.env.lua} rep=${input.env.rep} luarepl=${input.env.luarepl}`;
-  const dumpLine = input.dump.ok
-    ? `[DUMP] path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
-    : `[DUMP][ERROR] ${input.dump.reason}`;
+  return buildEnvelopeSections(input).map(renderSection).join("\n\n");
+}
 
-  // [INPUT]: codigo Lua envolto em fences para syntax highlighting
-  const inputSection = `${FENCE_OPEN}\n-- [INPUT]\n${input.input}\n${FENCE_CLOSE}`;
-
-  // [OUTPUT]: texto plano (nao e codigo Lua)
-  const outputSection = input.output.length > 0
-    ? `-- [OUTPUT]\n--[[\n${blockCommentEscape(input.output)}\n]]\]`
-    : `-- [OUTPUT]`;
+/** Decompose an envelope into sections. Useful for structured rendering/tests. */
+export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
+  const keys =
+    input.stateKeys.length > 0 ? `${input.stateKeys.join(", ")} ` : "";
+  const stateBody =
+    `AGENT_STATE keys: ${keys}(${input.stateKeys.length} entries, AGENT_VERSION=${input.agentVersion})`;
+  const envBody =
+    `lua=${input.env.lua} rep=${input.env.rep} luarepl=${input.env.luarepl}`;
+  const dumpBody = input.dump.ok
+    ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
+    : `ERROR ${input.dump.reason}`;
 
   return [
-    `-- ${envLine}`,
-    `-- ${stateLine}`,
-    "",
-    inputSection,
-    "",
-    outputSection,
-    `-- ${dumpLine}`,
-    "-- [END]",
-  ].join("\n");
+    { label: "ENV", body: envBody, lang: "text" },
+    { label: "STATE", body: stateBody, lang: "text" },
+    { label: "INPUT", body: input.input, lang: "lua" },
+    { label: "OUTPUT", body: input.output, lang: "text" },
+    { label: "DUMP", body: dumpBody, lang: "text" },
+    { label: "END", body: "", lang: undefined },
+  ];
 }
 
+/** Render one section to its Markdown fragment (header + fenced body when present). */
+function renderSection(section: EnvelopeSection): string {
+  const header = `## [${section.label}]`;
+  if (!section.body) return header;
+  const fence = section.lang === "lua" ? FENCE_LUA : FENCE_TEXT;
+  return `${header}\n${fence}\n${section.body}\n${FENCE_CLOSE}`;
+}

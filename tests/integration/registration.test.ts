@@ -43,7 +43,7 @@ describe("luareplExtension — registro e RF-12", () => {
     // contrato da tool
     const def = registerTool.mock.calls[0]![0] as Record<string, unknown>;
     expect(def.name).toBe("luarepl");
-    expect(String(def.description)).toMatch(/REPL Lua persistente/i);
+    expect(String(def.description)).toMatch(/persistent Lua REPL/i);
 
     // COMANDO /luarepl registrado (distinto da tool)
     expect(fakePi.registerCommand).toHaveBeenCalledWith(

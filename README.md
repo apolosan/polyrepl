@@ -1,8 +1,8 @@
 # luarepl
 
-Extension pi coding agent que define a tool `luarepl` como ambiente **exclusivo** de execução de ações do agente — REPL Lua persistente com contexto-como-variável (RLM), print-gating e memória ativa.
+pi coding agent extension that defines the `luarepl` tool as the **exclusive** action execution environment for the agent — a persistent Lua REPL with context-as-variable (RLM), print-gating, and active memory.
 
-## Instalação
+## Installation
 
 ```bash
 bun install
@@ -10,32 +10,36 @@ bun run build
 pi install .
 ```
 
-## Uso pela LLM
+## Usage by the LLM
 
 ```
 luarepl({ code: "AGENT_STATE.total = 41", timeout_ms?: 60000 })
 ```
 
-- Estado entre turnos: tabela global `AGENT_STATE` (snapshot automático em `.agent/snapshots/`).
-- Só `print`/`io.write`/`return` entram na janela de contexto (print-gating).
-- Output truncado em 50KB/2000 linhas; versão completa em `.agent/last-full-output.log`.
-- Journal por turno em `.agent/events.log`; envelope auditável `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]`.
+- State between turns: global table `AGENT_STATE` (automatic snapshot under `.agent/snapshots/`).
+- Only `print`/`io.write`/`return` enter the context window (print-gating).
+- Output truncated at 50KB / 2000 lines; the full version lands at `.agent/last-full-output.log`.
+- Per-turn journal at `.agent/events.log`; auditable envelope `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]`.
 
-## Interpretador Lua
+## Lua interpreter
 
-Executa o interpretador Lua **puro** em modo interativo (`-i`) — sem rep.lua/luarepl (decisão do usuário, 2026-08-26). Resolução automática da versão mais recente estável: `lua5.5 → lua5.4 → lua5.3 → lua5.2 → lua5.1 → lua`. Override: env `LUAREPL_LUA=/caminho/para/lua`.
+Runs the **pure** Lua interpreter in interactive mode (`-i`) — no rep.lua/luarepl (user decision, 2026-08-26). Automatic resolution to the latest stable version: `lua5.5 → lua5.4 → lua5.3 → lua5.2 → lua5.1 → lua`. Override via env `LUAREPL_LUA=/path/to/lua`.
 
-## Desenvolvimento
+## Development
 
-| Comando | Ação |
+| Command | Action |
 |---|---|
-| `bun run test` | suíte vitest (unit + integration, spawn real) |
+| `bun run test` | vitest suite (unit + integration, real spawn) |
 | `bunx tsc --noEmit` | lint |
-| `bun run build` | build para `dist/` |
+| `bun run build` | build to `dist/` |
 | `bunx pi -e ./dist/index.js --print "..."` | smoke |
 
-Requisitos rastreáveis: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Diretrizes do projeto: [`AGENTS.md`](AGENTS.md).
+Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Project directives: [`AGENTS.md`](AGENTS.md).
 
-## Versionamento
+## Versioning
 
-Repo colocado (`jj git init --colocate`). Agente usa **jj** exclusivamente; `git` é ferramenta do usuário.
+Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `git` is the user's tool.
+
+## Language
+
+All authored content in this project (code, comments, docs, commit messages, envelopes) MUST be in American English (en-US). See AGENTS.md §Restriction 13.
