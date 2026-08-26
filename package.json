@@ -19,18 +19,15 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",
+   "bench": "bun run bench/oolong-lite.bench.ts",
     "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\""
   },
   "dependencies": {
     "@sinclair/typebox": "^0.32.0"
   },
-  "peerDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*"
+  "peerDependencies": {    "@earendil-works/pi-coding-agent": "*"
   },
-  "devDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*",
+  "devDependencies": {    "@earendil-works/pi-coding-agent": "*",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^2.1.9",
     "typescript": "^5.4.0",

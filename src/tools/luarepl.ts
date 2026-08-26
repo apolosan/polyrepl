@@ -4,6 +4,8 @@ import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead } from "@earendil-wo
 import { buildEnvelope } from "../repl/envelope.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
+import { createHostRegistryBackend } from "../rlm/backend.js";
+import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 
 export const LUAREPL_VERSION = "0.1.0";
@@ -59,7 +61,7 @@ export const luareplTool = {
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
-    ctx?: { cwd?: string },
+    ctx?: { cwd?: string; modelRegistry?: unknown; model?: unknown },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     // RF-09: sinal já-abortado => falha imediata, sem spawn
     if (signal?.aborted) {
@@ -72,7 +74,32 @@ export const luareplTool = {
     const t0 = Date.now();
 
     const session = await getSession(projectRoot);
-    const result = await session.execute(params.code, { timeoutMs, signal });
+    // M1/RF-13: turno roteado pela ponte host-call quando RLM disponível
+    let rlm: Rlm | null = null;
+    if (process.env.LUAREPL_RLM !== "0" && ctx?.modelRegistry && ctx?.model) {
+      const journalPath = `${projectRoot}/.agent/events.log`;
+      rlm = createRlm({
+        backend: createHostRegistryBackend(
+          ctx.modelRegistry as Parameters<typeof createHostRegistryBackend>[0],
+          ctx.model as Parameters<typeof createHostRegistryBackend>[1],
+        ),
+        budget: {},
+        onEvent: (e) =>
+          appendEvent(journalPath, { event: `sub_llm_${e.type.replace("sub_llm_", "")}`, ...e }),
+      });
+    }
+    const result = rlm
+      ? await session.execWithHostCalls(
+          params.code,
+          async (req) => {
+            if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
+              throw new Error(`HOST_CALL desconhecida: ${req.kind}`);
+            }
+            return rlm.llmQuery(req.prompt, { signal });
+          },
+          { timeoutMs, signal },
+        )
+      : await session.execute(params.code, { timeoutMs, signal });
     const durationMs = Date.now() - t0;
 
     // Memento: dump SEMPRE ao fim do turno (Restrição 11 / P-3)
@@ -93,9 +120,11 @@ export const luareplTool = {
       outputBytes: Buffer.byteLength(result.output),
     });
 
-    const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []).slice(0, 20) : [];
+      // RF-06: TODAS as chaves persistem no envelope (Restrição 11/§10);
+    // máscara anterior .slice(0,20) omite auditoria. Sem teto arbitrário.
+    const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
     const envelope = buildEnvelope({
-      env: { lua: session.luaVersion, rep: "rep.lua", luarepl: LUAREPL_VERSION },
+      env: { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, luarepl: LUAREPL_VERSION },
       stateKeys,
       agentVersion: session.agentVersion,
       input: params.code,

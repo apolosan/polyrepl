@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { discoverInterpreter } from "./interpreter.js";
 import { parseSentinelLine, randomNonce, stripReplNoise } from "./protocol.js";
-import { buildTurnChunk } from "./turnchunk.js";
+import { buildHostCallTurnChunk, buildHostResumeChunk, buildTurnChunk } from "./turnchunk.js";
 
 export interface SessionOptions {
   projectRoot: string;
@@ -28,7 +28,13 @@ export interface ExecuteOptions {
 }
 
 export type TurnResult =
-  | { ok: true; output: string; returns: string[] }
+  | {
+    ok: true;
+    output: string;
+    returns: string[];
+    /** presente quando o turno pausou em yield aguardando o host (RF-13) */
+    hostReq?: { kind: string; prompt: string };
+  }
   | { ok: false; error: string; output: string };
 
 const INIT_PREAMBLE = `
@@ -60,6 +66,12 @@ LUAREPL_DUMP = function(p)
   for _ in pairs(AGENT_STATE) do n = n + 1 end
   return n
 end
+llm_query = function(prompt, _opts)
+  return coroutine.yield({ kind = "llm_query", prompt = tostring(prompt) })
+end
+rlm_query = function(query, ctx, _opts)
+  return coroutine.yield({ kind = "llm_query", prompt = tostring(query) .. "\\n\\n<context>\\n" .. tostring(ctx or "") .. "\\n</context>" })
+end
 `;
 
 export class LuaReplSession {
@@ -71,6 +83,8 @@ export class LuaReplSession {
   private echoSkipped = false;
   private pendingEchoLine = "";
   public luaVersion = "";
+  /** Binário do interpretador resolvido (rótulo [ENV] verídico). */
+  public interpreterBin = "";
   public agentVersion = 1;
 
   constructor(public readonly projectRoot: string) {}
@@ -94,6 +108,7 @@ export class LuaReplSession {
 
     // -i força modo interativo => processamento linha-a-linha com pipe aberto
     // (sem a flag, lua trata stdin como script-arquivo e só executa no EOF).
+    this.interpreterBin = interp.bin;
     const child = spawn(interp.bin, ["-i"], { stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
     child.on("exit", () => {
@@ -168,6 +183,47 @@ export class LuaReplSession {
     this.killedByUser = true;
     this.child?.kill();
     this.child = null;
+  }
+
+  /**
+   * RF-13 (M1): executa script com suporte a sub-chamadas ao host.
+   * Yield Lua => sentinela REQ => handler TS => resume com o resultado.
+   * Deadline único cobre todos os estágios; abort mata o subprocesso.
+   */
+  async execWithHostCalls(
+    script: string,
+    handler: (req: { kind: string; prompt: string }) => Promise<string>,
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<TurnResult> {
+    await this.ensureAlive();
+    const deadline = Date.now() + Math.max(1, opts?.timeoutMs ?? 30000);
+    let accumulated = "";
+    let arg: string = script;
+    let isResume = false;
+    for (;;) {
+      const nonce = randomNonce();
+      const chunk = isResume
+        ? buildHostResumeChunk(arg, nonce)
+        : buildHostCallTurnChunk(arg, nonce);
+      const remaining = Math.max(1, deadline - Date.now());
+      const res = await this.writeAndCollect(chunk + "\n", remaining, nonce, opts?.signal);
+      accumulated += res.output;
+      if (!res.ok) return { ok: false, error: res.error, output: accumulated };
+      if (res.hostReq) {
+        try {
+          arg = await handler(res.hostReq);
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            output: accumulated,
+          };
+        }
+        isResume = true;
+        continue;
+      }
+      return { ok: true, output: accumulated, returns: res.returns };
+    }
   }
 
   // ---------- internals ----------
@@ -283,6 +339,18 @@ export class LuaReplSession {
             cleanup();
             settled = true;
             settled = true;
+            if (sentinel.kind === "req") {
+              const parts = sentinel.payload.split("\x01");
+              cleanup();
+              settled = true;
+              resolve({
+                ok: true,
+                output,
+                returns: [],
+                hostReq: { kind: parts[0] ?? "", prompt: parts.slice(1).join("\x01") },
+              });
+              return;
+            }
             if (sentinel.kind === "ok") {
               resolve({ ok: true, output, returns: retsBuffered ? pendingReturns : [] });
             } else {

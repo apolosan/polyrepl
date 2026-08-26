@@ -1,57 +1,131 @@
+// RF-06: envelope auditável [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END].
+// Marcadores viram comentários Lua (`-- [...]`) e envelope é envelopado em
+// fences ` ```lua` para highlighting no TUI / consumers Markdown.
 import { describe, expect, it } from "vitest";
 import { buildEnvelope } from "../../src/repl/envelope.js";
 
-// RF-06: envelope auditável [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]
-// na ordem canônica do modelo de saída obrigatório (AGENTS.md §10 / Restrição 11).
-describe("buildEnvelope (RF-06)", () => {
-  const base = {
-    env: { lua: "Lua 5.1.5", rep: "/usr/local/bin/rep.lua", luarepl: "0.1.0" },
-    stateKeys: ["total", "nome"],
-    agentVersion: 3,
-    input: "AGENT_STATE.total = 41",
-    output: "ok\nfeito",
-    dump: { ok: true as const, path: "/p/state.lua", bytes: 128, keyCount: 2 },
-  };
+const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", luarepl: "0.1.0" };
+const baseDump = { ok: true as const, path: "/tmp/snap.lua", bytes: 1668, keyCount: 7 };
 
-  it("contém os seis marcadores na ordem canônica", () => {
-    const env = buildEnvelope(base);
-    const order = ["[ENV]", "[STATE]", "[INPUT]", "[OUTPUT]", "[DUMP]", "[END]"].map((m) =>
-      env.indexOf(m),
+describe("buildEnvelope (RF-06)", () => {
+  it("envelope envelopa o conteúdo em fences ```lua", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "print('x')",
+      output: "x\n",
+      dump: baseDump,
+    });
+    expect(env.split("\n")[0]).toBe("```lua");
+    expect(env.trimEnd().endsWith("```")).toBe(true);
+  });
+
+  it("ordem canônica: ENV → STATE → INPUT → OUTPUT → DUMP → END", () => {
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "print('x')", output: "x\n", dump: baseDump,
+    });
+    const order = ["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"].map((m) =>
+      env.indexOf(`-- [${m}]`),
     );
     expect(order.every((i) => i >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (let i = 1; i < order.length; i++) expect(order[i]! > order[i - 1]!).toBe(true);
+  });
+
+  it("todos os marcadores são comentários Lua (prefixo `-- `)", () => {
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "x=1", output: "", dump: baseDump,
+    });
+    for (const m of ["[ENV]", "[STATE]", "[INPUT]", "[OUTPUT]", "[DUMP]", "[END]"]) {
+      // marcador deve aparecer apenas na forma `-- [m]`, nunca como código
+      const bare = env.split(`-- ${m}`).length - 1;
+      const total = env.split(m).length - 1;
+      expect(bare).toBeGreaterThan(0);
+      expect(bare).toBe(total);
+    }
+  });
+
+  it("[INPUT] corpo permanece executável (sem prefixo de comentário)", () => {
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "local s = 'oi'\nprint(s)",
+      output: "",
+      dump: baseDump,
+    });
+    // código dentro do bloco [INPUT] não pode ter `-- ` no início de cada linha
+    const inputBlock = env.split("-- [INPUT]\n")[1]!.split("\n-- [OUTPUT]")[0]!;
+    expect(inputBlock).toContain("local s = 'oi'");
+    expect(inputBlock).toContain("print(s)");
+    // primeira linha do corpo não é comentário
+    expect(inputBlock.split("\n")[0]).not.toMatch(/^\s*--/);
+  });
+
+
+
+  it("[OUTPUT] escapa sequências `]]` no corpo", () => {
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "x", output: "linha ]] perigosa\noutra ]]\n",
+      dump: baseDump,
+    });
+    expect(env).toContain("linha ]]\\] perigosa");
+    expect(env).toContain("outra ]]\\]");
+  });
+
+  it("[OUTPUT] vazio produz apenas o marcador `-- [OUTPUT]`, sem block", () => {
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: [], agentVersion: 1,
+      input: "x", output: "", dump: baseDump,
+    });
+    expect(env).toMatch(/-- \[OUTPUT\]\n-- \[DUMP\]/);
+    expect(env).not.toContain("--[[");
   });
 
   it("[ENV] interpola versão lua, path do rep e versão da tool", () => {
-    const env = buildEnvelope(base);
-    expect(env).toMatch(/^\[ENV\] lua=Lua 5\.1\.5 rep=\/usr\/local\/bin\/rep\.lua luarepl=0\.1\.0$/m);
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "x", output: "", dump: baseDump,
+    });
+    expect(env).toContain("-- [ENV] lua=Lua 5.5 rep=lua5.5 -i luarepl=0.1.0");
   });
 
   it("[STATE] lista chaves, total e AGENT_VERSION", () => {
-    const env = buildEnvelope(base);
-    expect(env).toMatch(/\[STATE\] AGENT_STATE keys: total, nome \(2 entries, AGENT_VERSION=3\)/);
-  });
-
-  it("[OUTPUT] preserva múltiplas linhas do output impresso", () => {
-    const env = buildEnvelope(base);
-    expect(env).toContain("[OUTPUT]\nok\nfeito");
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a", "b", "c"], agentVersion: 7,
+      input: "x", output: "", dump: baseDump,
+    });
+    expect(env).toContain("-- [STATE] AGENT_STATE keys: a, b, c (3 entries, AGENT_VERSION=7)");
   });
 
   it("[DUMP] registra path, bytes e chaves serializadas", () => {
-    const env = buildEnvelope(base);
-    expect(env).toMatch(/\[DUMP\] path=\/p\/state\.lua bytes=128 keys=2/);
+    const env = buildEnvelope({
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "x", output: "", dump: baseDump,
+    });
+    expect(env).toContain("-- [DUMP] path=/tmp/snap.lua bytes=1668 keys=7");
   });
 
   it("variante de falha de dump produz [DUMP][ERROR] com razão", () => {
     const env = buildEnvelope({
-      ...base,
-      dump: { ok: false as const, reason: "disk full" },
+      env: baseEnv, stateKeys: ["a"], agentVersion: 1,
+      input: "x", output: "",
+      dump: { ok: false, reason: "io.open nil" },
     });
-    expect(env).toMatch(/\[DUMP\]\[ERROR\] disk full/);
+    expect(env).toContain("-- [DUMP][ERROR] io.open nil");
   });
 
-  it("estado vazio renderiza '(0 entries)' sem vírgulas soltas", () => {
-    const env = buildEnvelope({ ...base, stateKeys: [] });
-    expect(env).toMatch(/\[STATE\] AGENT_STATE keys: \(0 entries/);
+  it("RF-06: stateKeys NUNCA é truncado (envolve TODAS as chaves do AGENT_STATE)", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: Array.from({ length: 50 }, (_, i) => "k" + i),
+      agentVersion: 1,
+      input: "x", output: "",
+      dump: baseDump,
+    });
+    expect(env).toMatch(/\(50 entries/);
+    expect(env).toContain("k0,");
+    expect(env).toContain("k49");
   });
 });

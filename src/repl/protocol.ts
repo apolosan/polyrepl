@@ -1,4 +1,4 @@
-// RF-01: canal de protocolo entre host TS e o subprocesso rep.lua.
+// RF-01: canal de protocolo entre host TS e o subprocesso Lua em modo -i.
 // Sentinel por turno + payloads hex-encoded + remoção de ruído (banner/prompt).
 
 export interface SentinelOk {
@@ -10,9 +10,15 @@ export interface SentinelErr {
   nonce: string;
   error: string;
 }
-export type Sentinel = SentinelOk | SentinelErr;
+export interface SentinelReq {
+  kind: "req";
+  nonce: string;
+  /** payload decodificado: "<kind>\x01<prompt>" */
+  payload: string;
+}
+export type Sentinel = SentinelOk | SentinelErr | SentinelReq;
 
-const SENTINEL_RE = /^<<LUAREPL:([0-9a-f]+):(OK|ERR:([0-9a-f]*))>>$/;
+const SENTINEL_RE = /^<<LUAREPL:([0-9a-f]+):(OK|ERR:([0-9a-f]*)|REQ:([0-9a-f]*))>>$/
 
 export function hexEncode(s: string): string {
   return Buffer.from(s, "utf8").toString("hex");
@@ -29,6 +35,7 @@ export function parseSentinelLine(line: string): Sentinel | null {
   if (!m) return null;
   const [, nonce, kind, payload] = m;
   if (kind === "OK") return { kind: "ok", nonce: nonce! };
+  if ((kind ?? "").startsWith("REQ")) return { kind: "req", nonce: nonce!, payload: hexDecode(m[4] ?? "") };
   return { kind: "err", nonce: nonce!, error: hexDecode(payload ?? "") };
 }
 
