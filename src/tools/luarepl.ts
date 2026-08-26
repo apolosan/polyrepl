@@ -8,7 +8,7 @@ import { createHostRegistryBackend } from "../rlm/backend.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 
-export const LUAREPL_VERSION = "0.1.0";
+export const LUAREPL_VERSION = "0.3.0";
 
 const sessions = new Map<string, LuaReplSession>();
 

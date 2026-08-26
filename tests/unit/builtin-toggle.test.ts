@@ -70,8 +70,8 @@ describe("/luarepl builtin toggle (RF-10, RF-11, RNF-07)", () => {
   });
   it("args inválidos não tocam setActiveTools e informam uso", async () => {
     const pi = makeFakePi();
+    // NOTA: args undefined/vazio NAO e invalido — dispara o default (help + deactivate-all).
     await run(pi, "builtin explodir");
-    await run(pi, undefined);
     await run(pi, "activate"); // falta subcomando builtin
     expect(pi.setActiveTools).not.toHaveBeenCalled();
     expect(pi.notify.mock.calls[0]![0]).toMatch(/uso/i);

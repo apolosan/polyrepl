@@ -1,6 +1,6 @@
 // RF-06: envelope auditável [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END].
-// Marcadores viram comentários Lua (`-- [...]`) e envelope é envelopado em
-// fences ` ```lua` para highlighting no TUI / consumers Markdown.
+// Marcadores viram comentários Lua (`-- [...]`); fences ````lua` envolvem
+// apenas o bloco [INPUT] (highlighting); [OUTPUT] vai em block comment --[[ ]].
 import { describe, expect, it } from "vitest";
 import { buildEnvelope } from "../../src/repl/envelope.js";
 
@@ -8,7 +8,7 @@ const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", luarepl: "0.1.0" };
 const baseDump = { ok: true as const, path: "/tmp/snap.lua", bytes: 1668, keyCount: 7 };
 
 describe("buildEnvelope (RF-06)", () => {
-  it("envelope envelopa o conteúdo em fences ```lua", () => {
+  it("[INPUT] é envelopado em fences ```lua; envelope inicia em -- [ENV] e termina em -- [END]", () => {
     const env = buildEnvelope({
       env: baseEnv,
       stateKeys: ["a"],
@@ -17,8 +17,11 @@ describe("buildEnvelope (RF-06)", () => {
       output: "x\n",
       dump: baseDump,
     });
-    expect(env.split("\n")[0]).toBe("```lua");
-    expect(env.trimEnd().endsWith("```")).toBe(true);
+    // contrato M2..M12: fences envolvem APENAS o bloco [INPUT];
+    // envelope inicia com -- [ENV] e termina com -- [END].
+    expect(env.split("\n")[0]).toBe("-- [ENV] lua=Lua 5.5 rep=lua5.5 -i luarepl=0.1.0");
+    expect(env).toContain("```lua\n-- [INPUT]\nprint('x')\n```");
+    expect(env.trimEnd().split("\n").at(-1)).toBe("-- [END]");
   });
 
   it("ordem canônica: ENV → STATE → INPUT → OUTPUT → DUMP → END", () => {

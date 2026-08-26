@@ -1,6 +1,6 @@
 {
   "name": "luarepl",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "pi extension: exclusive Lua REPL execution environment (RLM) with persistent agent state, print-gating and episodic memory",
   "keywords": ["pi-package", "pi-extension", "lua", "repl", "rlm"],
