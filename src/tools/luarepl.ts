@@ -25,6 +25,8 @@ import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 export const LUAREPL_VERSION = "0.4.0";
 const sessions = new Map<string, LuaReplSession>();
+/** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
+const lastStateKeys = new Map<string, string[]>();
 // RF-67: one-shot [HELPERS] gate — armed on extension load (first interaction
 // of a session) and re-armed by index.ts on session_start / session_compact.
 let helpersSectionVisible = true;
@@ -47,6 +49,7 @@ export function setBuiltinGuard(fn: () => void): void {
 export function resetSessionsForTests(): void {
   for (const s of sessions.values()) s.kill();
   sessions.clear();
+  lastStateKeys.clear();
 }
 async function getSession(projectRoot: string): Promise<LuaReplSession> {
   let session = sessions.get(projectRoot);
@@ -112,7 +115,7 @@ export const luareplTool = {
     const session = await getSession(projectRoot);
     // RF-66/RF-67: catalog text comes from the Lua helper registry itself
     let helpersCatalog: string | undefined;
-    const prevStateKeys: string[] = []; // captured before execution for reflection diff
+    const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
     if (consumeHelpersSection()) {
       try {
         helpersCatalog = await session.getHelpersCatalog();
@@ -166,6 +169,7 @@ export const luareplTool = {
     // RF-06: ALL keys surface in the envelope (Restriction 11 / §10);
     // the previous `.slice(0, 20)` hid audit data. No arbitrary cap.
     const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
+    if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
     const envelope = buildEnvelope({
       env: { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, luarepl: LUAREPL_VERSION },
       stateKeys,
@@ -173,7 +177,7 @@ export const luareplTool = {
       input: params.code,
       output: buildToolText(result, null),
       helpers: helpersCatalog,
-      reflection: formatReflection(generateReflection({
+      reflection: formatReflection(await generateReflection({
         input: params.code,
         output: buildToolText(result, null),
         ok: result.ok,
@@ -185,7 +189,7 @@ export const luareplTool = {
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      })),
+      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined)),
       dump: dump.ok
         ? { ok: true, path: dump.path as string, bytes: dump.bytes as number, keyCount: dump.keyCount as number }
         : { ok: false, reason: dump.reason as string },
