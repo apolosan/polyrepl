@@ -36,6 +36,15 @@ export interface EnvelopeSection {
 const FENCE_LUA = "\x60\x60\x60lua";
 const FENCE_TEXT = "\x60\x60\x60text";
 const FENCE_CLOSE = "\x60\x60\x60";
+
+/**
+ * RF-77: hardcoded reflective-guidance notice terminating the [REFLECTION]
+ * section. Appended by the builder AFTER the analysis body (sub-LLM generated
+ * or degradation notice alike) — never LLM-generated, never user-supplied.
+ */
+export const REFLECTION_NOTICE =
+  "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.";
+
 /**
  * Build a Markdown-flavoured envelope as a sequence of sections.
  *
@@ -71,7 +80,7 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     { label: "STATE", body: stateBody, lang: "text" },
     { label: "INPUT", body: input.input, lang: "lua" },
     { label: "OUTPUT", body: input.output, lang: "text" },
-    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: input.reflection, lang: "text" as const }] : []),
+    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${REFLECTION_NOTICE}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
         { label: "DUMP", body: dumpBody, lang: "text" },
     { label: "END", body: "", lang: undefined },

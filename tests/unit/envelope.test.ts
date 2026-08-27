@@ -331,3 +331,40 @@ describe("RF-74: [CONTEXT] envelope section — rolling session context (sub-LLM
     expect(out).toMatch(/CONTEXT:\s*2\s*ln/);
   });
 });
+
+// RF-77: hardcoded reflective-guidance notice terminates the [REFLECTION] section.
+describe("buildEnvelope — REFLECTION closing notice (RF-77)", () => {
+  const REFLECTION_NOTICE =
+    "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.";
+  const baseInput = {
+    env: baseEnv,
+    stateKeys: ["a"],
+    agentVersion: 1,
+    input: "print(1)",
+    output: "1\n",
+    dump: baseDump,
+  };
+
+  it("RF-77: REFLECTION body ends with the hardcoded notice, after the analysis content", () => {
+    const sections = buildEnvelopeSections({ ...baseInput, reflection: "action: ok\nanalysis:\n1. [what] inspected envelope" });
+    const refl = sections.find((s) => s.label === "REFLECTION");
+    expect(refl).toBeDefined();
+    expect(refl!.body).toContain("1. [what] inspected envelope");
+    expect(refl!.body.trimEnd().endsWith(REFLECTION_NOTICE)).toBe(true);
+    expect(refl!.body.indexOf("[what]")).toBeLessThan(refl!.body.indexOf(REFLECTION_NOTICE));
+  });
+
+  it("RF-77: notice is rendered exactly once, after [REFLECTION] header and before [DUMP]", () => {
+    const env = buildEnvelope({ ...baseInput, reflection: "action: ok" });
+    expect(env.split(REFLECTION_NOTICE).length - 1).toBe(1);
+    const noticePos = env.indexOf(REFLECTION_NOTICE);
+    expect(noticePos).toBeGreaterThan(env.indexOf("## [REFLECTION]"));
+    expect(noticePos).toBeLessThan(env.indexOf("## [DUMP]"));
+  });
+
+  it("RF-77: no REFLECTION section -> no notice anywhere in the envelope", () => {
+    const env = buildEnvelope({ ...baseInput, context: "rolling context" });
+    expect(env).not.toContain("[REFLECTION]");
+    expect(env).not.toContain("[notice]");
+  });
+});
