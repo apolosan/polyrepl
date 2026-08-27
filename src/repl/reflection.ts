@@ -7,7 +7,6 @@
 // Design pattern: Strategy — each analyzer is a pure function (ReflectionAnalyzer)
 // that receives ReflectionInput and returns optional ReflectionFinding.
 // Chain of Responsibility — analyzers run in order, each contributes findings.
-
 export type ReflectionAxis =
   | "reinforcement"
   | "what"
@@ -19,14 +18,12 @@ export type ReflectionAxis =
   | "how_much"
   | "prohibition"
   | "simplify";
-
 export interface ReflectionFinding {
   axis: ReflectionAxis;
   text: string;
   /** Optional score for [reinforcement] axis: -10 (harmful) to +10 (excellent). */
   score?: number;
 }
-
 export interface ReflectionInput {
   /** The Lua script that was executed. */
   input: string;
@@ -51,18 +48,14 @@ export interface ReflectionInput {
   /** Whether snapshot dump succeeded. */
   dumpOk: boolean;
 }
-
 export interface ReflectionResult {
   ok: boolean;
   findings: ReflectionFinding[];
   /** Summary line: "action: <desc> → <status> · <bytes> (<ms>)" */
   actionSummary: string;
 }
-
 export type ReflectionAnalyzer = (input: ReflectionInput) => ReflectionFinding | null;
-
 // ── Built-in analyzers ──────────────────────────────────────
-
 /** [what] — execution outcome, output line count, error messages. */
 const analyzerOutcome: ReflectionAnalyzer = (inp) => {
   if (!inp.ok) {
@@ -76,12 +69,10 @@ const analyzerOutcome: ReflectionAnalyzer = (inp) => {
       : `Script executed successfully, produced ${lineCount} line(s) (${inp.outputBytes} bytes).`,
   };
 };
-
 /** [reinforcement] — LLM-style score (-10..+10) + brief comment on the action. */
 const analyzerReinforcement: ReflectionAnalyzer = (inp) => {
   let score = 0;
   const reasons: string[] = [];
-
   // Base score from outcome
   if (inp.ok) {
     score += inp.outputBytes > 0 ? 7 : 4;
@@ -90,19 +81,16 @@ const analyzerReinforcement: ReflectionAnalyzer = (inp) => {
     score -= 5;
     reasons.push("execution failed");
   }
-
   // Truncation penalty
   if (inp.truncated) {
     score -= 1;
     reasons.push("output truncated");
   }
-
   // Slow execution penalty
   if (inp.durationMs > 30_000) {
     score -= 2;
     reasons.push("slow execution");
   }
-
   // State change bonus (action had effect)
   const prev = new Set(inp.prevStateKeys ?? []);
   const curr = new Set(inp.stateKeys);
@@ -111,7 +99,6 @@ const analyzerReinforcement: ReflectionAnalyzer = (inp) => {
     score += 1;
     reasons.push("state modified");
   }
-
   // Output quality heuristic
   if (inp.ok && inp.outputBytes > 0) {
     const hasErrors = /error|exception|fail/i.test(inp.output);
@@ -120,22 +107,18 @@ const analyzerReinforcement: ReflectionAnalyzer = (inp) => {
       reasons.push("output contains error patterns");
     }
   }
-
   // Clamp to [-10, 10]
   score = Math.max(-10, Math.min(10, score));
-
   return {
     axis: "reinforcement",
     text: `Score: ${score > 0 ? "+" : ""}${score}/10 — ${reasons.join(", ")}.`,
     score,
   };
 };
-
 /** [who] — who/what is affected by this action. */
 const analyzerWho: ReflectionAnalyzer = (inp) => {
   const code = inp.input;
   const affected: string[] = [];
-
   if (/\b(fs\.|io\.|file|read_file|write_file|os\.remove)\b/i.test(code)) {
     affected.push("files/directories");
   }
@@ -151,13 +134,11 @@ const analyzerWho: ReflectionAnalyzer = (inp) => {
   if (/\b(session\.|repl)\b/i.test(code)) {
     affected.push("REPL session");
   }
-
   if (affected.length === 0) {
     return { axis: "who", text: "Agent context (no external side effects detected)." };
   }
   return { axis: "who", text: `Affected: ${affected.join(", ")}.` };
 };
-
 /** [when] — when/under what conditions this action matters. */
 const analyzerWhen: ReflectionAnalyzer = (inp) => {
   if (!inp.ok) {
@@ -174,30 +155,25 @@ const analyzerWhen: ReflectionAnalyzer = (inp) => {
   }
   return { axis: "when", text: "Action completed normally within expected timeframe." };
 };
-
 /** [where] — where (files, locations, contexts) this action applies. */
 const analyzerWhere: ReflectionAnalyzer = (inp) => {
   const code = inp.input;
   const locations: string[] = [];
-
   // Extract file paths from code
   const pathMatches = code.match(/["']([\/\w.\-]+\.\w+)["']/g);
   if (pathMatches) {
     const unique = [...new Set(pathMatches.map((p) => p.replace(/["']/g, "")))];
     locations.push(...unique.slice(0, 3)); // cap at 3
   }
-
   if (locations.length === 0) {
     return { axis: "where", text: "Within the REPL session scope." };
   }
   return { axis: "where", text: `Locations: ${locations.join(", ")}.` };
 };
-
 /** [how] — how this action could be improved or optimized. */
 const analyzerHow: ReflectionAnalyzer = (inp) => {
   const suggestions: string[] = [];
   const code = inp.input;
-
   if (code.split("\n").length > 30) {
     suggestions.push("Script is long — consider extracting into helper functions");
   }
@@ -213,34 +189,29 @@ const analyzerHow: ReflectionAnalyzer = (inp) => {
   if (inp.outputBytes > 10_000) {
     suggestions.push("Large output — use text.peek or text.truncate to inspect selectively");
   }
-
   if (suggestions.length === 0) {
     return { axis: "how", text: "No improvement suggestions — action looks clean." };
   }
   return { axis: "how", text: suggestions.join("; ") + "." };
 };
-
 /** [how_much] — impact/scale metrics. */
 const analyzerHowMuch: ReflectionAnalyzer = (inp) => {
   const metrics: string[] = [];
   metrics.push(`${inp.scriptBytes}B script`);
   metrics.push(`${inp.outputBytes}B output`);
   metrics.push(`${inp.durationMs}ms`);
-
   if (inp.truncated) {
     metrics.push("output truncated");
   }
   if (inp.durationMs > 30_000) {
     metrics.push("SLOW");
   }
-
   return { axis: "how_much", text: `Impact: ${metrics.join(", ")}.` };
 };
-
 /** [prohibition] — does this action violate any rules? */
 const analyzerProhibition: ReflectionAnalyzer = (inp) => {
   const code = inp.input.toLowerCase();
-  const dangerous = [
+  const dangerous: [RegExp, string][] = [
     [/\b(os\.execute|io\.popen)\b/, "shell command without sh.run safety"],
     [/\brm\s+-rf\b/, "recursive delete"],
     [/\bgit\s+push\b/, "git push (agent uses jj)"],
@@ -258,7 +229,6 @@ const analyzerProhibition: ReflectionAnalyzer = (inp) => {
   }
   return null;
 };
-
 /** [simplify] — is there a simpler way? */
 const analyzerSimplify: ReflectionAnalyzer = (inp) => {
   const lines = inp.input.split("\n").length;
@@ -276,7 +246,6 @@ const analyzerSimplify: ReflectionAnalyzer = (inp) => {
   }
   return null;
 };
-
 /** [why] — why did this happen / what went wrong? */
 const analyzerWhy: ReflectionAnalyzer = (inp) => {
   if (!inp.dumpOk) {
@@ -298,7 +267,6 @@ const analyzerWhy: ReflectionAnalyzer = (inp) => {
   }
   return null;
 };
-
 const DEFAULT_ANALYZERS: ReflectionAnalyzer[] = [
   analyzerOutcome,
   analyzerReinforcement,
@@ -311,9 +279,7 @@ const DEFAULT_ANALYZERS: ReflectionAnalyzer[] = [
   analyzerHow,
   analyzerWhy,
 ];
-
 // ── Public API ──────────────────────────────────────────────
-
 export function generateReflection(
   inp: ReflectionInput,
   analyzers: ReflectionAnalyzer[] = DEFAULT_ANALYZERS,
@@ -327,7 +293,6 @@ export function generateReflection(
   }
   return { ok: inp.ok, findings, actionSummary };
 }
-
 export function formatReflection(result: ReflectionResult): string {
   if (result.findings.length === 0) {
     return `${result.actionSummary}\nanalysis: (no observations)`;
