@@ -4,6 +4,8 @@ node_modules/
 coverage/
 *.tsbuildinfo
 data/
+docs/
+docs/*
 
 # TODOS os diretórios ocultos (.pi/, .agent/, .vector-memory/, ...)
 .*/
