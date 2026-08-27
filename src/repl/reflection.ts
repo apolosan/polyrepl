@@ -100,6 +100,7 @@ function buildReflectionPrompt(inp: ReflectionInput): string {
     "- Every question, score and statement MUST be spontaneous and grounded in the evidence above; generic boilerplate is forbidden.",
     "- Cover these axes, only where relevant to the evidence: reinforcement (score -10..+10 with justification), what, who, when, where, why, how, how_much, prohibition, simplify.",
     '- Format: one finding per line, numbered and axis-tagged: "N. [axis] text". The reinforcement line carries "[score: ±N]".',
+    "- [prohibition] focus: question whether any action in the SCRIPT violates a principle of an invoked skill or of the global AGENTS.md directive; when no skill or directive principle applies, examine context violations (state, memory, files) or deviations from the user's most recent request instead.",
     "- At most 12 findings. American English only. No preamble, no closing remarks.",
   ].join("\n");
 }

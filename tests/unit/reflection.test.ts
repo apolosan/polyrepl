@@ -132,3 +132,20 @@ describe("action line + formatting (RF-70)", () => {
     expect(text).toContain("body here");
   });
 });
+
+describe("prohibition axis focus (RF-71)", () => {
+  it("RF-71: prompt directs [prohibition] to question skill/AGENTS.md principle violations in the script", async () => {
+    const backend = createFakeBackend(["x"]);
+    await generateReflection(baseInput(), (p) => backend.complete(p));
+    const prompt = backend.calls[0]!.prompt;
+    expect(prompt).toMatch(/\[prohibition\][^\n]*skill/i);
+    expect(prompt).toMatch(/AGENTS\.md/);
+  });
+
+  it("RF-71: prompt declares fallback — context or user-request violations when no skill/directive principle applies", async () => {
+    const backend = createFakeBackend(["x"]);
+    await generateReflection(baseInput(), (p) => backend.complete(p));
+    const prompt = backend.calls[0]!.prompt;
+    expect(prompt).toMatch(/no skill[^\n]*principle[^\n]*(context|user)/i);
+  });
+});
