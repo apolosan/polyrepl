@@ -376,11 +376,17 @@ export class LuaReplSession {
 }
 /** RF-66h: motivation preamble for [HELPERS] catalog. */
 /** RF-66h: motivation preamble for [HELPERS] catalog. */
+/** RF-66h: motivation preamble for [HELPERS] catalog. */
 export function getHelpersPreamble(): string {
   return [
     "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.",
-    "Apply SOLID (single-responsibility helpers), DRY (reuse instead of rewrite), KISS (pick the simplest helper that fits),",
-    "YAGNI (do not invent wrappers for hypothetical needs), SoC (helpers handle I/O/logic, your script handles orchestration).",
+    "Apply design principles when choosing helpers:",
+    "  SOLID: SRP (one helper = one job), OCP (extend via composition, not mutation), LSP (helpers are predictable), DIP (depend on helpers, not raw stdlib), ISP (use only what you need).",
+    "  DRY: reuse helpers instead of rewriting logic; duplication breeds inconsistency and bugs.",
+    "  KISS: pick the simplest helper that fits -- clear logic over clever abstraction.",
+    "  YAGNI: do not invent wrappers for hypothetical needs; build only what the current task demands.",
+    "  SoC: helpers handle I/O and low-level logic; your script handles orchestration.",
+    "  Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.",
     "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
   ].join("\n");
 }
