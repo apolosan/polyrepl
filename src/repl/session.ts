@@ -374,11 +374,13 @@ export class LuaReplSession {
     });
   }
 }
-
+/** RF-66h: motivation preamble for [HELPERS] catalog. */
 /** RF-66h: motivation preamble for [HELPERS] catalog. */
 export function getHelpersPreamble(): string {
   return [
     "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.",
+    "Apply SOLID (single-responsibility helpers), DRY (reuse instead of rewrite), KISS (pick the simplest helper that fits),",
+    "YAGNI (do not invent wrappers for hypothetical needs), SoC (helpers handle I/O/logic, your script handles orchestration).",
     "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
   ].join("\n");
 }

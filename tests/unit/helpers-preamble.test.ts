@@ -31,7 +31,16 @@ describe("RF-66h: [HELPERS] motivation preamble", () => {
     expect(getHelpersPreamble()).toContain("sh.run");
   });
 
-  it("preamble is under 500 bytes (concise by design)", () => {
-    expect(getHelpersPreamble().length).toBeLessThan(500);
+  it("preamble is under 600 bytes (concise by design)", () => {
+    expect(getHelpersPreamble().length).toBeLessThan(600);
+  });
+
+  it("preamble mentions SOLID, DRY, YAGNI, KISS, SoC principles", () => {
+    const p = getHelpersPreamble().toLowerCase();
+    expect(p).toContain("solid");
+    expect(p).toContain("dry");
+    expect(p).toContain("yagni");
+    expect(p).toContain("kiss");
+    expect(p).toContain("soc");
   });
 });
