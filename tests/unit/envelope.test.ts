@@ -289,3 +289,45 @@ describe("RF-66: one-shot [HELPERS] envelope section (knowledge from luarepl its
     expect(env).toContain("## [HELPERS]");
   });
 });
+
+describe("RF-74: [CONTEXT] envelope section — rolling session context (sub-LLM)", () => {
+  const base = {
+    env: baseEnv,
+    stateKeys: ["a"],
+    agentVersion: 3,
+    input: "print('x')",
+    output: "x\n",
+    reflection: "action: lua script → ok · 2B (5ms)\nanalysis:\n1. [what] note",
+    dump: baseDump,
+  };
+
+  it("RF-74: context present -> section order ENV, STATE, INPUT, OUTPUT, REFLECTION, CONTEXT, DUMP, END", () => {
+    const sections = buildEnvelopeSections({ ...base, context: "GENERAL-CTX-901: exploring the repo" });
+    expect(sections.map((s) => s.label)).toEqual([
+      "ENV", "STATE", "INPUT", "OUTPUT", "REFLECTION", "CONTEXT", "DUMP", "END",
+    ]);
+  });
+
+  it("RF-74: [CONTEXT] body is exactly the general context, fenced as plain text", () => {
+    const general = "GENERAL-CTX-902: the agent is listing files before editing.";
+    const env = buildEnvelope({ ...base, context: general });
+    const sections = buildEnvelopeSections({ ...base, context: general });
+    const sec = sections.find((s) => s.label === "CONTEXT")!;
+    expect(sec.body).toBe(general);
+    expect(sec.lang).toBe("text");
+    expect(env).toContain(`## [CONTEXT]\n\x60\x60\x60text\n${general}\n\x60\x60\x60`);
+  });
+
+  it("RF-74: context omitted when undefined (backward compatible)", () => {
+    const sections = buildEnvelopeSections(base);
+    expect(sections.map((s) => s.label)).toEqual([
+      "ENV", "STATE", "INPUT", "OUTPUT", "REFLECTION", "DUMP", "END",
+    ]);
+  });
+
+  it("RF-74: collapsed preview surfaces the CONTEXT line count", () => {
+    const env = buildEnvelope({ ...base, context: "line one\nline two" });
+    const out = buildCollapsedPreview(env);
+    expect(out).toMatch(/CONTEXT:\s*2\s*ln/);
+  });
+});

@@ -18,6 +18,13 @@ import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
+import {
+  buildContextReadSnippet,
+  buildContextWriteSnippet,
+  generateContext,
+  parseContextReadOutput,
+  type PreviousContext,
+} from "../repl/context.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
 import { createHostRegistryBackend } from "../rlm/backend.js";
@@ -150,6 +157,47 @@ export const luareplTool = {
         )
       : await session.execute(params.code, { timeoutMs, signal });
     const durationMs = Date.now() - t0;
+    // RF-72..RF-76: [CONTEXT] pipeline — read previous general from AGENT_STATE,
+    // run the specific (+merge) sub-LLM analyses and write the new state back
+    // BEFORE the snapshot dump so AGENT_STATE.context persists (Memento).
+    // Degradation: previous general preserved; explicit notice when none exists.
+    // The pipeline NEVER breaks the turn (Fallback).
+    const journalPath = `${projectRoot}/.agent/events.log`;
+    let prevCtx: PreviousContext | null = null;
+    try {
+      const read = await session.execute(buildContextReadSnippet(), { timeoutMs: 5000 });
+      if (read.ok) prevCtx = parseContextReadOutput(read.output);
+    } catch {
+      prevCtx = null;
+    }
+    const contextResult = await generateContext(
+      {
+        input: params.code,
+        output: buildToolText(result, null),
+        ok: result.ok,
+        ...(result.ok ? {} : { error: result.error }),
+        durationMs,
+      },
+      prevCtx,
+      rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
+    );
+    if (contextResult.state) {
+      try {
+        await session.execute(buildContextWriteSnippet(contextResult.state), { timeoutMs: 5000 });
+      } catch (err) {
+        appendEvent(journalPath, {
+          event: "context_write_failed",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    appendEvent(journalPath, {
+      event: "context",
+      merged: contextResult.merged,
+      llmUsed: contextResult.llmUsed,
+      ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+    });
+    const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
     // Memento: dump ALWAYS at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
     try {
@@ -177,6 +225,7 @@ export const luareplTool = {
       input: params.code,
       output: buildToolText(result, null),
       helpers: helpersCatalog,
+      context: contextSection,
       reflection: formatReflection(await generateReflection({
         input: params.code,
         output: buildToolText(result, null),

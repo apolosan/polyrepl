@@ -19,13 +19,15 @@ export interface EnvelopeInput {
   helpers?: string;
   /** Optional execution reflection (P4E-style [REFLECTION] section). */
   reflection?: string;
+  /** RF-74: rolling session context — context_general only, plain user-facing language. */
+  context?: string;
   dump:
     | { ok: true; path: string; bytes: number; keyCount: number }
     | { ok: false; reason: string };
 }
 export interface EnvelopeSection {
   /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "HELPERS" | "STATE" | "INPUT" | "OUTPUT" | "REFLECTION" | "DUMP" | "END";
+  label: "ENV" | "HELPERS" | "STATE" | "INPUT" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
@@ -70,6 +72,7 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     { label: "INPUT", body: input.input, lang: "lua" },
     { label: "OUTPUT", body: input.output, lang: "text" },
     ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: input.reflection, lang: "text" as const }] : []),
+    ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
         { label: "DUMP", body: dumpBody, lang: "text" },
     { label: "END", body: "", lang: undefined },
   );
@@ -130,12 +133,13 @@ export function buildCollapsedPreview(envelope: string): string {
   const inputLines = sectionBody(sections, "INPUT").length;
   const outputLines = sectionBody(sections, "OUTPUT").length;
   const reflectionLines = sectionBody(sections, "REFLECTION").length;
+  const contextLines = sectionBody(sections, "CONTEXT").length;
   const dumpBody = sectionBody(sections, "DUMP")[0] ?? "";
   const dumpSummary = dumpBody.startsWith("path=") ? "ok" : dumpBody || "unknown";
   return [
     "## [LUAREPL]",
     envLine,
-    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · DUMP: ${dumpSummary}`,
+    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · CONTEXT: ${contextLines} ln · DUMP: ${dumpSummary}`,
     "_ctrl+o to expand — full envelope preserved in model context_",
   ].join("\n");
 }
