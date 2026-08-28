@@ -1,15 +1,25 @@
 // Persistent REPL session: spawn of the pure Lua interpreter in -i mode,
 // per-turn sentinel protocol, Memento snapshot/restore (RF-03),
 // SIGKILL timeout (RNF-02), and automatic re-spawn with restore (RNF-04).
+// M3b: the same session drives the PYREPL bridge (Python/Jupyter) through the
+// InterpreterBackend seam — line protocol, message classification and
+// process-group kill semantics are backend-aware while Lua stays byte-identical.
 // USER DECISION (2026-08-26): no rep.lua/luarepl — active interpreter is direct.
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LuaBackend } from "./backend-lua.js";
-import type { InterpreterBackend } from "./backend.js";
+import type { BackendDiscovery, InterpreterBackend } from "./backend.js";
 import { parseSentinelLine, randomNonce, stripReplNoise } from "./protocol.js";
-import { buildHostCallTurnChunk, buildHostResumeChunk, buildTurnChunk } from "./turnchunk.js";
+import {
+  buildCmdShutdown,
+  parseBridgeLine,
+  type BootInfo,
+  type BridgeLine,
+} from "./jupyter-wire.js";
+import { classifyMessage, renderTurn } from "./jupyter-parser.js";
 export interface SessionOptions {
   projectRoot: string;
   luaBin?: string;
@@ -44,7 +54,19 @@ export class LuaReplSession {
   private luaBin = "";
   private echoSkipped = false;
   private pendingEchoLine = "";
+  /** M3b: cached discovery result — respawns reuse it (no re-probe cost). */
+  private discovery: BackendDiscovery | null = null;
+  /** M3b: structured bridge lines of the ACTIVE python turn. */
+  private pyBridgeLines: BridgeLine[] = [];
+  /** M3b: async bridge notices collected across turns (kernel lifecycle). */
+  private pyNotices: string[] = [];
+  /** M3b: set when the bridge reports a kernel restart — next turn restores state. */
+  private pythonKernelRestarted = false;
+  /** M3b: notice prepended to the next ok turn output after a restart. */
+  private pendingPythonNotice = "";
   public luaVersion = "";
+  /** M3b: python boot info surfaced by the bridge (RF-80/[ENV]). */
+  public pyBoot: BootInfo | null = null;
   /** Binário do interpretador resolvido (rótulo [ENV] verídico). */
   public interpreterBin = "";
   public agentVersion = 1;
@@ -62,42 +84,90 @@ export class LuaReplSession {
   get snapshotPath(): string {
     return path.join(this.projectRoot, ".agent", "snapshots", this.backend.snapshotFileName());
   }
-  /** RF-08/RNF-04: resolves the interpreter, spawns it in -i mode, installs the preamble. */
+  /** RF-08/RNF-04: resolves the interpreter, spawns it, installs the preamble.
+   *  M3b: python spawns run detached (own process group), sanitized env (RNF-25),
+   *  cwd = project root — the kernel the bridge launches inherits both. */
   async start(opts: Partial<SessionOptions> = {}): Promise<void> {
     this.killedByUser = false;
-    const interp = await this.backend.discover({ overrideBin: opts.luaBin });
+    const interp = this.discovery ?? (await this.backend.discover({ overrideBin: opts.luaBin, projectRoot: this.projectRoot }));
+    if (!this.discovery) this.discovery = interp;
     this.luaBin = interp.bin;
-    // -i forces interactive mode => line-by-line processing with the pipe open
-    // (without the flag, lua treats stdin as a script file and only runs at EOF).
+    const isPy = this.backend.language === "python";
     this.interpreterBin = interp.bin;
-    const child = spawn(interp.bin, this.backend.spawnArgs(), { stdio: ["pipe", "pipe", "pipe"] });
+    // Asset dirs: dist/* in production (built from src/*), src/* under tests.
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const luaDir = path.resolve(moduleDir, "..", "lua");
+    const pyDir = path.resolve(moduleDir, "..", "python");
+    const helpersDir = path.join(isPy ? pyDir : luaDir, "helpers") + "/";
+    const spawnOpts: Parameters<typeof spawn>[2] = isPy
+      ? {
+          stdio: ["pipe", "pipe", "ignore"] as const, // M3b: bridge stderr noise (jupyter warnings) must NOT block the bridge itself — discard rather than an undrained pipe
+          detached: true,
+          cwd: this.projectRoot,
+          env: pythonEnv(),
+        }
+      : { stdio: ["pipe", "pipe", "pipe"] as const };
+    const child = isPy
+      ? spawn(
+          interp.bin,
+          this.backend.spawnArgs(interp, {
+            bridgePath: path.join(pyDir, "bridge.py"),
+            projectRoot: this.projectRoot,
+            kernelDir: path.join(this.projectRoot, ".agent", "kernels", hashRoot(this.projectRoot)),
+          }),
+          spawnOpts,
+        )
+      : spawn(interp.bin, this.backend.spawnArgs(interp), spawnOpts);
     this.child = child;
     child.on("exit", () => {
       if (this.child === child && !this.killedByUser) this.child = null;
     });
     this.leftover = "";
     this.firstReadDone = false;
-    // Preamble via buildTurnChunk => single physical line + own sentinel.
-    const initRes = await this.executeRaw(this.backend.preamble(), 10_000);
-    if (!initRes.ok) throw new Error(`failed to initialise REPL: ${initRes.error}`);    // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
-    // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
-    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-    const luaDir = path.resolve(moduleDir, "..", "lua");
-    const helpersSrc = fs.readFileSync(path.join(luaDir, "helpers.lua"), "utf8");
-    const bridgePath = path.join(luaDir, "mcp-bridge.mjs");
-    const globalsChunk = this.backend.buildGlobalsChunk({
-      projectRoot: this.projectRoot,
-      execPath: process.execPath,
-      bridgePath,
-      helpersDir: path.join(luaDir, "helpers") + "/",
-    });
-    const gres = await this.executeRaw(globalsChunk, 5000);
-    if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
-    const helpersChunk = this.backend.helpersLoadChunk(helpersSrc);
-    const hres = await this.executeRaw(helpersChunk, 10_000);
-    if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
-    const verRes = await this.executeRaw("return _VERSION", 5000);
-    if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
+    this.pyBridgeLines = [];
+    this.pythonKernelRestarted = false;
+    this.pyBoot = null;
+    // Preamble via backend turn chunk => single physical line + own sentinel.
+    const initRes = await this.executeRaw(
+      this.backend.preamble({ projectRoot: this.projectRoot, pythonSrcDir: pyDir, helpersDir }),
+      180_000, // M3b: cold uv env + ipykernel first import can take 30-60s
+    );
+    if (!initRes.ok) throw new Error(`failed to initialise REPL: ${initRes.error}`);
+    if (isPy) {
+      // Helpers library for python: framework pack imported from disk (M3c lands the packs).
+      const globalsChunk = this.backend.buildGlobalsChunk({
+        projectRoot: this.projectRoot,
+        execPath: process.execPath,
+        bridgePath: path.join(luaDir, "mcp-bridge.mjs"),
+        helpersDir,
+        pythonSrcDir: pyDir,
+      });
+      const gres = await this.executeRaw(globalsChunk, 5000);
+      if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
+      const helpersChunk = this.backend.helpersLoadChunk(pyDir);
+      const hres = await this.executeRaw(helpersChunk, 10_000);
+      if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
+      const verRes = await this.executeRaw("import sys; print(sys.version.split()[0])", 5000);
+      if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
+    } else {
+      // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
+      // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
+      const helpersSrc = fs.readFileSync(path.join(luaDir, "helpers.lua"), "utf8");
+      const bridgePath = path.join(luaDir, "mcp-bridge.mjs");
+      const globalsChunk = this.backend.buildGlobalsChunk({
+        projectRoot: this.projectRoot,
+        execPath: process.execPath,
+        bridgePath,
+        helpersDir,
+      });
+      const gres = await this.executeRaw(globalsChunk, 5000);
+      if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
+      const helpersChunk = this.backend.helpersLoadChunk(helpersSrc);
+      const hres = await this.executeRaw(helpersChunk, 10_000);
+      if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
+      const verRes = await this.executeRaw("return _VERSION", 5000);
+      if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
+    }
     // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
     if (fs.existsSync(this.snapshotPath)) {
       const rn = randomNonce();
@@ -113,7 +183,27 @@ export class LuaReplSession {
       return { ok: false, error: "turn cancelled by abort signal", output: "" };
     }
     await this.ensureAlive();
-    return this.executeRaw(code, opts.timeoutMs, opts.signal);
+    // M3b (RF-86): after a kernel restart the bridge re-created the kernel with
+    // empty memory — restore AGENT_STATE from disk before the user turn and
+    // surface the interruption notice in [OUTPUT].
+    if (this.backend.language === "python" && this.pythonKernelRestarted) {
+      this.pythonKernelRestarted = false;
+      if (fs.existsSync(this.snapshotPath)) {
+        const rn = randomNonce();
+        const restore = await this.writeAndCollect(this.backend.restoreSnippet(this.snapshotPath, rn) + "\n", 10_000, rn);
+        this.pendingPythonNotice = restore.ok
+          ? "[notice] kernel restarted — AGENT_STATE restored from disk\n"
+          : `[notice] kernel restarted — state restore failed: ${restore.error}\n`;
+      } else {
+        this.pendingPythonNotice = "[notice] kernel restarted\n";
+      }
+    }
+    const result = await this.executeRaw(code, opts.timeoutMs, opts.signal);
+    if (this.pendingPythonNotice && result.ok) {
+      (result as { output: string }).output = this.pendingPythonNotice + result.output;
+      this.pendingPythonNotice = "";
+    }
+    return result;
   }
   /** RNF-03/RF-03: serialises AGENT_STATE to disk; returns dump metadata. */
   async persistSnapshot(opts: ExecuteOptions): Promise<SnapshotInfo> {
@@ -132,29 +222,56 @@ export class LuaReplSession {
     }
     return { path: this.snapshotPath, bytes, keyCount, keys };
   }
-  /** RF-66: one-shot catalog text generated by the Lua helper registry itself. */
+  /** RF-66: one-shot catalog text generated by the helper registry itself. */
   async getHelpersCatalog(timeoutMs = 5000): Promise<string> {
     await this.ensureAlive();
-    const res = await this.executeRaw("return helpers.catalog()", timeoutMs);
+    const res = await this.executeRaw(this.backend.catalogSnippet(), timeoutMs);
     if (!res.ok) throw new Error(`helpers catalog query failed: ${res.error}`);
     const raw = res.returns[0] ?? "";
-    const text = getHelpersPreamble() + "\n\n" + raw;
-    if (text.length === 0) throw new Error("helpers catalog query returned no text");
-    return text;
+    if (raw.length === 0) throw new Error("helpers catalog query returned no text");
+    if (this.backend.language === "lua") return getHelpersPreamble() + "\n\n" + raw;
+    return raw;
   }
   /** Kills the process WITHOUT the normal flow — used in resilience tests (RNF-04). */
   simulateCrash(): void {
-    this.child?.kill("SIGKILL");
+    if (this.backend.language === "python" && this.child?.pid) {
+      this.killGroup(this.child.pid, "SIGKILL");
+    } else {
+      this.child?.kill("SIGKILL");
+    }
     this.child = null;
   }
   kill(): void {
     this.killedByUser = true;
-    this.child?.kill();
+    if (this.child) {
+      if (this.backend.language === "python") {
+        // graceful bridge shutdown first; escalate to process-group SIGKILL
+        // (bridge + kernel share the group — no orphans, RF-83).
+        const pid = this.child.pid ?? 0;
+        try {
+          this.child.stdin?.write(buildCmdShutdown() + "\n");
+        } catch {
+          /* stdin already closed */
+        }
+        this.child = null;
+        if (pid) {
+          setTimeout(() => this.killGroup(pid, "SIGKILL"), 500).unref();
+        }
+        return;
+      }
+      this.child.kill();
+    }
     this.child = null;
+  }
+  /** M3b: raw protocol line into the bridge stdin (test hooks / control ops). */
+  pythonCmdLine(line: string): void {
+    this.child?.stdin?.write(line + "\n");
   }
   /**
    * RF-13 (M1): runs a script with host sub-call support.
    * Lua yield => REQ sentinel => TS handler => resume with the result.
+   * Python (M3e): the kernel-side llm_query blocks internally; the bridge
+   * forwards the REQ marker and the resume chunk feeds the answer back.
    * A single deadline covers every stage; abort kills the subprocess.
    */
   async execWithHostCalls(
@@ -170,8 +287,8 @@ export class LuaReplSession {
     for (;;) {
       const nonce = randomNonce();
       const chunk = isResume
-        ? buildHostResumeChunk(arg, nonce)
-        : buildHostCallTurnChunk(arg, nonce);
+        ? this.backend.buildHostResumeChunk(arg, nonce)
+        : this.backend.buildHostCallTurnChunk(arg, nonce);
       const remaining = Math.max(1, deadline - Date.now());
       const res = await this.writeAndCollect(chunk + "\n", remaining, nonce, opts?.signal);
       accumulated += res.output;
@@ -193,6 +310,17 @@ export class LuaReplSession {
     }
   }
   // ---------- internals ----------
+  private killGroup(pid: number, signal: NodeJS.Signals): void {
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        /* already gone */
+      }
+    }
+  }
   private async ensureAlive(): Promise<void> {
     if (this.child) return;
     if (this.killedByUser) throw new Error("session closed explicitly");
@@ -201,7 +329,7 @@ export class LuaReplSession {
   }
   private executeRaw(code: string, timeoutMs: number, signal?: AbortSignal): Promise<TurnResult> {
     const nonce = randomNonce();
-    const chunk = buildTurnChunk(code, nonce);
+    const chunk = this.backend.buildTurnChunk(code, nonce);
     return this.writeAndCollect(chunk + "\n", timeoutMs, nonce, signal);
   }
   private writeAndCollect(
@@ -214,6 +342,8 @@ export class LuaReplSession {
     if (!child || !child.stdin || !child.stdout) {
       return Promise.resolve({ ok: false, error: "subprocess dead", output: "" });
     }
+    const isPy = this.backend.language === "python";
+    if (isPy) this.pyBridgeLines = [];
     const stdin = child.stdin;
     const stdout = child.stdout;
     return new Promise<TurnResult>((resolve) => {
@@ -222,6 +352,12 @@ export class LuaReplSession {
       const pendingReturns: string[] = [];
       const collectBuffer: string[] = [];
       const collectedText = () => collectBuffer.join("");
+      const renderedPyOutput = () => {
+        const events = this.pyBridgeLines
+          .filter((l): l is Extract<BridgeLine, { kind: "msg" }> => l.kind === "msg")
+          .map((l) => classifyMessage(l.message));
+        return renderTurn(events);
+      };
       const timer = setTimeout(() => {
         cleanup();
         settled = true;
@@ -279,25 +415,23 @@ export class LuaReplSession {
           const lineOut = this.leftover.slice(0, nl);
           this.leftover = this.leftover.slice(nl + 1);
           // Interactive mode echoes input (pasted prompt: "> <line>");
-          // normalises prompt prefixes ONLY for the echo comparison
-          if (!this.echoSkipped) {
+          // normalises prompt prefixes ONLY for the echo comparison (Lua only —
+          // the bridge never echoes, M3b).
+          if (!isPy && !this.echoSkipped) {
             const bare = lineOut.replace(/^(?:> )+/, "");
             if (bare === this.pendingEchoLine) {
               this.echoSkipped = true;
               continue;
             }
           }
-          const sentinel = parseSentinelLine(lineOut.trim());
+          const sentinel = parseSentinelLine(lineOut.trim(), isPy ? "PYREPL" : "LUAREPL");
           if (sentinel && sentinel.nonce === nonce) {
             const output = stripReplNoise(collectedText(), { firstRead: !this.firstReadDone });
             this.firstReadDone = true;
             cleanup();
             settled = true;
-            settled = true;
             if (sentinel.kind === "req") {
               const parts = sentinel.payload.split("\x01");
-              cleanup();
-              settled = true;
               resolve({
                 ok: true,
                 output,
@@ -307,17 +441,58 @@ export class LuaReplSession {
               return;
             }
             if (sentinel.kind === "ok") {
-              resolve({ ok: true, output, returns: retsBuffered ? pendingReturns : [] });
+              if (isPy) {
+                const rendered = renderedPyOutput();
+                this.pyBridgeLines = [];
+                if (!rendered.ok) {
+                  const errOut = (rendered.output.length > 0 && !rendered.output.endsWith("\n") ? "\n" : "") + (rendered.error ?? "turn failed");
+                  resolve({ ok: false, error: rendered.error ?? "turn failed", output: rendered.output + errOut });
+                } else {
+                  resolve({ ok: true, output: rendered.output, returns: retsBuffered ? pendingReturns : [] });
+                }
+              } else {
+                resolve({ ok: true, output, returns: retsBuffered ? pendingReturns : [] });
+              }
             } else {
-              resolve({ ok: false, error: sentinel.error, output });
+              if (isPy) {
+                const rendered = renderedPyOutput();
+                this.pyBridgeLines = [];
+                resolve({ ok: false, error: sentinel.error, output: rendered.output });
+              } else {
+                resolve({ ok: false, error: sentinel.error, output });
+              }
             }
             return;
           }
-          if (lineOut.startsWith("<<LUAREPL_RET>>")) {
-            const hex = lineOut.slice("<<LUAREPL_RET>>".length).trim();
+          const retPrefix = isPy ? "<<PYREPL_RET>>" : "<<LUAREPL_RET>>";
+          if (lineOut.startsWith(retPrefix)) {
+            const hex = lineOut.slice(retPrefix.length).trim();
             pendingReturns.push(Buffer.from(hex, "hex").toString("utf8"));
             retsBuffered = true;
             continue;
+          }
+          if (isPy) {
+            const bl = parseBridgeLine(lineOut.trim());
+            if (bl.kind !== "other") {
+              if (bl.kind === "boot") {
+                this.pyBoot = bl.info;
+                continue;
+              }
+              if (bl.kind === "notice") {
+                this.pyNotices.push(bl.text);
+                if (bl.text.includes("restarted")) this.pythonKernelRestarted = true;
+                continue;
+              }
+              if (bl.kind === "pong" || bl.nonce !== nonce) continue; // stray lines
+              if (bl.kind === "msg" || bl.kind === "ret") {
+                if (bl.kind === "msg") this.pyBridgeLines.push(bl);
+                else {
+                  pendingReturns.push(bl.text);
+                  retsBuffered = true;
+                }
+                continue;
+              }
+            }
           }
           collectBuffer.push(lineOut + "\n");
         }
@@ -330,8 +505,19 @@ export class LuaReplSession {
     });
   }
 }
-/** RF-66h: motivation preamble for [HELPERS] catalog. */
-/** RF-66h: motivation preamble for [HELPERS] catalog. */
+/** Stable per-project kernel dir salt (RF-83: per-project-root kernel lifecycle). */
+function hashRoot(root: string): string {
+  return createHash("sha1").update(root).digest("hex").slice(0, 12);
+}
+/** RNF-25: sanitized env for the python bridge/kernel — no ambient python path. */
+function pythonEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.PYTHONPATH;
+  delete env.PYTHONHOME;
+  delete env.PYTHONSTARTUP;
+  env.PYTHONNOUSERSITE = "1";
+  return env;
+}
 /** RF-66h: motivation preamble for [HELPERS] catalog. */
 export function getHelpersPreamble(): string {
   return [

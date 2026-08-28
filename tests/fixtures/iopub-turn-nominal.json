@@ -1,0 +1,9 @@
+{
+  "turn": [
+    {"msg_type": "stream", "content": {"name": "stdout", "text": "alpha\n"}},
+    {"msg_type": "stream", "content": {"name": "stderr", "text": "warn\n"}},
+    {"msg_type": "stream", "content": {"name": "stdout", "text": "beta\n"}},
+    {"msg_type": "execute_result", "content": {"execution_count": 1, "data": {"text/plain": "42"}, "metadata": {}}},
+    {"msg_type": "status", "content": {"execution_state": "idle"}}
+  ]
+}

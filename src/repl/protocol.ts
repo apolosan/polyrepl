@@ -18,7 +18,14 @@ export interface SentinelReq {
 }
 export type Sentinel = SentinelOk | SentinelErr | SentinelReq;
 
-const SENTINEL_RE = /^<<LUAREPL:([0-9a-f]+):(OK|ERR:([0-9a-f]*)|REQ:([0-9a-f]*))>>$/
+/**
+ * RF-01 sentinel regex — the prefix parameter lets the PYREPL bridge
+ * protocol (M3b) reuse the same framing with its own token.
+ */
+function sentinelRe(prefix: string): RegExp {
+  return new RegExp(`^<<${prefix}:([0-9a-f]+):(OK|ERR:([0-9a-f]*)|REQ:([0-9a-f]*))>>$`);
+}
+const SENTINEL_RE = sentinelRe("LUAREPL");
 
 export function hexEncode(s: string): string {
   return Buffer.from(s, "utf8").toString("hex");
@@ -29,9 +36,9 @@ export function hexDecode(hex: string): string {
 }
 
 /** Recognises a sentinel line; returns null if the line is not a sentinel. */
-export function parseSentinelLine(line: string): Sentinel | null {
+export function parseSentinelLine(line: string, prefix = "LUAREPL"): Sentinel | null {
   const trimmed = line.replace(/\r$/, "");
-  const m = SENTINEL_RE.exec(trimmed);
+  const m = sentinelRe(prefix).exec(trimmed);
   if (!m) return null;
   const [, nonce, kind, payload] = m;
   if (kind === "OK") return { kind: "ok", nonce: nonce! };
@@ -61,3 +68,4 @@ export function randomNonce(bytes = 4): string {
   for (let i = 0; i < bytes; i++) buf[i] = Math.floor(Math.random() * 256);
   return buf.toString("hex");
 }
+

@@ -3,7 +3,12 @@
 // reproduces the historical behavior byte-identically; the legacy suite stays
 // untouched and green.
 import { discoverInterpreter } from "./interpreter.js";
-import type { BackendDiscovery, DiscoverOpts, GlobalsInput, InterpreterBackend } from "./backend.js";
+import type { BackendDiscovery, DiscoverOpts, GlobalsInput, InterpreterBackend, PreambleOpts, SpawnCtx } from "./backend.js";
+import {
+  buildHostCallTurnChunk as luaHostCallChunk,
+  buildHostResumeChunk as luaResumeChunk,
+  buildTurnChunk as luaTurnChunk,
+} from "./turnchunk.js";
 
 // Legacy session INIT_PREAMBLE — moved unchanged.
 const LUA_INIT_PREAMBLE = `
@@ -61,7 +66,7 @@ export class LuaBackend implements InterpreterBackend {
     return { bin: interp.bin, version: "" };
   }
 
-  spawnArgs(): string[] {
+  spawnArgs(_discovery?: BackendDiscovery, _ctx?: SpawnCtx): string[] {
     return ["-i"];
   }
 
@@ -110,7 +115,24 @@ export class LuaBackend implements InterpreterBackend {
     );
   }
 
+  buildTurnChunk(code: string, nonce: string): string {
+    return luaTurnChunk(code, nonce);
+  }
+
+  buildHostCallTurnChunk(script: string, nonce: string): string {
+    return luaHostCallChunk(script, nonce);
+  }
+
+  buildHostResumeChunk(result: string, nonce: string): string {
+    return luaResumeChunk(result, nonce);
+  }
+
+  catalogSnippet(): string {
+    return "return helpers.catalog()";
+  }
+
   envLine(info: { version: string; bin: string; luarepl: string }): string {
     return `lua=${info.version} rep=${info.bin} -i luarepl=${info.luarepl}`;
   }
 }
+

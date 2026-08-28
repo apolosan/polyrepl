@@ -1,0 +1,7 @@
+{
+  "turn": [
+    {"msg_type": "stream", "content": {"name": "stdout", "text": "before\n"}},
+    {"msg_type": "error", "content": {"ename": "ValueError", "evalue": "boom", "traceback": ["Traceback (most recent call last):", "  File \"<string>\", line 1, in <module>", "ValueError: boom"]}},
+    {"msg_type": "status", "content": {"execution_state": "idle"}}
+  ]
+}

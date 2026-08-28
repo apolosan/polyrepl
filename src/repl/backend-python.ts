@@ -1,0 +1,298 @@
+// RF-79..RF-86/RF-92 (M3b, plan §3.2/§4.4): PythonBackend maps the
+// InterpreterBackend seams onto the PYREPL bridge (option B): TS <--hex
+// lines--> bridge.py <--ZeroMQ--> ipykernel. Discovery order (RF-79):
+// PYREPL_PYTHON override -> uv-managed pinned interpreter -> system python3
+// -> abort with candidates + install hint.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import type {
+  BackendDiscovery,
+  DiscoverOpts,
+  DumpOpts,
+  GlobalsInput,
+  InterpreterBackend,
+  PreambleOpts,
+  RestoreOpts,
+  SpawnCtx,
+} from "./backend.js";
+import {
+  buildCmdExecute,
+  buildCmdKillKernel,
+  buildCmdResume,
+} from "./jupyter-wire.js";
+
+export interface PythonProbeResult {
+  bin: string;
+  version: string;
+  args: string[];
+  mode: "override" | "uv" | "system" | "fake";
+}
+
+/** RF-79: candidate versions in descending priority (plan §3.8). */
+const PY_VERSIONS = ["3.14", "3.13", "3.12", "3.11"];
+
+const IMPORT_PROBE =
+  "import ipykernel, jupyter_client, zmq, sys; " +
+  "print(sys.version.split()[0], ipykernel.__version__, jupyter_client.__version__, zmq.__version__)";
+
+/** Python string literal quoting (JSON-style — a superset for ASCII paths). */
+function pyQ(s: string): string {
+  return JSON.stringify(s);
+}
+
+interface ProbeOutcome {
+  py: string;
+  ipykernel: string;
+  jc: string;
+  zmq: string;
+}
+
+function runProbe(bin: string, args: string[], timeoutMs = 25_000): Promise<ProbeOutcome | null> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(null);
+    }, timeoutMs);
+    child.stdout.on("data", (b: Buffer) => {
+      out += b.toString("utf8");
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return resolve(null);
+      const m = /^(\d+\.\d+\.\d+[^\s]*) (\S+) (\S+) (\S+)/.exec(out.trim());
+      if (!m) return resolve(null);
+      resolve({ py: m[1]!, ipykernel: m[2]!, jc: m[3]!, zmq: m[4]! });
+    });
+  });
+}
+
+function commandExists(bin: string): boolean {
+  const pathDirs = (process.env.PATH ?? "").split(":").filter(Boolean);
+  return pathDirs.some((dir) => {
+    try {
+      fs.accessSync(path.join(dir, bin), fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** RF-79: the pinned manifest lives BESIDE the backend (dist/python in
+ *  production, src/python in tests) — never under a caller-provided projectRoot
+ *  (integration sessions run in tmpdirs). */
+function requirementsTxt(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return path.join(here, "..", "python", "requirements.txt");
+}
+
+async function defaultProbe(opts: {
+  projectRoot?: string;
+  overrideBin?: string;
+  fakeBridge?: string;
+}): Promise<PythonProbeResult | null> {
+  if (opts.fakeBridge) {
+    const bin = process.env.PYREPL_FAKE_PYTHON ?? "python3";
+    return {
+      bin,
+      version: "",
+      args: [opts.fakeBridge, "--project-root", opts.projectRoot ?? ""],
+      mode: "fake",
+    };
+  }
+  if (opts.overrideBin) {
+    const probe = await runProbe(opts.overrideBin, ["-c", IMPORT_PROBE]);
+    if (!probe) {
+      throw new Error(
+        `RF-79: PYREPL_PYTHON override "${opts.overrideBin}" cannot import ` +
+          `ipykernel/jupyter_client/pyzmq — install the pinned deps first ` +
+          `(uv run --no-project --with-requirements ${requirementsTxt()} python -m ipykernel_launcher --version)`,
+      );
+    }
+    return { bin: opts.overrideBin, version: probe.py, args: [], mode: "override" };
+  }
+  // Always prefer uv when present. PYREPL_UV_NO_DOWNLOAD=1 tells uv to refuse
+  // missing managed pythons fast (hermetic CI) — installed ones still work.
+  if (commandExists("uv")) {
+    const req = requirementsTxt();
+    for (const ver of PY_VERSIONS) {
+      const args = ["run", "--no-project", "--python", ver, "--with-requirements", req, "python"];
+      const probe = await runProbe("uv", [...args, "-c", IMPORT_PROBE], 60_000);
+      if (probe) return { bin: "uv", version: probe.py, args, mode: "uv" };
+    }
+  }
+  const sysProbe = await runProbe("python3", ["-c", IMPORT_PROBE]);
+  if (sysProbe) return { bin: "python3", version: sysProbe.py, args: [], mode: "system" };
+  return null;
+}
+
+export class PythonBackend implements InterpreterBackend {
+  readonly language = "python" as const;
+
+  private spawnArgsCache: string[] = [];
+  private lastMode: string = "system";
+
+  async discover(opts: DiscoverOpts = {}): Promise<BackendDiscovery> {
+    const result = opts.pythonProbe
+      ? await opts.pythonProbe()
+      : await defaultProbe({
+          projectRoot: opts.projectRoot,
+          overrideBin: opts.overrideBin,
+          fakeBridge: opts.fakeBridge,
+        });
+    if (!result) {
+      throw new Error(
+        "RF-79: no usable Python interpreter found. Candidates tried: " +
+          `${opts.overrideBin ? `PYREPL_PYTHON=${opts.overrideBin}` : "PYREPL_PYTHON (unset)"}, ` +
+          `uv-managed ${PY_VERSIONS.join("/")} (--with-requirements ${requirementsTxt()}), ` +
+          "system python3. Install hint: " +
+          `uv run --no-project --with-requirements ${requirementsTxt()} ` +
+          "python -m ipykernel_launcher --version",
+      );
+    }
+    this.spawnArgsCache = result.args;
+    this.lastMode = result.mode;
+    return { bin: result.bin, version: result.version, args: result.args };
+  }
+
+  spawnArgs(discovery?: BackendDiscovery, ctx?: SpawnCtx): string[] {
+    const base = discovery?.args ?? this.spawnArgsCache ?? [];
+    if (this.lastMode !== "fake" && ctx?.bridgePath) {
+      // The bridge script owns the kernel; the connection file lands in kernelDir.
+      return [...base, ctx.bridgePath, "--project-root", ctx.projectRoot ?? "", "--kernel-dir", ctx.kernelDir ?? ""];
+    }
+    return base;
+  }
+
+  /** Python source executed in the kernel via the bridge at boot. */
+  preamble(opts?: PreambleOpts): string {
+    const srcDir = opts?.pythonSrcDir ?? "";
+    const helpersDir = opts?.helpersDir ?? "";
+    return [
+      "import sys, os, json, ast as _ast, binascii as _b",
+      "sys.path.insert(0, " + pyQ(srcDir) + ")",
+      "sys.path.insert(0, " + pyQ(helpersDir) + ")",
+      "",
+      "AGENT_STATE = {}",
+      "import pyrepl_state as _pyrepl_state  # src/python/pyrepl_state.py",
+      "",
+      "def PYREPL_DUMP(path):",
+      "    return _pyrepl_state.dump_state(path, AGENT_STATE)",
+      "",
+      "def PYREPL_JSON_DUMP(path):",
+      "    return _pyrepl_state.dump_state_json(path, AGENT_STATE)",
+      "",
+      "def PYREPL_RESTORE(path, json_path=None, json_wins=False):",
+      "    global AGENT_STATE",
+      "    AGENT_STATE = _pyrepl_state.restore_state(path, json_path, json_wins)",
+      "    return True",
+      "",
+    ].join("\n");
+  }
+
+  buildGlobalsChunk(opts: GlobalsInput): string {
+    return [
+      "import sys as _sys",
+      "_sys.path.insert(0, " + pyQ(opts.pythonSrcDir ?? "") + ")",
+      "_sys.path.insert(0, " + pyQ(opts.helpersDir) + ")",
+      "PYREPL_PROJECT_ROOT = " + pyQ(opts.projectRoot),
+      "PYREPL_HELPERS_DIR = " + pyQ(opts.helpersDir),
+    ].join("\n");
+  }
+
+  helpersLoadChunk(_helpersSource: string): string {
+    return [
+      "try:",
+      "    import framework as _framework",
+      "    helpers = _framework",
+      "except Exception:",
+      "    helpers = None  # M3c lands the python helper packs",
+    ].join("\n");
+  }
+
+  buildTurnChunk(code: string, nonce: string): string {
+    return buildCmdExecute(nonce, code);
+  }
+
+  buildHostCallTurnChunk(script: string, nonce: string): string {
+    // Python: one execute frame — a kernel-side llm_query blocks internally,
+    // emits the REQ marker and waits for the bridge->kernel reply (RF-88).
+    return buildCmdExecute(nonce, script);
+  }
+
+  buildHostResumeChunk(result: string, nonce: string): string {
+    return buildCmdResume(nonce, result);
+  }
+
+  snapshotFileName(): string {
+    return "agent_state.py";
+  }
+
+  restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string {
+    const jsonExpr = opts?.jsonPath ? pyQ(opts.jsonPath) : "None";
+    const winsExpr = opts?.jsonWins ? "True" : "False";
+    return [
+      "try:",
+      "    _ok = PYREPL_RESTORE(" + [pyQ(snapshotPath), jsonExpr, winsExpr].join(", ") + ")",
+      "    import sys as _sys",
+      '    _sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
+      "    _sys.stdout.flush()",
+      "except Exception as _e:",
+      "    import sys as _sys",
+      '    _sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
+      "    _sys.stdout.flush()",
+    ].join("\n");
+  }
+
+  dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string {
+    const jsonLines = opts?.jsonPath
+      ? ["    PYREPL_JSON_DUMP(" + pyQ(opts.jsonPath) + ")"]
+      : [];
+    return [
+      "try:",
+      "    _n = PYREPL_DUMP(" + pyQ(snapshotPath) + ")",
+      ...jsonLines,
+      "    import sys as _sys",
+      "    _ks = sorted(str(k) for k in AGENT_STATE.keys())",
+      '    _sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(len(_ks)).encode()).decode() + "\\n")',
+      '    _sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify((",".join(_ks)).encode()).decode() + "\\n")',
+      '    _sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(_n).encode()).decode() + "\\n")',
+      '    _sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
+      "    _sys.stdout.flush()",
+      "except Exception as _e:",
+      "    import sys as _sys",
+      '    _sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
+      "    _sys.stdout.flush()",
+    ].join("\n");
+  }
+
+  catalogSnippet(): string {
+    return [
+      "import sys as _sys, binascii as _b",
+      "_cat = (helpers.catalog() if helpers is not None else '(helpers catalog unavailable)')",
+      'sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(_cat.encode()).decode() + "\\n")',
+      "sys.stdout.flush()",
+    ].join("\n");
+  }
+
+  envLine(info: { version: string; bin: string; luarepl: string; kernel?: string; jc?: string; zmq?: string }): string {
+    return (
+      `lang=python py=${info.version} kernel=${info.kernel ?? "?"} jc=${info.jc ?? "?"} ` +
+      `zmq=${info.zmq ?? "?"} pyrepl=${info.luarepl}`
+    );
+  }
+
+  /** M3b test hook (RF-86): ask the bridge to kill its kernel abruptly. */
+  async killKernelForTest(session: { pythonCmdLine(line: string): void }): Promise<void> {
+    session.pythonCmdLine(buildCmdKillKernel());
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
