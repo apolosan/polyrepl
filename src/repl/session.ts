@@ -6,12 +6,15 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { discoverInterpreter } from "./interpreter.js";
+import { LuaBackend } from "./backend-lua.js";
+import type { InterpreterBackend } from "./backend.js";
 import { parseSentinelLine, randomNonce, stripReplNoise } from "./protocol.js";
 import { buildHostCallTurnChunk, buildHostResumeChunk, buildTurnChunk } from "./turnchunk.js";
 export interface SessionOptions {
   projectRoot: string;
   luaBin?: string;
+  /** RF-78: injected interpreter backend (defaults to LuaBackend). */
+  backend?: InterpreterBackend;
 }
 export interface SnapshotInfo {
   path: string;
@@ -33,42 +36,6 @@ export type TurnResult =
     hostReq?: { kind: string; prompt: string };
   }
   | { ok: false; error: string; output: string };
-const INIT_PREAMBLE = `
-LUAREPL_LOADFN = loadstring or load
-LUAREPL_HEX = function(s)
-  return (s:gsub(".", function(c) return string.format("%02x", c:byte()) end))
-end
-AGENT_STATE = AGENT_STATE or {}
-LUAREPL_DUMP = function(p)
-  local function ser(v, d)
-    local t = type(v)
-    if t == "string" then return string.format("%q", v)
-    elseif t == "number" or t == "boolean" then return tostring(v)
-    elseif t == "table" and d < 32 then
-      local parts = {}
-      for k, vv in pairs(v) do
-        parts[#parts + 1] = "[" .. ser(k, d + 1) .. "]=" .. ser(vv, d + 1)
-      end
-      return "{\" .. table.concat(parts, ",") .. "}"
-    else
-      return "nil"
-    end
-  end
-  local f = io.open(p, "w")
-  if not f then return -1 end
-  f:write("AGENT_STATE=", ser(AGENT_STATE, 0), "\\n")
-  f:close()
-  local n = 0
-  for _ in pairs(AGENT_STATE) do n = n + 1 end
-  return n
-end
-llm_query = function(prompt, _opts)
-  return coroutine.yield({ kind = "llm_query", prompt = tostring(prompt) })
-end
-rlm_query = function(query, ctx, _opts)
-  return coroutine.yield({ kind = "llm_query", prompt = tostring(query) .. "\\n\\n<context>\\n" .. tostring(ctx or "") .. "\\n</context>" })
-end
-`;
 export class LuaReplSession {
   private child: ChildProcess | null = null;
   private leftover = "";
@@ -81,7 +48,11 @@ export class LuaReplSession {
   /** Binário do interpretador resolvido (rótulo [ENV] verídico). */
   public interpreterBin = "";
   public agentVersion = 1;
-  constructor(public readonly projectRoot: string) {}
+  constructor(
+    public readonly projectRoot: string,
+    /** RF-78: backend seam — the default keeps the legacy Lua behavior. */
+    public readonly backend: InterpreterBackend = new LuaBackend(),
+  ) {}
   /** Canonical factory (AGENTS.md §5 RF-03 pattern): session ready, snapshot restored. */
   static async start(opts: Partial<SessionOptions> & { projectRoot: string }): Promise<LuaReplSession> {
     const session = new LuaReplSession(opts.projectRoot);
@@ -89,17 +60,17 @@ export class LuaReplSession {
     return session;
   }
   get snapshotPath(): string {
-    return path.join(this.projectRoot, ".agent", "snapshots", "agent_state.lua");
+    return path.join(this.projectRoot, ".agent", "snapshots", this.backend.snapshotFileName());
   }
   /** RF-08/RNF-04: resolves the interpreter, spawns it in -i mode, installs the preamble. */
   async start(opts: Partial<SessionOptions> = {}): Promise<void> {
     this.killedByUser = false;
-    const interp = await discoverInterpreter(opts.luaBin ? { envLua: opts.luaBin } : {});
+    const interp = await this.backend.discover({ overrideBin: opts.luaBin });
     this.luaBin = interp.bin;
     // -i forces interactive mode => line-by-line processing with the pipe open
     // (without the flag, lua treats stdin as a script file and only runs at EOF).
     this.interpreterBin = interp.bin;
-    const child = spawn(interp.bin, ["-i"], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(interp.bin, this.backend.spawnArgs(), { stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
     child.on("exit", () => {
       if (this.child === child && !this.killedByUser) this.child = null;
@@ -107,38 +78,30 @@ export class LuaReplSession {
     this.leftover = "";
     this.firstReadDone = false;
     // Preamble via buildTurnChunk => single physical line + own sentinel.
-    const initRes = await this.executeRaw(INIT_PREAMBLE, 10_000);
+    const initRes = await this.executeRaw(this.backend.preamble(), 10_000);
     if (!initRes.ok) throw new Error(`failed to initialise REPL: ${initRes.error}`);    // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
     // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
     const luaDir = path.resolve(moduleDir, "..", "lua");
     const helpersSrc = fs.readFileSync(path.join(luaDir, "helpers.lua"), "utf8");
     const bridgePath = path.join(luaDir, "mcp-bridge.mjs");
-    const luaQ = (str: string): string =>
-      '"' + str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"';
-    const globalsChunk =
-      `LUAREPL_PROJECT_ROOT = ${luaQ(this.projectRoot)}\n` +
-      `LUAREPL_MCP_BRIDGE = ${luaQ(JSON.stringify(process.execPath) + " " + JSON.stringify(bridgePath))}` +
-      `LUAREPL_HELPERS_DIR = ${luaQ(path.join(luaDir, "helpers") + "/")}`;
+    const globalsChunk = this.backend.buildGlobalsChunk({
+      projectRoot: this.projectRoot,
+      execPath: process.execPath,
+      bridgePath,
+      helpersDir: path.join(luaDir, "helpers") + "/",
+    });
     const gres = await this.executeRaw(globalsChunk, 5000);
     if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
-    let level = 1;
-    while (helpersSrc.includes("]" + "=".repeat(level) + "]")) level++;
-    const open = "[" + "=".repeat(level) + "[";
-    const close = "]" + "=".repeat(level) + "]";
-    const helpersChunk = `assert(LUAREPL_LOADFN(${open}\n${helpersSrc}\n${close}, "@helpers.lua"))()`;
+    const helpersChunk = this.backend.helpersLoadChunk(helpersSrc);
     const hres = await this.executeRaw(helpersChunk, 10_000);
     if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
     const verRes = await this.executeRaw("return _VERSION", 5000);
     if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
     // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
     if (fs.existsSync(this.snapshotPath)) {
-      const escPath = this.snapshotPath.replace(/[[\]]/g, "");
       const rn = randomNonce();
-      const chunk =
-        `do local __f=loadfile([==[${escPath}]==]);` +
-        `if not __f then io.write("<<LUAREPL:${rn}:ERR:"..LUAREPL_HEX("restore: loadfile failed")..">>\\n") ` +
-        `else local ok,err=pcall(__f);if not ok then io.write("<<LUAREPL:${rn}:ERR:"..LUAREPL_HEX(tostring(err))..">>\\n") else io.write("<<LUAREPL:${rn}:OK>>\\n") end end end`;
+      const chunk = this.backend.restoreSnippet(this.snapshotPath, rn);
       const res = await this.writeAndCollect(chunk + "\n", 10_000, rn);
       if (!res.ok) throw new Error(`snapshot restore failed: ${res.error}`);
     }
@@ -156,15 +119,8 @@ export class LuaReplSession {
   async persistSnapshot(opts: ExecuteOptions): Promise<SnapshotInfo> {
     await this.ensureAlive();
     fs.mkdirSync(path.dirname(this.snapshotPath), { recursive: true });
-    const escPath = this.snapshotPath.replace(/[[\]]/g, "");
     const nonce = randomNonce();
-    const chunk =
-      `do local ks={};for k in pairs(AGENT_STATE or {}) do ks[#ks+1]=tostring(k) end;` +
-      `table.sort(ks);local n=(LUAREPL_DUMP and LUAREPL_DUMP([==[${escPath}]==])) or -1;` +
-      `io.write("<<LUAREPL_RET>>"..LUAREPL_HEX(tostring(#ks)).."\\n");` +
-      `io.write("<<LUAREPL_RET>>"..LUAREPL_HEX(table.concat(ks,",")).."\\n");` +
-      `io.write("<<LUAREPL_RET>>"..LUAREPL_HEX(tostring(n)).."\\n");` +
-      `io.write("<<LUAREPL:${nonce}:OK>>\\n") end`;
+    const chunk = this.backend.dumpSnippet(this.snapshotPath, nonce);
     const res = await this.writeAndCollect(chunk + "\n", opts.timeoutMs, nonce);
     if (!res.ok) throw new Error(`AGENT_STATE dump failed: ${res.error}`);
     const keyCount = Number(res.returns[0] ?? "0");
