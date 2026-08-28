@@ -243,12 +243,12 @@ export class PythonBackend implements InterpreterBackend {
       "try:",
       "    _ok = PYREPL_RESTORE(" + [pyQ(snapshotPath), jsonExpr, winsExpr].join(", ") + ")",
       "    import sys as _sys",
-      '    _sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
-      "    _sys.stdout.flush()",
+      '    sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
+      "    sys.stdout.flush()",
       "except Exception as _e:",
       "    import sys as _sys",
-      '    _sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
-      "    _sys.stdout.flush()",
+      '    sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
+      "    sys.stdout.flush()",
     ].join("\n");
   }
 
@@ -262,15 +262,15 @@ export class PythonBackend implements InterpreterBackend {
       ...jsonLines,
       "    import sys as _sys",
       "    _ks = sorted(str(k) for k in AGENT_STATE.keys())",
-      '    _sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(len(_ks)).encode()).decode() + "\\n")',
-      '    _sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify((",".join(_ks)).encode()).decode() + "\\n")',
-      '    _sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(_n).encode()).decode() + "\\n")',
-      '    _sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
-      "    _sys.stdout.flush()",
+      '    sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(len(_ks)).encode()).decode() + "\\n")',
+      '    sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify((",".join(_ks)).encode()).decode() + "\\n")',
+      '    sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(_n).encode()).decode() + "\\n")',
+      '    sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
+      "    sys.stdout.flush()",
       "except Exception as _e:",
       "    import sys as _sys",
-      '    _sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
-      "    _sys.stdout.flush()",
+      '    sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
+      "    sys.stdout.flush()",
     ].join("\n");
   }
 

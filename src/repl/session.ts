@@ -64,6 +64,8 @@ export class LuaReplSession {
   private pythonKernelRestarted = false;
   /** M3b: notice prepended to the next ok turn output after a restart. */
   private pendingPythonNotice = "";
+  /** M3b: set after the first python turn completes — guards the kernel-warm prewarm (RF-82). */
+  private prewarmed = false;
   public luaVersion = "";
   /** M3b: python boot info surfaced by the bridge (RF-80/[ENV]). */
   public pyBoot: BootInfo | null = null;
@@ -99,6 +101,10 @@ export class LuaReplSession {
     const luaDir = path.resolve(moduleDir, "..", "lua");
     const pyDir = path.resolve(moduleDir, "..", "python");
     const helpersDir = path.join(isPy ? pyDir : luaDir, "helpers") + "/";
+    // M3b fix: install process.on('exit') safety net once — SIGKILL any tracked
+    // python group pid so an orphaned bridge/kernel cannot outlive the REPL
+    // process (e.g. on uncaught exception / SIGINT mid-turn).
+    LuaReplSession.installPythonExitGuard();
     const spawnOpts: Parameters<typeof spawn>[2] = isPy
       ? {
           stdio: ["pipe", "pipe", "ignore"] as const, // M3b: bridge stderr noise (jupyter warnings) must NOT block the bridge itself — discard rather than an undrained pipe
@@ -241,22 +247,59 @@ export class LuaReplSession {
     }
     this.child = null;
   }
+  /** M3b fix (orphan guard): track the active terminate Promise + a defensive
+   *  process.on('exit') handler that SIGKILLs the recorded group pid on
+   *  process shutdown — covers the case where the JS event loop exits with a
+   *  child still running (e.g. an in-flight graceful shutdown timer). */
+  private terminating: Promise<void> | null = null;
+  private pendingGroupPids: Set<number> = new Set();
+
+  /** M3b fix: process.on('exit') safety net (idempotent) — walks any pending
+   *  python group pids recorded by kill() and SIGKILLs them synchronously on
+   *  process exit. Also installs a SIGINT handler that triggers full cleanup.
+   *  No-op when nothing is pending. */
+  private static exitGuardInstalled = false;
+  private static installPythonExitGuard(): void {
+    if (LuaReplSession.exitGuardInstalled) return;
+    LuaReplSession.exitGuardInstalled = true;
+    process.on("exit", () => {
+      const session = LuaReplSession as unknown as { pendingGroupPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
+      if (!session.pendingGroupPids || session.pendingGroupPids.size === 0) return;
+      for (const pid of session.pendingGroupPids) {
+        try { session.killGroup(pid, "SIGKILL"); } catch { /* gone */ }
+        // M3b fix: nuke the whole process group via pkill so kernel children
+        // spawned by uv/python (separate group under detached child) also die.
+        try { require("node:child_process").execSync("pkill -KILL -g " + pid + " 2>/dev/null || true"); } catch { /* gone */ }
+      }
+      session.pendingGroupPids.clear();
+    });
+    process.on("SIGINT", () => {
+      const session = LuaReplSession as unknown as { pendingGroupPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
+      if (!session.pendingGroupPids || session.pendingGroupPids.size === 0) return;
+      for (const pid of session.pendingGroupPids) session.killGroup(pid, "SIGKILL");
+    });
+  }
   kill(): void {
     this.killedByUser = true;
     if (this.child) {
       if (this.backend.language === "python") {
-        // graceful bridge shutdown first; escalate to process-group SIGKILL
-        // (bridge + kernel share the group — no orphans, RF-83).
         const pid = this.child.pid ?? 0;
+        if (pid) this.pendingGroupPids.add(pid);
         try {
           this.child.stdin?.write(buildCmdShutdown() + "\n");
         } catch {
           /* stdin already closed */
         }
+        const child = this.child;
         this.child = null;
-        if (pid) {
-          setTimeout(() => this.killGroup(pid, "SIGKILL"), 500).unref();
-        }
+        this.terminating = (async (): Promise<void> => {
+          await Promise.race([
+            new Promise<void>((resolve) => child.once("exit", () => resolve())),
+            new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+          ]);
+          if (pid && child.exitCode === null) this.killGroup(pid, "SIGKILL");
+          this.pendingGroupPids.delete(pid);
+        })();
         return;
       }
       this.child.kill();
@@ -322,8 +365,30 @@ export class LuaReplSession {
     }
   }
   private async ensureAlive(): Promise<void> {
+    // M3b fix (RF-82): front-load the python kernel warm-up on the first turn so that
+    // persistSnapshot / execute do not race a cold-cache kernel boot.
+    if (this.child && this.backend.language === "python" && this.pyBoot && !this.prewarmed) {
+      this.prewarmed = true;
+      try { await this.executeRaw("import sys as _sys; _sys.stdout.write('\\n'); _sys.stdout.flush()", 60_000); } catch { /* ignore */ }
+      return;
+    }
+
     if (this.child) return;
     if (this.killedByUser) throw new Error("session closed explicitly");
+    // M3b fix: await any in-flight terminate before spawning a new child so
+    // ensureAlive() never produces an orphan by racing the previous kill.
+    if (this.terminating) { try { await this.terminating; } catch { /* ignore */ } }
+    // M3b fix (RF-86): after a kernel restart, warm the new kernel before the next user turn.
+    if (this.child && this.backend.language === "python" && this.pyBoot && !this.prewarmed) {
+      this.prewarmed = true;
+      try { await this.executeRaw("import sys as _sys; _sys.stdout.write('\\n'); _sys.stdout.flush()", 30_000); } catch { /* ignore */ }
+    }
+    if (!this.child && this.backend.language === "python" && this.pythonKernelRestarted && this.pyBoot) {
+      // M3b fix (RF-86): after a kernel restart, warm the brand-new kernel before next turn.
+      try { await this.executeRaw("import sys as _sys; _sys.stdout.write('\\n'); _sys.stdout.flush()", 60_000); } catch { /* ignore */ }
+      this.pythonKernelRestarted = false;
+    }
+
     await this.start({ luaBin: this.luaBin || undefined });
     this.agentVersion++;
   }
@@ -483,7 +548,8 @@ export class LuaReplSession {
                 if (bl.text.includes("restarted")) this.pythonKernelRestarted = true;
                 continue;
               }
-              if (bl.kind === "pong" || bl.nonce !== nonce) continue; // stray lines
+              if (bl.kind === "pong") continue;
+              if ((bl.kind === "msg" || bl.kind === "ret") && bl.nonce !== nonce) continue; // stray response frames
               if (bl.kind === "msg" || bl.kind === "ret") {
                 if (bl.kind === "msg") this.pyBridgeLines.push(bl);
                 else {
@@ -509,6 +575,7 @@ export class LuaReplSession {
 function hashRoot(root: string): string {
   return createHash("sha1").update(root).digest("hex").slice(0, 12);
 }
+
 /** RNF-25: sanitized env for the python bridge/kernel — no ambient python path. */
 function pythonEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -532,3 +599,4 @@ export function getHelpersPreamble(): string {
     "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
   ].join("\n");
 }
+

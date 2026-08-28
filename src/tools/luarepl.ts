@@ -219,7 +219,9 @@ export const luareplTool = {
     const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
     if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
     const envelope = buildEnvelope({
-      env: { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, luarepl: LUAREPL_VERSION },
+      env: session.backend.language === "python" && session.pyBoot
+        ? { lang: "python", py: session.pyBoot.py, ipykernel: session.pyBoot.ipykernel, jc: session.pyBoot.jc, zmq: session.pyBoot.zmq, rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`, luarepl: LUAREPL_VERSION }
+        : { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, luarepl: LUAREPL_VERSION },
       stateKeys,
       agentVersion: session.agentVersion,
       input: params.code,

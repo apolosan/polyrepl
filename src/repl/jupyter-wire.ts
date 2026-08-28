@@ -5,6 +5,7 @@
 import { hexDecode, hexEncode } from "./protocol.js";
 
 export interface BootInfo {
+  cmd?: string;
   py: string;
   ipykernel: string;
   jc: string;

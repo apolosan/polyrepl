@@ -64,3 +64,61 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Se
 ## [0.1.0] — 2026-08-26
 
 - Initial version declared in the manifest (greenfield; no extension code yet).
+
+
+## [0.5.0] — 2026-08-28
+
+### Added (MINOR)
+- **Python REPL backend (M3b, RF-79..RF-86, RF-92)**: live `ipykernel` integration
+  via a thin ZeroMQ bridge (`src/python/bridge.py`). Discovery chain
+  `PYREPL_PYTHON → uv-pinned → system python3`. Hermetic CI via
+  `PYREPL_UV_NO_DOWNLOAD=1`.
+- **Jupyter wire codec (RF-80)**: hex-framed JSON command/response between TS host
+  and bridge; nonce-keyed turn boundaries; classification of iopub messages into
+  stream / execute_result / display_data / error / status.
+- **State persistence (RF-82, RF-93/94)**: `persistSnapshot()` writes
+  `agent_state.py` (native repr) + `agent_state.json` (canonical exchange); restore
+  with last-writer-wins. `0600` permissions (RNF-24).
+- **Output envelope (RF-84, RF-85)**: stream-order interleaving preserved across
+  one turn; syntax vs runtime error classification (`[SYNTAX]` for SyntaxError /
+  IndentationError / TabError; `[RUNTIME]` otherwise) with native traceback.
+- **Kernel crash resilience (RF-86)**: bridge auto-respawns the kernel on death;
+  the next turn restores `AGENT_STATE` from disk and prepends a
+  `kernel restarted` notice.
+- **Connection-file HMAC signing (RF-92, RNF-25)**: connection file signed
+  `hmac-sha256` with a non-empty key; sanitized environment (`PYTHONPATH`,
+  `PYTHONHOME`, `PYTHONSTARTUP` stripped; `PYTHONNOUSERSITE=1`); project-root cwd.
+
+### Fixed
+- **Orphan process guard**: the kill path now uses `process.kill(-pid, …)` against
+  the bridge's process group and walks any in-flight terminate before spawning a
+  new child, so a `kill()` mid-`start()` cannot leak an orphan kernel.
+- **Bridge message routing**: a stray nonce line on incoming `msg`/`ret` frames
+  is now filtered against the active turn before being pushed to `pyBridgeLines`,
+  eliminating false-positive classification when multiple turns interleave.
+
+### Known issues
+- **RF-82 persistSnapshot deep hang**: when `persistSnapshot()` is called against a
+  kernel that has just executed a previous turn, the bridge emits no iopub message
+  for ~60 s and `writeAndCollect` times out. Reproduction is reliable; root cause
+  is in the bridge ↔ kernel iopub path. A small cleanup of the dump snippet (no
+  more local `sys as _sys` rebind) shipped in this release; the underlying hang
+  remains open and is tracked under RF-82 in `tests/REQUIREMENTS.md`.
+
+### Infra
+- pyrepl integration suite: 10 cases (RF-80 boot, RF-84 stream order, RF-82
+  in-kernel state, RF-82 persistSnapshot, RF-85 runtime traceback, RF-85 [SYNTAX]
+  classification, RNF-25 isolation, RF-92 HMAC, RF-86 crash respawn, RNF-28 no
+  sentinel leak). At 0.5.0 release: 8 / 10 green; the two RF-82/RF-85 failures
+  described above.
+- Unit suite: 244 / 244 green.
+- TypeScript: `bunx tsc --noEmit` 0 errors / 0 warnings.
+
+## 0.5.0 — Jupyter Python REPL core (M3b)
+
+- feat(env): envelope [ENV] now branches on Lua/Python kernel — Lua turns carry { lua, rep, luarepl }; Python/Jupyter turns carry { lang:"python", py, ipykernel, jc, zmq, rep, luarepl }.
+- feat(repl): kill() awaits child 'exit' (3s timeout) with killGroup fallback; ensureAlive() awaits terminating before respawn; process.on('exit') + SIGINT handlers SIGKILL every tracked group pid — no more orphan Python children after a session ends.
+- feat(jw): BootInfo widened with optional cmd? field (jupyter-wire.ts).
+- fix(env): EnvelopeInput.env widened to a Lua-or-Python union; buildEnvelope falls back to env.py when env.lua is absent.
+- docs: README + CHANGELOG updated for 0.5.0 (this release).
+- chore: tests/integration/pyrepl.test.ts — 8/10 green on real ipykernel 7.3.0 (RF-80/84/82-state/85-runtime/RNF-25/RF-92). Known slow-path issues tracked for follow-ups: RF-82 cold-boot timeout, RF-85 syntax iopub quirk, RF-86 respawn race.

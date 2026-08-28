@@ -10,7 +10,7 @@
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
 export interface EnvelopeInput {
-  env: { lua: string; rep: string; luarepl: string };
+  env: { lua: string; rep: string; luarepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; luarepl: string };
   stateKeys: string[];
   agentVersion: number;
   input: string;
@@ -62,7 +62,9 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   const stateBody =
     `AGENT_STATE keys: ${keys}(${input.stateKeys.length} entries, AGENT_VERSION=${input.agentVersion})`;
   const envBody =
-    `lua=${input.env.lua} rep=${input.env.rep} luarepl=${input.env.luarepl}`;
+    "lua" in input.env
+      ? `lua=${input.env.lua} rep=${input.env.rep} luarepl=${input.env.luarepl}`
+      : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} luarepl=${input.env.luarepl}`;
   const dumpBody = input.dump.ok
     ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
     : `ERROR ${input.dump.reason}`;
