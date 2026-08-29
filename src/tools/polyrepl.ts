@@ -1,14 +1,27 @@
 // RF-99: consolidated `polyrepl` tool — one tool that handles BOTH Lua and Python.
-// Auto-detects the script language from (1) explicit `language` arg, (2) Python
-// syntax markers, (3) the most recently used REPL (persisted via /polyrepl).
-// Forwards execute() to the underlying luareplTool / pyreplTool so all envelope
-// semantics, RLM wiring, journal events, and AGENT_STATE persistence are shared
-// (no duplicated logic). The tool NAME is `polyrepl` — there is no longer a
-// separate `luarepl` or `pyrepl` tool name. After `/polyrepl lua on` or
-// `/polyrepl python on`, the agent continues to invoke `polyrepl` — only the
-// backend it routes to changes. This eliminates the model confusion reported in
-// the field: when the agent is in Lua mode, it was sometimes still invoking
-// `pyrepl` (or vice-versa) because two tools shared an identical contract.
+//
+// Routing rule (RF-99.override, canonical since 2026-08-29): the active backend
+// is decided EXCLUSIVELY by the persisted language hint written by
+// `/polyrepl <lang> on|off` (repl-toggle.ts → rememberLanguage → .agent/
+// polyrepl-state.json → recallLanguage). An explicit `language` parameter on
+// a call overrides the hint. The fallback when no hint exists is DEFAULT_REPL
+// ("python"). There is NO content-based detection — sending Lua syntax to a
+// Python-active REPL is the agent's mistake and returns a syntax error from
+// the Python kernel, by design.
+//
+// The tool forwards execute() to the underlying luareplTool / pyreplTool so
+// envelope semantics, RLM wiring, journal events, and AGENT_STATE persistence
+// are shared (no duplicated logic). The tool NAME is `polyrepl`; the
+// per-backend tools `luarepl` and `pyrepl` are no longer registered. After
+// `/polyrepl lua on` or `/polyrepl python on`, the agent keeps invoking
+// `polyrepl` — only the backend it routes to changes. This eliminates the
+// model confusion reported in the field: when the agent is in Lua mode it
+// was sometimes still invoking `pyrepl` (or vice-versa) because two tools
+// shared an identical contract.
+//
+// The chosen language is threaded into result.details.polyreplLanguage so
+// renderResult can use it for the collapsed preview header without any
+// detection or envelope re-parsing.
 
 import type {
   AgentToolResult,
@@ -22,8 +35,9 @@ import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { luareplTool } from "./luarepl.js";
 import { pyreplTool } from "./pyrepl.js";
 import { getPolyreplVersion } from "../version.js";
+import { DEFAULT_REPL } from "./repl-toggle.js";
 
-// RF-67 / RF-99: one-shot [HELPERS] catalog gate (single shared flag for the
+// RF-67: one-shot [HELPERS] catalog gate (single shared flag for the
 // consolidated tool — no longer per-backend).
 let helpersSectionVisible = true;
 export function setHelpersSectionVisible(visible: boolean): void {
@@ -36,24 +50,6 @@ export function consumeHelpersSection(): boolean {
 }
 
 export type PolyreplLanguage = "lua" | "python";
-
-/**
- * Heuristic Python-syntax detection. The agent's free-form code is rarely
- * ambiguous, but we lean toward Python when in doubt (per RF-140 default).
- * Lua-only constructs we check for:  `--` line comments, `local ` keyword,
- * `function ... end`, `do ... end`. Python-only: `def `, `import ` (at statement
- * position), `class `, `print(`, leading whitespace before a `:` (rare in Lua).
- */
-export function detectLanguage(code: string, hint: PolyreplLanguage = "python"): PolyreplLanguage {
-  const src = code.trimStart();
-  // Strong Python signals
-  if (/^(?:def |class |from\s+\S+\s+import|import\s+\S)/m.test(src)) return "python";
-  if (/^\s+[A-Za-z_].*:\s*$/m.test(src) && !/^(local|function|end)\b/m.test(src)) return "python";
-  // Strong Lua signals
-  if (/^--/m.test(src)) return "lua";
-  if (/\b(?:local\s+\w+|function\s+\w*\s*\(|end\s*$|do\b)/m.test(src)) return "lua";
-  return hint;
-}
 
 /** Persisted "last-used" language so a session's next call picks up where it left off. */
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
@@ -93,7 +89,7 @@ export const polyreplTool = {
   description:
     [
       "Polyglot REPL execution: pass `code` and (optionally) `language` (lua | python).",
-      "When `language` is omitted, the tool auto-detects the script syntax (def/class/import/print -> Python, local/function/end/-- -> Lua) and falls back to the most recently used language.",
+      "When `language` is omitted, the tool routes to the backend selected by the persisted hint (set by `/polyrepl lua on` or `/polyrepl python on`); the fallback when no hint exists is Python.",
       "Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools.",
       "Prefer the bundled helpers over raw stdlib — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — they return (value, err), never throw.",
       "Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
@@ -109,14 +105,24 @@ export const polyreplTool = {
     "Use polyrepl for inspection discipline: check metadata first (Python: type(x), len(x); Lua: type(t), #t, sliced previews) — never dump raw data.",
     "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
     "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
-    "polyrepl auto-detects Lua vs Python from the script syntax (def/class/import/print → Python, local/function/end/-- → Lua). Pass language='lua' or language='python' to force one.",
+    "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
+    "polyrepl routes by STATE: explicit `language` arg > persisted hint (set by `/polyrepl <lang> on|off`) > DEFAULT_REPL (python). There is no content-based detection — sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
   ],
   parameters: Type.Object({
-    code: Type.String({ description: "Script to execute (Lua or Python, auto-detected)." }),
+    code: Type.String({ description: "Script to execute on the active REPL backend." }),
     language: Type.Optional(Type.Union([Type.Literal("lua"), Type.Literal("python")], {
-      description: "Explicit backend selector. Omit to auto-detect from syntax.",
+      description: "Explicit backend selector. When omitted, the persisted hint decides.",
     })),
-    timeout_ms: Type.Optional(Type.Number({ description: "Per-turn timeout in ms (default 60s)." })),
+    timeout_ms: Type.Optional(
+      Type.Integer({
+        minimum: 100,
+        maximum: 1_800_000,
+        description:
+          "Per-turn timeout in ms (default 120000; min 100; max 1800000 = 30 min). " +
+          "Raise this when the agent has analysed the instruction's complexity and expects a long-running script " +
+          "(e.g. multi-step Python pipelines, npm/cargo/maven installs, large test suites).",
+      }),
+    ),
   }),
   async execute(
     _toolCallId: string,
@@ -126,20 +132,35 @@ export const polyreplTool = {
     ctx?: { cwd?: string },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     const projectRoot = ctx?.cwd ?? process.cwd();
-    const hinted = recallLanguage(projectRoot) ?? "python";
     const explicit = params.language;
-    // Detection: explicit > syntax > hint.
-    const language: PolyreplLanguage = explicit ?? detectLanguage(params.code, hinted);
+    const hinted = recallLanguage(projectRoot);
+    // RF-99.override (cycle 2026-08-29, third iteration): STATE is the
+    // sole source of truth for which backend receives a polyrepl call.
+    // There is NO content-based detection: sending Lua syntax to a
+    // Python-active REPL is the agent's mistake and the Python REPL
+    // returns a syntax error (which is correct). The priority chain is:
+    //   1. explicit `params.language`  (per-call override, optional)
+    //   2. persisted hint             (set by /polyrepl <lang> on)
+    //   3. DEFAULT_REPL                (python, per RF-140)
+    const language: PolyreplLanguage = explicit ?? (hinted ?? DEFAULT_REPL);
     rememberLanguage(language, projectRoot);
     const delegate = language === "lua" ? luareplTool : pyreplTool;
-    // Forward to the underlying tool with the same parameters; AbortSignal passes through.
-    return delegate.execute(
+    // Forward to the underlying tool; AbortSignal passes through.
+    const delegateResult = (await delegate.execute(
       _toolCallId,
       { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
       signal,
       _onUpdate,
       ctx,
-    ) as Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }>;
+    )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+    // Thread the chosen language into result.details so renderResult can
+    // render the correct collapsed preview header WITHOUT any detection:
+    // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
+    // that already decided the routing.
+    return {
+      content: delegateResult.content,
+      details: { ...delegateResult.details, polyreplLanguage: language },
+    };
   },
 
   renderCall(_args: { code?: string; language?: "lua" | "python" }, _theme: Theme): Component {
@@ -151,15 +172,21 @@ export const polyreplTool = {
     options: ToolRenderResultOptions | undefined,
     theme: Theme,
   ): Component {
-    // Reuse the pyrepl collapsed-preview path (both backends emit the same envelope shape).
+    // Read the language directly from details — the same hint variable that
+    // drove the routing decision in execute() — and pass it to the preview
+    // builder. No detection, no envelope parsing, no re-derivation.
+    const details = result.details as
+      | { envelope?: string; polyreplLanguage?: PolyreplLanguage }
+      | undefined;
     const envelope: string =
-      (result.details as { envelope?: string } | undefined)?.envelope ??
+      details?.envelope ??
       result.content.find((c) => c.type === "text")?.text ??
       "";
+    const language: PolyreplLanguage = details?.polyreplLanguage ?? DEFAULT_REPL;
     const COLLAPSE_MIN_LINES = 25;
     const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
     return new Markdown(
-      expanded ? envelope : buildCollapsedPreview(envelope, "python"),
+      expanded ? envelope : buildCollapsedPreview(envelope, language),
       1,
       1,
       getMarkdownTheme(),

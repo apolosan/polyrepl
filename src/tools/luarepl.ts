@@ -94,7 +94,7 @@ export const luareplTool = {
     "Context-as-variable: data lives in Lua variables (AGENT_STATE is the root for state between turns); " +
     "only what the script prints (print/io.write) or returns enters the context window. " +
     "Prefer the bundled helper packs for file I/O and shell work — fs.read_file/fs.write_file/fs.ls, sh.run — they are token-cheap; raw io.open/os.execute or any other Lua stdlib remain available when no helper fits (nothing is locked). " +
-    "Limits: configurable timeout, output truncated at 50KB / 2000 lines. " +
+    "Limits: configurable timeout (100 ms min, 1800000 ms = 30 min max, 120000 ms default), output truncated at 50KB / 2000 lines. " +
     "Ships a pre-built helper library (pure-Lua packs: fs, sh, json, web, mcp, text, state, time, path, vcs, proc) — run helpers.list() / helpers.help('<name>') to discover. " +
     "MCP tools are invoked directly from pi — luarepl is not required for them.",
   promptSnippet: "Execute Lua code in a persistent REPL (exclusive action environment)",
@@ -109,7 +109,14 @@ export const luareplTool = {
       description: "Lua script to execute in this turn. State between turns: global table AGENT_STATE.",
     }),
     timeout_ms: Type.Optional(
-      Type.Integer({ minimum: 100, maximum: 120_000, description: "Execution timeout in ms (default 60000)" }),
+      Type.Integer({
+        minimum: 100,
+        maximum: 1_800_000,
+        description:
+          "Per-turn execution timeout in ms (default 120000; min 100; max 1800000 = 30 min). " +
+          "Raise this when the agent has analysed the instruction's complexity and expects a long-running script " +
+          "(e.g. multi-step Python pipelines, npm/cargo/maven installs, large test suites).",
+      }),
     ),
   }),
   async execute(
@@ -126,7 +133,7 @@ export const luareplTool = {
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: invariant — no agent turn runs with builtins active
     builtinGuard?.();
-    const timeoutMs = params.timeout_ms ?? 60_000;
+    const timeoutMs = params.timeout_ms ?? 120_000;
     const t0 = Date.now();
     const session = await getSession(projectRoot);
     try {

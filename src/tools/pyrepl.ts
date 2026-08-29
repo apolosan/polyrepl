@@ -96,7 +96,7 @@ export const pyreplTool = {
     "Context-as-variable: data lives in Python globals (AGENT_STATE is the root for state between turns); " +
     "only what the script prints (print / sys.stdout.write) or the final expression value enters the context window. " +
     "Prefer the bundled helper packs for file I/O and shell work — fs.read_file / fs.write_file / fs.ls, sh.run — they are token-cheap; raw open()/subprocess remain available when no helper fits (nothing is locked). " +
-    "Limits: configurable timeout, output truncated at 50KB / 2000 lines. " +
+    "Limits: configurable timeout (100 ms min, 1800000 ms = 30 min max, 120000 ms default), output truncated at 50KB / 2000 lines. " +
     "Ships a pre-built helper library (pure-Python packs: fs, sh, json, web, mcp, text, state, time, path, framework) — run helpers.list() / helpers.help('<name>') to discover. " +
     "MCP tools are invoked directly from pi — pyrepl is not required for them.",
   promptSnippet: "Execute Python code in a persistent Jupyter kernel REPL (exclusive action environment)",
@@ -111,7 +111,14 @@ export const pyreplTool = {
       description: "Python script to execute in this turn. State between turns: dict AGENT_STATE in the kernel globals.",
     }),
     timeout_ms: Type.Optional(
-      Type.Integer({ minimum: 100, maximum: 120_000, description: "Execution timeout in ms (default 60000)" }),
+      Type.Integer({
+        minimum: 100,
+        maximum: 1_800_000,
+        description:
+          "Per-turn execution timeout in ms (default 120000; min 100; max 1800000 = 30 min). " +
+          "Raise this when the agent has analysed the instruction's complexity and expects a long-running script " +
+          "(e.g. multi-step Python pipelines, npm/cargo/maven installs, large test suites).",
+      }),
     ),
   }),
   async execute(
@@ -125,7 +132,7 @@ export const pyreplTool = {
       throw new Error("[CANCELLED] pyrepl turn aborted before start");
     }
     const projectRoot = ctx?.cwd ?? process.cwd();
-    const timeoutMs = params.timeout_ms ?? 60_000;
+    const timeoutMs = params.timeout_ms ?? 120_000;
     const t0 = Date.now();
     const session = await getSession(projectRoot);
     try {

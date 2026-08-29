@@ -216,6 +216,7 @@ function parseEnvelopeSections(envelope: string): ParsedSection[] {
   return sections;
 }
 /** Body lines of a section, excluding fence lines and blank padding. */
+
 function sectionBody(sections: ParsedSection[], label: string): string[] {
   const sec = sections.find((s) => s.label === `[${label}]`);
   if (!sec) return [];
