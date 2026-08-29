@@ -1,6 +1,7 @@
 // RF-100..RF-105 + RF-140 (default REPL): /polyrepl lua|python subdomain +
 // session-start default. NO closure state — derived from getActiveTools+setActiveTools.
 import type { BuiltinToggleApi } from "./builtin-toggle.js";
+import { rememberLanguage } from "./polyrepl.js";
 
 export type ReplLanguage = "lua" | "python";
 
@@ -26,22 +27,32 @@ export interface ReplToggleResult {
  * RF-99: activate the chosen REPL. After consolidation, `target` and `other` are
  * the SAME tool name ("polyrepl"); the lua/python hint just sets the auto-detect
  * default for this session. The function is now effectively idempotent — it
- * just ensures `polyrepl` is in the active set and reports whether the hint
- * changed (and if it changed, it persists via rememberLanguage() in polyrepl.ts).
+ * ensures `polyrepl` is in the active set AND persists the language hint via
+ * rememberLanguage() so subsequent polyrepl calls honor the user's choice.
+ *
+ * (Bug fix 2026-08-29: the previous JSDoc claimed the hint persisted "via
+ * rememberLanguage() in polyrepl.ts", but the call was actually missing from
+ * this function, so /polyrepl python on was a no-op when polyrepl was already
+ * active. The hint now always updates, on both the early-return and the
+ * activation paths.)
  */
 export function activateRepl(api: BuiltinToggleApi, lang: ReplLanguage): ReplToggleResult {
   const target = REPL_TOOL_NAME[lang];
   const before = api.getActiveTools();
   const hadTarget = before.includes(target);
   if (hadTarget) {
+    // Tool already active, but the user may have switched modes. Persist the
+    // hint unconditionally so the next polyrepl call honors the new default.
+    rememberLanguage(lang);
     return {
       changed: false,
-      message: `polyrepl ${lang}: ${target} already active — nothing to do.`,
+      message: `polyrepl ${lang}: ${target} already active — hint updated.`,
       activeRepl: lang,
     };
   }
   const next = [...before, target];
   api.setActiveTools(next);
+  rememberLanguage(lang);
   return {
     changed: true,
     message: `polyrepl ${lang}: ${target} ACTIVE. ${next.length} tools active.`,

@@ -25,6 +25,12 @@ import {
   parseContextReadOutput,
   type PreviousContext,
 } from "../repl/context.js";
+import {
+  generateSubtasks,
+  type Subtask,
+  type SubtaskState,
+} from "../repl/subtasks.js";
+import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -194,6 +200,53 @@ export const luareplTool = {
       ...(contextResult.notice ? { notice: contextResult.notice } : {})
     });
     const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
+    // RF-160..RF-166: SUBTASKS decomposition pipeline + multi-agent dispatch.
+    // The decomposition is anchored to the rolling session [CONTEXT]
+    // (context_general) so branches EXTEND the context thread and individuals
+    // are ORTHOGONAL to it. Dispatch runs AFTER the main execute (which runs
+    // the trunk) but BEFORE the envelope build, so the user sees both the
+    // plan and the subagent summaries in the same [SUBTASKS] section.
+    let subtasksState: SubtaskState | null = null;
+    let subtasksContextAnchored = false;
+    let subtasksNotice: string | undefined;
+    let dispatchSummaries: string[] = [];
+    let queuedTasks: Subtask[] = [];
+    try {
+      const subtasksResult = await generateSubtasks(
+        { input: params.code, language: "lua", previousContext: prevCtx?.general },
+        rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
+      );
+      subtasksState = subtasksResult.state;
+      subtasksContextAnchored = subtasksResult.contextAnchored ?? false;
+      subtasksNotice = subtasksResult.notice;
+      // RF-162: dispatch up to 2 non-trunk subagents. The MVP SubagentRunner
+      // produces a synthetic summary derived from the task title + mode; a
+      // future iteration may replace this with real per-task execution
+      // (e.g., spawning a child REPL session sharing AGENT_STATE).
+      const syntheticRunner: SubagentRunner = {
+        async runSubagent(sub, _sharedStatePath): Promise<SubagentResult> {
+          // Synthetic summary — honest degradation (RNF-27) for the MVP.
+          return {
+            summary: `[${sub.kind}/${sub.mode}] ${sub.title}`,
+            completedAt: new Date().toISOString(),
+          };
+        },
+      };
+      const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
+      const dispatch = await dispatchSubtasks(
+        subtasksState.subtasks,
+        sharedStatePath,
+        syntheticRunner,
+        { signal },
+      );
+      dispatchSummaries = dispatch.subagentResults.map(
+        (r) => r.result.summary ?? r.result.error ?? "(no summary)",
+      );
+      queuedTasks = dispatch.queued;
+    } catch (err) {
+      // RNF-27: subtasks NEVER break the main turn.
+      subtasksNotice = `(subtasks unavailable — ${err instanceof Error ? err.message : String(err)})`;
+    }
     // Memento: dump ALWAYS at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
     try {
@@ -224,6 +277,15 @@ export const luareplTool = {
       output: buildToolText(result, null),
       helpers: helpersCatalog,
       context: contextSection,
+      subtasks: subtasksState
+        ? {
+            tasks: subtasksState.subtasks,
+            contextAnchored: subtasksContextAnchored,
+            summaries: dispatchSummaries,
+            queued: queuedTasks,
+            ...(subtasksNotice ? { notice: subtasksNotice } : {}),
+          }
+        : undefined,
       reflection: formatReflection(await generateReflection({
         input: params.code,
         output: buildToolText(result, null),

@@ -111,7 +111,7 @@ export class LuaReplSession {
     // M3b fix: install process.on('exit') safety net once — SIGKILL any tracked
     // python group pid so an orphaned bridge/kernel cannot outlive the REPL
     // process (e.g. on uncaught exception / SIGINT mid-turn).
-    LuaReplSession.installPythonExitGuard();
+    LuaReplSession.installExitGuard();
     const spawnOpts: Parameters<typeof spawn>[2] = isPy
       ? {
           stdio: ["pipe", "pipe", "ignore"] as const, // M3b: bridge stderr noise (jupyter warnings) must NOT block the bridge itself — discard rather than an undrained pipe
@@ -119,7 +119,11 @@ export class LuaReplSession {
           cwd: this.projectRoot,
           env: pythonEnv(),
         }
-      : { stdio: ["pipe", "pipe", "pipe"] as const };
+      : {
+          stdio: ["pipe", "pipe", "pipe"] as const,
+          detached: true, // M3b fix: Lua also runs detached for process-group kill parity
+          cwd: this.projectRoot,
+        };
     const child = isPy
       ? spawn(
           interp.bin,
@@ -252,7 +256,7 @@ export class LuaReplSession {
   }
   /** Kills the process WITHOUT the normal flow — used in resilience tests (RNF-04). */
   simulateCrash(): void {
-    if (this.backend.language === "python" && this.child?.pid) {
+    if (this.child?.pid) {
       this.killGroup(this.child.pid, "SIGKILL");
     } else {
       this.child?.kill("SIGKILL");
@@ -264,57 +268,55 @@ export class LuaReplSession {
    *  process shutdown — covers the case where the JS event loop exits with a
    *  child still running (e.g. an in-flight graceful shutdown timer). */
   private terminating: Promise<void> | null = null;
-  private pendingGroupPids: Set<number> = new Set();
+  private pendingPids: Set<number> = new Set();
 
   /** M3b fix: process.on('exit') safety net (idempotent) — walks any pending
    *  python group pids recorded by kill() and SIGKILLs them synchronously on
    *  process exit. Also installs a SIGINT handler that triggers full cleanup.
    *  No-op when nothing is pending. */
   private static exitGuardInstalled = false;
-  private static installPythonExitGuard(): void {
+  private static installExitGuard(): void {
     if (LuaReplSession.exitGuardInstalled) return;
     LuaReplSession.exitGuardInstalled = true;
     process.on("exit", () => {
-      const session = LuaReplSession as unknown as { pendingGroupPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
-      if (!session.pendingGroupPids || session.pendingGroupPids.size === 0) return;
-      for (const pid of session.pendingGroupPids) {
+      const session = LuaReplSession as unknown as { pendingPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
+      if (!session.pendingPids || session.pendingPids.size === 0) return;
+      for (const pid of session.pendingPids) {
         try { session.killGroup(pid, "SIGKILL"); } catch { /* gone */ }
         // M3b fix: nuke the whole process group via pkill so kernel children
         // spawned by uv/python (separate group under detached child) also die.
         try { require("node:child_process").execSync("pkill -KILL -g " + pid + " 2>/dev/null || true"); } catch { /* gone */ }
       }
-      session.pendingGroupPids.clear();
+      session.pendingPids.clear();
     });
     process.on("SIGINT", () => {
-      const session = LuaReplSession as unknown as { pendingGroupPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
-      if (!session.pendingGroupPids || session.pendingGroupPids.size === 0) return;
-      for (const pid of session.pendingGroupPids) session.killGroup(pid, "SIGKILL");
+      const session = LuaReplSession as unknown as { pendingPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
+      if (!session.pendingPids || session.pendingPids.size === 0) return;
+      for (const pid of session.pendingPids) session.killGroup(pid, "SIGKILL");
     });
   }
   kill(): void {
     this.killedByUser = true;
     if (this.child) {
+      const pid = this.child.pid ?? 0;
+      if (pid) this.pendingPids.add(pid);
       if (this.backend.language === "python") {
-        const pid = this.child.pid ?? 0;
-        if (pid) this.pendingGroupPids.add(pid);
         try {
           this.child.stdin?.write(buildCmdShutdown() + "\n");
         } catch {
           /* stdin already closed */
         }
-        const child = this.child;
-        this.child = null;
-        this.terminating = (async (): Promise<void> => {
-          await Promise.race([
-            new Promise<void>((resolve) => child.once("exit", () => resolve())),
-            new Promise<void>((resolve) => setTimeout(resolve, 3000)),
-          ]);
-          if (pid && child.exitCode === null) this.killGroup(pid, "SIGKILL");
-          this.pendingGroupPids.delete(pid);
-        })();
-        return;
       }
-      this.child.kill();
+      const child = this.child;
+      this.child = null;
+      this.terminating = (async (): Promise<void> => {
+        await Promise.race([
+          new Promise<void>((resolve) => child.once("exit", () => resolve())),
+          new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+        ]);
+        if (pid && child.exitCode === null) this.killGroup(pid, "SIGKILL");
+        this.pendingPids.delete(pid);
+      })();
     }
     this.child = null;
   }

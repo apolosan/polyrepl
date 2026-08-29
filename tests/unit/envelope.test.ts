@@ -424,3 +424,165 @@ describe("buildEnvelope — REFLECTION closing notice (RF-77)", () => {
     expect(env).not.toContain("[notice]");
   });
 });
+
+// RF-164: [SUBTASKS] section between [ENV]/[HELPERS] and [STATE] — surfaces the
+// sub-LLM decomposition + multi-agent dispatch plan for the current turn.
+type SubtaskForEnvelope = { title: string; kind: "trunk" | "branch" | "individual"; mode: "parallel" | "sequential" };
+describe("buildEnvelope — SUBTASKS section (RF-164)", () => {
+  const subtasksInput = {
+    env: baseEnv,
+    stateKeys: ["a"],
+    agentVersion: 1,
+    input: "print('x')",
+    output: "x\n",
+    dump: baseDump,
+    subtasks: {
+      /** RF-160: structured Subtask list (canonical order). */
+      tasks: [
+        { title: "main work", kind: "trunk", mode: "parallel" },
+        { title: "audit config", kind: "branch", mode: "sequential" },
+        { title: "summarize", kind: "individual", mode: "parallel" },
+      ] as SubtaskForEnvelope[],
+      /** RF-166: true when the decomposition was anchored to a previous [CONTEXT]. */
+      contextAnchored: true,
+      /** RF-165: optional summaries from each non-trunk subagent. */
+      summaries: ["audit config: ok", "summarize: done"],
+      /** RF-162: tasks that were queued (>3 total). */
+      queued: [],
+      /** Optional explicit notice (RNF-27 degradation). */
+      notice: undefined as string | undefined,
+    },
+  };
+
+  it("RF-164: [SUBTASKS] section appears between [ENV] and [STATE] when supplied", () => {
+    const env = buildEnvelope(subtasksInput);
+    const envPos = env.indexOf("## [ENV]");
+    const subPos = env.indexOf("## [SUBTASKS]");
+    const statePos = env.indexOf("## [STATE]");
+    expect(envPos).toBeGreaterThanOrEqual(0);
+    expect(subPos).toBeGreaterThan(envPos);
+    expect(statePos).toBeGreaterThan(subPos);
+  });
+
+  it("RF-164: [SUBTASKS] section carries each task's title, kind, and mode", () => {
+    const env = buildEnvelope(subtasksInput);
+    expect(env).toContain("main work");
+    expect(env).toContain("trunk");
+    expect(env).toContain("audit config");
+    expect(env).toContain("branch");
+    expect(env).toContain("sequential");
+    expect(env).toContain("summarize");
+    expect(env).toContain("individual");
+    expect(env).toContain("parallel");
+  });
+
+  it("RF-164: [SUBTASKS] section is OMITTED when no subtasks field is supplied (backward compatible)", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "x",
+      output: "y\n",
+      dump: baseDump,
+    });
+    expect(env).not.toContain("[SUBTASKS]");
+  });
+
+  it("RF-164: [SUBTASKS] is OMITTED when tasks array is empty (no section rendered for empty plan)", () => {
+    const env = buildEnvelope({
+      ...subtasksInput,
+      subtasks: { ...subtasksInput.subtasks, tasks: [] },
+    });
+    expect(env).not.toContain("[SUBTASKS]");
+  });
+
+  it("RF-164: [SUBTASKS] section reflects RNF-28 canonical ordering — trunk first", () => {
+    const shuffled = {
+      ...subtasksInput,
+      subtasks: {
+        ...subtasksInput.subtasks,
+        tasks: [
+          { title: "audit config", kind: "branch", mode: "sequential" },
+          { title: "summarize", kind: "individual", mode: "parallel" },
+          { title: "main work", kind: "trunk", mode: "parallel" },
+        ] as SubtaskForEnvelope[],
+      },
+    };
+    const env = buildEnvelope(shuffled);
+    // After re-ordering, trunk ("main work") appears BEFORE the other two
+    const mainIdx = env.indexOf("main work");
+    const auditIdx = env.indexOf("audit config");
+    const sumIdx = env.indexOf("summarize");
+    expect(mainIdx).toBeLessThan(auditIdx);
+    expect(mainIdx).toBeLessThan(sumIdx);
+  });
+
+  it("RF-164: [SUBTASKS] surfaces contextAnchored marker when the plan was anchored to [CONTEXT]", () => {
+    const env = buildEnvelope(subtasksInput);
+    expect(env).toMatch(/context-anchored|context.*anchored/i);
+  });
+
+  it("RF-164: [SUBTASKS] surfaces a degradation notice when present", () => {
+    const env = buildEnvelope({
+      ...subtasksInput,
+      subtasks: {
+        ...subtasksInput.subtasks,
+        notice: "(subtasks unavailable — sub-LLM not active this turn)",
+      },
+    });
+    expect(env).toContain("sub-LLM not active this turn");
+  });
+
+  it("RF-164: [SUBTASKS] surfaces queued count when there are >3 tasks", () => {
+    const env = buildEnvelope({
+      ...subtasksInput,
+      subtasks: {
+        ...subtasksInput.subtasks,
+        queued: [
+          { title: "q1", kind: "individual", mode: "parallel" },
+          { title: "q2", kind: "individual", mode: "parallel" },
+        ],
+      },
+    });
+    expect(env).toMatch(/queued.*2|2.*queued/i);
+  });
+
+  it("RF-164: SUBTASKS section body is wrapped in a ```text fence (portable)", () => {
+    const env = buildEnvelope(subtasksInput);
+    expect(env).toMatch(/## \[SUBTASKS\][\s\S]*?\x60\x60\x60text[\s\S]*?\x60\x60\x60/);
+  });
+
+  it("RF-164: buildEnvelopeSections returns a SUBTASKS section with the right label", () => {
+    const sections = buildEnvelopeSections(subtasksInput);
+    const sub = sections.find((s) => s.label === "SUBTASKS");
+    expect(sub).toBeDefined();
+    expect(sub!.lang).toBe("text");
+  });
+});
+
+// RF-164: collapsed preview surfaces the SUBTASKS task count
+describe("buildCollapsedPreview — SUBTASKS summary (RF-164)", () => {
+  it("RF-164: collapsed preview includes SUBTASKS task count when section is present", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "x",
+      output: "y\n",
+      dump: baseDump,
+      subtasks: {
+        tasks: [
+          { title: "main", kind: "trunk", mode: "parallel" },
+          { title: "audit", kind: "branch", mode: "sequential" },
+          { title: "summarize", kind: "individual", mode: "parallel" },
+        ] as SubtaskForEnvelope[],
+        contextAnchored: false,
+        summaries: [],
+        queued: [],
+      },
+    });
+    const collapsed = buildCollapsedPreview(env, "lua");
+    expect(collapsed).toMatch(/SUBTASKS: \d+ task/i);
+    expect(collapsed).toMatch(/3 task/);
+  });
+});

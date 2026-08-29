@@ -14,7 +14,7 @@
 | `web` | HTTP GET/POST via curl with timeout, download to file, web search (DuckDuckGo lite) → `{title,url,snippet}[]`, connectivity check |
 | `mcp` | list configured servers (project `.pi/mcp.json` + global `~/.pi/agent/mcp.json`), list tools of a server, call a tool (one-shot stdio JSON-RPC bridge) |
 | `text` | peek (first n lines + total), split lines, grep string with context, truncate with annotation, sorted table keys, table size, url encode/decode, hex |
-| `state` | AGENT_STATE keys/get/set nested path, append event to `.agent/events.log`, read log tail |
+| `state` | AGENT_STATE keys/get/set nested path, **mnemonic helpers (RF-100): `suggest_key` / `validate_key` / `set_smart` / `keys_detailed` / `describe` / `mnemonic_guidance` (12-48 chars, snake_case, ≥2 segments)**, append event to `.agent/events.log`, read log tail |
 | `time` | ISO-8601 now, monotonic timer start/elapsed, bounded sleep, platform |
 | `path` | join, dirname/basename, is_absolute, project_root, resolve under project root |
 | `vcs` | `jj` wrappers: status/diff/log (agent-exclusive VCS — restriction 12) |
@@ -39,6 +39,10 @@ print(helpers.help("web.search"))
 -- direct sugar: packs are also tables
 local body, err = web.fetch("https://example.com")
 local results, err = web.search("recursive language models")
+local key = state.suggest_key({ title = "fix pyrepl preview header RF-93", prefix = "fix", rf = "RF-93" })
+local ok, err = state.set_smart({ path = key, value = { title = "..." } })
+local v = state.validate_key({ key = key })
+local details = state.keys_detailed()
 local ok, err = fs.write_file("notes/out.md", "# title\n")
 local txt, err = fs.read_file("src/index.ts", { head = 40 })
 local out, code = sh.run("jj st")

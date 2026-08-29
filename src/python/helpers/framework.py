@@ -79,7 +79,7 @@ for _pack, _names, _attrs in (
     ("path",     ("basename", "dirname", "is_absolute", "join", "resolve", "root"),      None),
     ("time",     ("now", "sleep_ms"),                                                    None),
     ("text",     ("lines", "md_table"),                                                  None),
-    ("state",    ("set", "get", "keys"),                                                 None),
+    ("state",    ("set", "get", "keys", "suggest_key", "validate_key", "set_smart", "keys_detailed", "describe", "mnemonic_guidance"), None),
     ("lcg",      ("store", "compile", "invoke"),                                          None),
 ):
     try:

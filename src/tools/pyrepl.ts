@@ -26,6 +26,12 @@ import {
   parseContextReadOutput,
   type PreviousContext,
 } from "../repl/context.js";
+import {
+  generateSubtasks,
+  type Subtask,
+  type SubtaskState,
+} from "../repl/subtasks.js";
+import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
 import { appendEvent } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { LuaReplSession } from "../repl/session.js";
@@ -179,6 +185,47 @@ export const pyreplTool = {
       ...(contextResult.notice ? { notice: contextResult.notice } : {})
     });
     const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
+    // RF-160..RF-166: SUBTASKS decomposition pipeline + multi-agent dispatch.
+    // Mirrors the luarepl wiring. Anchored to the rolling session [CONTEXT]
+    // (context_general) so branches EXTEND the context thread and individuals
+    // are ORTHOGONAL to it. The SubagentRunner produces a synthetic summary
+    // (MVP degradation); future iterations may replace it with per-task
+    // execution that shares AGENT_STATE via the canonical JSON snapshot.
+    let subtasksState: SubtaskState | null = null;
+    let subtasksContextAnchored = false;
+    let subtasksNotice: string | undefined;
+    let dispatchSummaries: string[] = [];
+    let queuedTasks: Subtask[] = [];
+    try {
+      const subtasksResult = await generateSubtasks(
+        { input: params.code, language: "python", previousContext: prevCtx?.general },
+        llmQueryForTurn,
+      );
+      subtasksState = subtasksResult.state;
+      subtasksContextAnchored = subtasksResult.contextAnchored ?? false;
+      subtasksNotice = subtasksResult.notice;
+      const syntheticRunner: SubagentRunner = {
+        async runSubagent(sub, _sharedStatePath): Promise<SubagentResult> {
+          return {
+            summary: `[${sub.kind}/${sub.mode}] ${sub.title}`,
+            completedAt: new Date().toISOString(),
+          };
+        },
+      };
+      const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
+      const dispatch = await dispatchSubtasks(
+        subtasksState.subtasks,
+        sharedStatePath,
+        syntheticRunner,
+        { signal },
+      );
+      dispatchSummaries = dispatch.subagentResults.map(
+        (r) => r.result.summary ?? r.result.error ?? "(no summary)",
+      );
+      queuedTasks = dispatch.queued;
+    } catch (err) {
+      subtasksNotice = `(subtasks unavailable — ${err instanceof Error ? err.message : String(err)})`;
+    }
     // Memento: dump at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
     try {
@@ -225,6 +272,15 @@ export const pyreplTool = {
       output: buildToolText(result, null),
       helpers: helpersCatalog,
       context: contextSection,
+      subtasks: subtasksState
+        ? {
+            tasks: subtasksState.subtasks,
+            contextAnchored: subtasksContextAnchored,
+            summaries: dispatchSummaries,
+            queued: queuedTasks,
+            ...(subtasksNotice ? { notice: subtasksNotice } : {}),
+          }
+        : undefined,
       reflection: formatReflection(await generateReflection({
         input: params.code,
         output: buildToolText(result, null),

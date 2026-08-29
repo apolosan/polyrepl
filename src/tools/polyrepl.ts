@@ -48,7 +48,6 @@ export function detectLanguage(code: string, hint: PolyreplLanguage = "python"):
   const src = code.trimStart();
   // Strong Python signals
   if (/^(?:def |class |from\s+\S+\s+import|import\s+\S)/m.test(src)) return "python";
-  if (/\bprint\s*\(/.test(src) && !/--/.test(src)) return "python";
   if (/^\s+[A-Za-z_].*:\s*$/m.test(src) && !/^(local|function|end)\b/m.test(src)) return "python";
   // Strong Lua signals
   if (/^--/m.test(src)) return "lua";
