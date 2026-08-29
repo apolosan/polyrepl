@@ -21,7 +21,7 @@ export interface EnvelopeInput {
   reflection?: string;
   /** RF-74: rolling session context — context_general only, plain user-facing language. */
   context?: string;
-  dump:
+  dump?: 
     | { ok: true; path: string; bytes: number; keyCount: number }
     | { ok: false; reason: string };
 }
@@ -65,9 +65,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     "lua" in input.env
       ? `lua=${input.env.lua} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`;
-  const dumpBody = input.dump.ok
-    ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
-    : `ERROR ${input.dump.reason}`;
+  const dumpBody = input.dump
+    ? input.dump.ok
+      ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
+      : `ERROR ${input.dump.reason}`
+    : "";
   const sections: EnvelopeSection[] = [
     { label: "ENV", body: envBody, lang: "text" },
   ];
@@ -84,7 +86,7 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     { label: "OUTPUT", body: input.output, lang: "text" },
     ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${REFLECTION_NOTICE}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
-        { label: "DUMP", body: dumpBody, lang: "text" },
+    ...(input.dump ? [{ label: "DUMP" as const, body: dumpBody, lang: "text" as const }] : []),
     { label: "END", body: "", lang: undefined },
   );
   return sections;
@@ -149,13 +151,11 @@ export function buildCollapsedPreview(
   const outputLines = sectionBody(sections, "OUTPUT").length;
   const reflectionLines = sectionBody(sections, "REFLECTION").length;
   const contextLines = sectionBody(sections, "CONTEXT").length;
-  const dumpBody = sectionBody(sections, "DUMP")[0] ?? "";
-  const dumpSummary = dumpBody.startsWith("path=") ? "ok" : dumpBody || "unknown";
   const header = language === "python" ? "## [PYREPL]" : "## [LUAREPL]";
   return [
     header,
     envLine,
-    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · CONTEXT: ${contextLines} ln · DUMP: ${dumpSummary}`,
+    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · CONTEXT: ${contextLines} ln`,
     "_ctrl+o to expand — full envelope preserved in model context_",
   ].join("\n");
 }

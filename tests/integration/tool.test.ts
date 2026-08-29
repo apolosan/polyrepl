@@ -35,7 +35,7 @@ describe("luareplTool.execute — fluxo completo (RF-01..06)", () => {
       ctx(),
     );
     const text = res.content[0]!.text;
-    for (const marker of ["[ENV]", "[STATE]", "[INPUT]", "[OUTPUT]", "[DUMP]", "[END]"]) {
+    for (const marker of ["[ENV]", "[STATE]", "[INPUT]", "[OUTPUT]", "[END]"]) {
       expect(text).toContain(marker);
     }
     expect(text).toContain("oi-tool");

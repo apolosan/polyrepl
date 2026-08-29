@@ -37,7 +37,7 @@ describe("pyreplTool.execute — fluxo completo (RF-79..86, RF-103..105)", () =>
       ctx(),
     );
     const text = res.content[0]!.text;
-    for (const marker of ["[ENV]", "[STATE]", "[INPUT]", "[OUTPUT]", "[DUMP]", "[END]"]) {
+    for (const marker of ["[ENV]", "[STATE]", "[INPUT]", "[OUTPUT]", "[END]"]) {
       expect(text).toContain(marker);
     }
     expect(text).toContain("oi-py");

@@ -4,8 +4,8 @@ node_modules/
 coverage/
 *.tsbuildinfo
 data/
-docs/
 docs/*
+!docs/CONTINUATION.md
 
 # TODOS os diretórios ocultos (.pi/, .agent/, .vector-memory/, ...)
 .*/
@@ -13,3 +13,6 @@ docs/*
 # documentos vivos do agente/diretrizes (não versionar)
 AGENTS.md
 tests/REQUIREMENTS.md
+
+__pycache__/
+*.pyc

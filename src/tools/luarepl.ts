@@ -90,7 +90,7 @@ export const luareplTool = {
     "Prefer the bundled helper packs for file I/O and shell work — fs.read_file/fs.write_file/fs.ls, sh.run — they are token-cheap; raw io.open/os.execute or any other Lua stdlib remain available when no helper fits (nothing is locked). " +
     "Limits: configurable timeout, output truncated at 50KB / 2000 lines. " +
     "Ships a pre-built helper library (pure-Lua packs: fs, sh, json, web, mcp, text, state, time, path, vcs, proc) — run helpers.list() / helpers.help('<name>') to discover. " +
-    "MCP tools (vector-memory, design-patterns, codebase-state-manager, taskmanager, sequential-thinking, ripgrep) are invoked directly from pi — luarepl is not required for them.",
+    "MCP tools are invoked directly from pi — luarepl is not required for them.",
   promptSnippet: "Execute Lua code in a persistent REPL (exclusive action environment)",
   promptGuidelines: [
     "Use luarepl for EVERY action on the system (file read/write/edit/search/execution/build/tests/git) — it replaces granular tools.",
@@ -123,6 +123,7 @@ export const luareplTool = {
     const timeoutMs = params.timeout_ms ?? 60_000;
     const t0 = Date.now();
     const session = await getSession(projectRoot);
+    try {
     // RF-66/RF-67: catalog text comes from the Lua helper registry itself
     let helpersCatalog: string | undefined;
     const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
@@ -190,7 +191,7 @@ export const luareplTool = {
       event: "context",
       merged: contextResult.merged,
       llmUsed: contextResult.llmUsed,
-      ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+      ...(contextResult.notice ? { notice: contextResult.notice } : {})
     });
     const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
     // Memento: dump ALWAYS at end of turn (Restriction 11 / §10)
@@ -207,7 +208,7 @@ export const luareplTool = {
       status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
       durationMs,
       scriptBytes: Buffer.byteLength(params.code),
-      outputBytes: Buffer.byteLength(result.output),
+      outputBytes: Buffer.byteLength(result.output)
     });
     // RF-06: ALL keys surface in the envelope (Restriction 11 / §10);
     // the previous `.slice(0, 20)` hid audit data. No arbitrary cap.
@@ -236,9 +237,7 @@ export const luareplTool = {
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
       }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua")),
-      dump: dump.ok
-        ? { ok: true, path: dump.path as string, bytes: dump.bytes as number, keyCount: dump.keyCount as number }
-        : { ok: false, reason: dump.reason as string },
+
     });
     if (!result.ok) {
       // RF-07: error propagated as exception -> isError: true in the LLM
@@ -272,6 +271,10 @@ export const luareplTool = {
         envelope, // full envelope, used by renderResult for Markdown rendering
       },
     };
+    } finally {
+      try { session.kill(); } catch {}
+      sessions.delete(projectRoot);
+    }
   },
   /**
    * Custom TUI rendering for the tool result. Renders the envelope as a

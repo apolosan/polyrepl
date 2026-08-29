@@ -80,6 +80,7 @@ for _pack, _names, _attrs in (
     ("time",     ("now", "sleep_ms"),                                                    None),
     ("text",     ("lines", "md_table"),                                                  None),
     ("state",    ("set", "get", "keys"),                                                 None),
+    ("lcg",      ("store", "compile", "invoke"),                                          None),
 ):
     try:
         _mod = _load_helper(_pack)

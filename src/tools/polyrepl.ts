@@ -98,7 +98,7 @@ export const polyreplTool = {
       "Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools.",
       "Prefer the bundled helpers over raw stdlib — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — they return (value, err), never throw.",
       "Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
-      "MCP tools (vector-memory, design-patterns, codebase-state-manager, taskmanager, sequential-thinking, ripgrep) are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no agent round-trip.",
+      "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no agent round-trip.",
       "AGENT_STATE persists across turns inside the kernel; print only what you need to see.",
     ].join(" "),
   // RF-99: explicit guidelines — pi's contract requires each guideline to cite
@@ -109,7 +109,7 @@ export const polyreplTool = {
     "Use polyrepl state rules: keep data in the kernel's session variables (Python: AGENT_STATE, Lua: AGENT_STATE) which persist across turns; print only what you need to see.",
     "Use polyrepl for inspection discipline: check metadata first (Python: type(x), len(x); Lua: type(t), #t, sliced previews) — never dump raw data.",
     "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
-    "MCP tools (vector-memory, design-patterns, codebase-state-manager, taskmanager, sequential-thinking, ripgrep) are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
+    "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
     "polyrepl auto-detects Lua vs Python from the script syntax (def/class/import/print → Python, local/function/end/-- → Lua). Pass language='lua' or language='python' to force one.",
   ],
   parameters: Type.Object({
@@ -143,12 +143,8 @@ export const polyreplTool = {
     ) as Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }>;
   },
 
-  renderCall(args: { code?: string; language?: "lua" | "python" }, _theme: Theme): Component {
-    // RF-98 standardized header — same shape as luarepl/pyrepl before consolidation.
-    const code = typeof args?.code === "string" ? args.code : "";
-    const lang = args?.language ?? "auto";
-    const bytes = Buffer.byteLength(code, "utf8");
-    return new Text(`polyrepl script (${bytes} bytes, ${lang})\n`, 0, 0);
+  renderCall(_args: { code?: string; language?: "lua" | "python" }, _theme: Theme): Component {
+    return new Text("polyrepl", 0, 0);
   },
 
   renderResult(

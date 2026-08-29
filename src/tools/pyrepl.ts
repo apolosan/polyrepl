@@ -92,7 +92,7 @@ export const pyreplTool = {
     "Prefer the bundled helper packs for file I/O and shell work — fs.read_file / fs.write_file / fs.ls, sh.run — they are token-cheap; raw open()/subprocess remain available when no helper fits (nothing is locked). " +
     "Limits: configurable timeout, output truncated at 50KB / 2000 lines. " +
     "Ships a pre-built helper library (pure-Python packs: fs, sh, json, web, mcp, text, state, time, path, framework) — run helpers.list() / helpers.help('<name>') to discover. " +
-    "MCP tools (vector-memory, design-patterns, codebase-state-manager, taskmanager, sequential-thinking, ripgrep) are invoked directly from pi — pyrepl is not required for them.",
+    "MCP tools are invoked directly from pi — pyrepl is not required for them.",
   promptSnippet: "Execute Python code in a persistent Jupyter kernel REPL (exclusive action environment)",
   promptGuidelines: [
     "Use pyrepl when Python tooling is preferred — numerical/scientific/data/ML work, JSON/YAML ergonomics, rich stdlib (pathlib, dataclasses, asyncio), or when the project ecosystem is Python.",
@@ -122,6 +122,7 @@ export const pyreplTool = {
     const timeoutMs = params.timeout_ms ?? 60_000;
     const t0 = Date.now();
     const session = await getSession(projectRoot);
+    try {
     // RF-66/RF-67: catalog text comes from the Python helper registry itself
     let helpersCatalog: string | undefined;
     const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
@@ -175,7 +176,7 @@ export const pyreplTool = {
       event: "context",
       merged: contextResult.merged,
       llmUsed: contextResult.llmUsed,
-      ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+      ...(contextResult.notice ? { notice: contextResult.notice } : {})
     });
     const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
     // Memento: dump at end of turn (Restriction 11 / §10)
@@ -192,7 +193,7 @@ export const pyreplTool = {
       status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
       durationMs,
       scriptBytes: Buffer.byteLength(params.code),
-      outputBytes: Buffer.byteLength(result.output),
+      outputBytes: Buffer.byteLength(result.output)
     });
     const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
     if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
@@ -237,9 +238,7 @@ export const pyreplTool = {
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
       }, llmQueryForTurn, "python")), // RF-94: language + llmQuery wiring
-      dump: dump.ok
-        ? { ok: true, path: dump.path as string, bytes: dump.bytes as number, keyCount: dump.keyCount as number }
-        : { ok: false, reason: dump.reason as string },
+
     });
     if (!result.ok) {
       throw new Error(envelope);
@@ -268,6 +267,10 @@ export const pyreplTool = {
         envelope,
       },
     };
+    } finally {
+      try { session.kill(); } catch {}
+      sessions.delete(projectRoot);
+    }
   },
   renderCall(args: { code?: string }, _theme: Theme): Component {
     // RF-98: standardized tool header — `<tool> script (<N> bytes)\n`. The byte

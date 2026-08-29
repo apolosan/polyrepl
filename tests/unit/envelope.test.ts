@@ -186,13 +186,13 @@ describe("RF-59: collapsed envelope preview — whole-frame few-line summary (TU
     expect(nonEmpty.length).toBeLessThanOrEqual(6);
   });
 
-  it("RF-59: summary surfaces env, state count, input/output line counts, dump status and expand hint", () => {
+  it("RF-59: summary surfaces env, state count, input/output line counts and expand hint (DUMP removed)", () => {
     const out = buildCollapsedPreview(baseEnv);
     expect(out).toContain("lua=Lua 5.5");
     expect(out).toContain("AGENT_VERSION=1");
     expect(out).toContain("INPUT: 4");
     expect(out).toContain("OUTPUT: 1");
-    expect(out).toContain("DUMP: ok");
+    expect(out).not.toContain("DUMP:");
     expect(out).toContain("ctrl+o to expand");
   });
 
@@ -214,10 +214,10 @@ describe("RF-59: collapsed envelope preview — whole-frame few-line summary (TU
     expect(out).not.toContain("line-14");
   });
 
-  it("RF-59: failed dump surfaces the error reason in the summary", () => {
+  it("RF-59: failed dump no longer surfaces DUMP in summary (removed)", () => {
     const failed = baseEnv.replace("path=/tmp/snap.lua bytes=512 keys=3", "ERROR io.open nil");
     const out = buildCollapsedPreview(failed);
-    expect(out).toContain("DUMP: ERROR io.open nil");
+    expect(out).not.toContain("DUMP:");
   });
 
   it("RF-59: returns the envelope unchanged when there are no section markers", () => {
