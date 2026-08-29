@@ -1,6 +1,12 @@
-# luarepl
+# polyrepl
 
-pi coding agent extension that defines the `luarepl` tool as the **exclusive** action execution environment for the agent — a persistent Lua REPL with context-as-variable (RLM), print-gating, and active memory.
+> pi extension: **polyglot REPL execution** (Lua + Python) with persistent agent state, print-gating, and episodic memory. Replaces granular tools — the agent's exclusive action surface.
+
+## Overview
+
+polyrepl provides the agent with a **persistent REPL** in either Lua (via the `luarepl` tool) or Python (via the `pyrepl` tool). The two REPLs are **mutually exclusive** — at any moment exactly one is active, controlled by the `/polyrepl` meta-command. **Python is the default**; Lua is an alternate.
+
+State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contract are identical across both REPLs.
 
 ## Installation
 
@@ -10,89 +16,129 @@ bun run build
 pi install .
 ```
 
-## Usage by the LLM
+## Quickstart
 
 ```
-luarepl({ code: "AGENT_STATE.total = 41", timeout_ms?: 60000 })
+# In a pi session:
+/polyrepl python on          # activate the Python REPL (default)
+/polyrepl lua on             # switch to the Lua REPL
+
+pyrepl({ code: "AGENT_STATE['counter'] = 41" })
+luarepl({ code: "AGENT_STATE.total = 41" })
 ```
 
-- State between turns: global table `AGENT_STATE` (automatic snapshot under `.agent/snapshots/`).
-- Only `print`/`io.write`/`return` enter the context window (print-gating).
-- Output truncated at 50KB / 2000 lines; the full version lands at `.agent/last-full-output.log`.
-- Per-turn journal at `.agent/events.log`; auditable envelope `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]`.
+## Tools
 
-## Lua interpreter
+### `pyrepl` — Python REPL (default)
 
-Runs the **pure** Lua interpreter in interactive mode (`-i`) — no rep.lua/luarepl (user decision, 2026-08-26). Automatic resolution to the latest stable version: `lua5.5 → lua5.4 → lua5.3 → lua5.2 → lua5.1 → lua`. Override via env `LUAREPL_LUA=/path/to/lua`.
-
-
-## Python REPL (M3b)
-
-Switch the interpreter to a real Python kernel by passing `language: "python"` to the
-tool. The extension spawns `bridge.py`, a thin ZeroMQ-aware Python bridge, which in
-turn launches an `ipykernel` subprocess, signs the Jupyter connection file with
-`hmac-sha256`, and runs every user turn inside that kernel.
-
-```ts
-luarepl({
+```
+pyrepl({
   code: "AGENT_STATE['counter'] = AGENT_STATE.get('counter', 0) + 1\nprint(AGENT_STATE['counter'])",
   timeout_ms: 15_000,
 })
 ```
 
+- `AGENT_STATE` is a dict that persists across turns inside the kernel process.
+- Only `print()` / `sys.stdout.write()` enter the context window (print-gating).
+- Output truncated at 50KB / 2000 lines; full output lands at `.agent/last-full-output.log`.
+- Per-turn journal at `.agent/events.log`; auditable envelope.
+
+### `luarepl` — Lua REPL (alternate)
+
+```
+luarepl({ code: "AGENT_STATE.total = 41", timeout_ms?: 60000 })
+```
+
+- Same contract as `pyrepl` but bound to the pure Lua interpreter in `-i` mode.
+- `AGENT_STATE` is a Lua table that persists across turns.
+
+## The `/polyrepl` meta-command
+
+| Subcommand | Effect |
+|---|---|
+| `/polyrepl` (no args) | Help + deactivate built-ins and extensions (legacy default). |
+| `/polyrepl lua on` / `lua activate` | Switch to the Lua REPL (deactivates `pyrepl`). |
+| `/polyrepl lua off` / `lua deactivate` | Switch off the Lua REPL. |
+| `/polyrepl python on` / `python activate` | Switch to the Python REPL (deactivates `luarepl`). |
+| `/polyrepl python off` / `python deactivate` | Switch off the Python REPL. |
+| `/polyrepl builtin on` / `builtin activate` | Restore pi built-in tools. |
+| `/polyrepl builtin off` / `builtin deactivate` | Remove built-in tools. |
+| `/polyrepl extension on` / `extension activate` | Restore tools from other extensions/MCP. |
+| `/polyrepl extension off` / `extension deactivate` | Remove other-extension tools. |
+
+Aliases: `on` ⇄ `activate`, `off` ⇄ `deactivate`. REPL switching is **auto-exclusive**: activating one REPL removes the other from the active tool set. The `luarepl` and `pyrepl` tools are NEVER affected by the `builtin`/`extension` toggles.
+
+## Envelope (identical for both REPLs)
+
+```
+[ENV]       lang=python py=<v> ipykernel=<v> jc=<v> zmq=<v> rep=<bridge>
+            OR lua=<version> rep="<interp> -i" luarepl=<version>
+[HELPERS]   one-shot helper catalog (re-armed on session_start / session_compact)
+[STATE]     AGENT_STATE keys: <list> (N entries, AGENT_VERSION=<n>)
+[INPUT]     <executed script>
+[OUTPUT]    <stream + execute_result + error in arrival order>
+[REFLECTION] execution reflection (sub-LLM generated or degradation notice)
+[CONTEXT]   rolling session context — context_general only
+[DUMP]      path=<abs> bytes=<n> keyCount=<k>  |  [DUMP][ERROR] <reason>
+[END]
+```
+
+## Python REPL backend (M3b)
+
+`pyrepl` spawns `bridge.py` — a thin ZeroMQ-aware Python bridge — which launches an `ipykernel` subprocess, signs the Jupyter connection file with `hmac-sha256`, and runs every user turn inside that kernel.
+
 ### Discovery (RF-79)
 
-`PYREPL_PYTHON=/path/to/python` overrides the resolver. Otherwise the bridge looks for
-a `uv`-managed interpreter pinned in `src/python/requirements.txt`, and falls back to
-the system `python3`. Hermetic CI sets `PYREPL_UV_NO_DOWNLOAD=1` to refuse uv downloads.
+`PYREPL_PYTHON=/path/to/python` overrides the resolver. Otherwise the bridge looks for a `uv`-managed interpreter pinned in `src/python/requirements.txt`, then falls back to system `python3`. Hermetic CI: `PYREPL_UV_NO_DOWNLOAD=1` (refuse uv downloads).
 
 ### Wire protocol (RF-80)
 
 - TS ↔ bridge: one hex-framed JSON command per physical line (`<<PYREPL:CMD:HEX>>`).
 - bridge ↔ kernel: standard Jupyter `execute_request` / iopub.
-- Each kernel turn is keyed by a fresh nonce; the bridge routes iopub messages back as
-  `<<PYREPL:NONCE:MSG:HEX>>`, `<<PYREPL:NONCE:RET:HEX>>`, or `<<PYREPL:NONCE:OK>>`.
+- Each kernel turn is keyed by a fresh nonce; the bridge routes iopub messages back as `<<PYREPL:NONCE:MSG:HEX>>`, `<<PYREPL:NONCE:RET:HEX>>`, or `<<PYREPL:NONCE:OK>>`.
 
 ### State persistence
 
 - `AGENT_STATE` survives across turns inside the kernel process (RF-82).
-- `persistSnapshot()` writes `agent_state.py` (native repr) and optionally
-  `agent_state.json` (canonical exchange, shared with the Lua backend). The host
-  enforces `0600` on both files (RNF-24).
-- On kernel restart the bridge emits a `<<PYREPL:NOTICE:kernel restarted>>` frame
-  (RF-86); the next turn restores `AGENT_STATE` from the most recent snapshot and
-  prepends a `[notice] kernel restarted — AGENT_STATE restored from disk` line.
+- `persistSnapshot()` writes `agent_state.py` (native repr) and optionally `agent_state.json` (canonical exchange, shared with the Lua backend). The host enforces `0600` on both files (RNF-24).
+- On kernel restart the bridge emits `<<PYREPL:NOTICE:kernel restarted>>` (RF-86); the next turn restores `AGENT_STATE` from the most recent snapshot and prepends a `kernel restarted` notice.
 
-### Output envelope
+### Errors
 
-```
-[ENV] lang=python py=3.12.x kernel=<uuid> jc=<ver> zmq=<ver>
-[STATE] AGENT_STATE keys: <list> (N entries, AGENT_VERSION=<n>)
-[INPUT] <executed script>
-[OUTPUT] <stream + execute_result + error in arrival order>
-[DUMP] path=<abs> bytes=<n> keyCount=<k> | [DUMP][ERROR] <reason>
-[END]
-```
-
-Errors are classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or
-`[RUNTIME]` (anything else), with the native traceback inlined.
+Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIME]` (anything else), with the native traceback inlined.
 
 ### Caveats
 
-- The first user turn after a kernel (re)start may take a few hundred milliseconds to
-  warm the kernel; subsequent turns are sub-100 ms.
-- `persistSnapshot()` against a kernel that has just executed a previous turn may
-  currently time out at 60 s; this is the open RF-82 follow-up tracked in
-  `tests/REQUIREMENTS.md`.
+- The first user turn after a kernel (re)start may take a few hundred milliseconds to warm the kernel; subsequent turns are sub-100 ms.
+- `persistSnapshot()` against a freshly-active kernel may briefly time out at 60 s (open RF-82 follow-up).
+
+## Lua REPL backend
+
+`luarepl` spawns the pure Lua interpreter in `-i` mode with a per-turn sentinel-nonce protocol. `AGENT_STATE` is a Lua table; helpers live in `src/lua/helpers/*.lua`.
+
+## Architecture
+
+| Layer | File(s) |
+|---|---|
+| Tool definitions | `src/tools/{luarepl,pyrepl}.ts`, `src/tools/{builtin,extension,repl}-toggle.ts` |
+| Backend seam (InterpreterBackend) | `src/repl/backend.ts` |
+| Lua backend | `src/repl/backend-lua.ts` |
+| Python/Jupyter backend | `src/repl/backend-python.ts`, `src/python/bridge.py` |
+| Session orchestrator | `src/repl/session.ts` |
+| Wire codecs | `src/repl/protocol.ts` (Lua), `src/repl/jupyter-wire.ts` (Python) |
+| Envelope + reflection + context | `src/repl/{envelope,reflection,context}.ts` |
+| RLM (sub-LLM, chunking, JIT, memory) | `src/rlm/*.ts` |
+| Entry point | `src/index.ts` (registers both tools + the `/polyrepl` command) |
 
 ## Development
 
 | Command | Action |
 |---|---|
 | `bun run test` | vitest suite (unit + integration, real spawn) |
-| `bunx tsc --noEmit` | lint |
+| `bunx tsc --noEmit` | lint (0 errors / 0 warnings gate) |
 | `bun run build` | build to `dist/` |
-| `bunx pi -e ./dist/index.js --print "..."` | smoke |
+| `bun run smoke` | smoke (`pi -e ./dist/index.js --print "smoke: list your tools"`) |
+| `bun run bench` | OOLONG-lite benchmark |
 
 Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Project directives: [`AGENTS.md`](AGENTS.md).
 
@@ -102,4 +148,4 @@ Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `g
 
 ## Language
 
-All authored content in this project (code, comments, docs, commit messages, envelopes) MUST be in American English (en-US). See AGENTS.md §Restriction 13.
+All authored content (code, comments, docs, commit messages, envelopes) MUST be in American English (en-US). See AGENTS.md Restriction 13.

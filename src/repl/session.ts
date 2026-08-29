@@ -61,9 +61,10 @@ export class LuaReplSession {
   /** M3b: async bridge notices collected across turns (kernel lifecycle). */
   private pyNotices: string[] = [];
   /** M3b: set when the bridge reports a kernel restart — next turn restores state. */
-  private pythonKernelRestarted = false;
+    pythonKernelRestarted = false;
   /** M3b: notice prepended to the next ok turn output after a restart. */
   private pendingPythonNotice = "";
+  private pythonSrcDir: string = "";
   /** M3b: set after the first python turn completes — guards the kernel-warm prewarm (RF-82). */
   private prewarmed = false;
   public luaVersion = "";
@@ -86,6 +87,11 @@ export class LuaReplSession {
   get snapshotPath(): string {
     return path.join(this.projectRoot, ".agent", "snapshots", this.backend.snapshotFileName());
   }
+  /** RF-95: canonical JSON snapshot path — the cross-REPL bridge. Same file for both
+   *  luarepl and pyrepl so a key written under one is readable from the other. */
+  get jsonPath(): string {
+    return path.join(this.projectRoot, ".agent", "snapshots", "agent_state.json");
+  }
   /** RF-08/RNF-04: resolves the interpreter, spawns it, installs the preamble.
    *  M3b: python spawns run detached (own process group), sanitized env (RNF-25),
    *  cwd = project root — the kernel the bridge launches inherits both. */
@@ -101,6 +107,7 @@ export class LuaReplSession {
     const luaDir = path.resolve(moduleDir, "..", "lua");
     const pyDir = path.resolve(moduleDir, "..", "python");
     const helpersDir = path.join(isPy ? pyDir : luaDir, "helpers") + "/";
+    if (isPy) this.pythonSrcDir = pyDir;
     // M3b fix: install process.on('exit') safety net once — SIGKILL any tracked
     // python group pid so an orphaned bridge/kernel cannot outlive the REPL
     // process (e.g. on uncaught exception / SIGINT mid-turn).
@@ -177,7 +184,8 @@ export class LuaReplSession {
     // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
     if (fs.existsSync(this.snapshotPath)) {
       const rn = randomNonce();
-      const chunk = this.backend.restoreSnippet(this.snapshotPath, rn);
+      const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath });
+      const chunk = this.backend.buildTurnChunk(restoreCode, rn);
       const res = await this.writeAndCollect(chunk + "\n", 10_000, rn);
       if (!res.ok) throw new Error(`snapshot restore failed: ${res.error}`);
     }
@@ -196,7 +204,9 @@ export class LuaReplSession {
       this.pythonKernelRestarted = false;
       if (fs.existsSync(this.snapshotPath)) {
         const rn = randomNonce();
-        const restore = await this.writeAndCollect(this.backend.restoreSnippet(this.snapshotPath, rn) + "\n", 10_000, rn);
+        const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath });
+        const restoreChunk = this.backend.buildTurnChunk(restoreCode, rn);
+        const restore = await this.writeAndCollect(restoreChunk + "\n", 10_000, rn);
         this.pendingPythonNotice = restore.ok
           ? "[notice] kernel restarted — AGENT_STATE restored from disk\n"
           : `[notice] kernel restarted — state restore failed: ${restore.error}\n`;
@@ -216,7 +226,8 @@ export class LuaReplSession {
     await this.ensureAlive();
     fs.mkdirSync(path.dirname(this.snapshotPath), { recursive: true });
     const nonce = randomNonce();
-    const chunk = this.backend.dumpSnippet(this.snapshotPath, nonce);
+    const code = this.backend.dumpSnippet(this.snapshotPath, nonce, { jsonPath: this.jsonPath });
+    const chunk = this.backend.buildTurnChunk(code, nonce);
     const res = await this.writeAndCollect(chunk + "\n", opts.timeoutMs, nonce);
     if (!res.ok) throw new Error(`AGENT_STATE dump failed: ${res.error}`);
     const keyCount = Number(res.returns[0] ?? "0");
@@ -235,8 +246,9 @@ export class LuaReplSession {
     if (!res.ok) throw new Error(`helpers catalog query failed: ${res.error}`);
     const raw = res.returns[0] ?? "";
     if (raw.length === 0) throw new Error("helpers catalog query returned no text");
-    if (this.backend.language === "lua") return getHelpersPreamble() + "\n\n" + raw;
-    return raw;
+    // RF-94: apply the helpers preamble (SOLID/DRY/YAGNI/... mapping hints)
+    // for BOTH languages; previously only Lua got it.
+    return getHelpersPreamble(this.backend.language) + "\n\n" + raw;
   }
   /** Kills the process WITHOUT the normal flow — used in resilience tests (RNF-04). */
   simulateCrash(): void {
@@ -586,9 +598,17 @@ function pythonEnv(): NodeJS.ProcessEnv {
   return env;
 }
 /** RF-66h: motivation preamble for [HELPERS] catalog. */
-export function getHelpersPreamble(): string {
+export function getHelpersPreamble(language: "lua" | "python" = "lua"): string {
+  const intro =
+    language === "python"
+      ? "Prefer helpers over raw Python stdlib -- they save tokens, enforce safety guards, and catch errors early."
+      : "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.";
+  const mapping =
+    language === "python"
+      ? "open() -> fs.read_file | subprocess.run -> sh.run | print() -> fs.write_file | manual json.dumps -> json.encode"
+      : "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode";
   return [
-    "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.",
+    intro,
     "Apply design principles when choosing helpers:",
     "  SOLID: SRP (one helper = one job), OCP (extend via composition, not mutation), LSP (helpers are predictable), DIP (depend on helpers, not raw stdlib), ISP (use only what you need).",
     "  DRY: reuse helpers instead of rewriting logic; duplication breeds inconsistency and bugs.",
@@ -596,7 +616,7 @@ export function getHelpersPreamble(): string {
     "  YAGNI: do not invent wrappers for hypothetical needs; build only what the current task demands.",
     "  SoC: helpers handle I/O and low-level logic; your script handles orchestration.",
     "  Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.",
-    "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
+    mapping,
   ].join("\n");
 }
 

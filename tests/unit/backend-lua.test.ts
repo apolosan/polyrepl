@@ -73,8 +73,8 @@ describe("LuaBackend (RF-78)", () => {
     expect(backend.language).toBe("lua");
     expect(backend.spawnArgs()).toEqual(["-i"]);
     expect(backend.snapshotFileName()).toBe("agent_state.lua");
-    expect(backend.envLine({ version: "Lua 5.5.1", bin: "lua5.5", luarepl: "0.4.0" }))
-      .toBe("lua=Lua 5.5.1 rep=lua5.5 -i luarepl=0.4.0");
+    expect(backend.envLine({ version: "Lua 5.5.1", bin: "lua5.5", polyrepl: "0.4.0" }))
+      .toBe("lua=Lua 5.5.1 rep=lua5.5 -i polyrepl=0.4.0");
   });
 
   it("RF-78: helpersLoadChunk probes the fence level starting at level 1 (legacy semantics)", () => {

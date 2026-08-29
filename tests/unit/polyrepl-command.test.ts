@@ -1,0 +1,207 @@
+import { describe, expect, it, vi } from "vitest";
+import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
+
+// RF-1xx: /polyrepl meta-command — four subdomains (lua/python/extension/builtin)
+// with on/off aliases and auto-exclusive REPL switching.
+function makeFakePi(opts?: { active?: string[] }) {
+  const active = opts?.active ?? ["read", "bash", "edit", "write", "grep", "polyrepl", "polyrepl", "mcp_outro"];
+  const all = active.map((name) => ({
+    name,
+    sourceInfo: {
+      source:
+        name === "polyrepl" || name === "polyrepl" ? "extension" :
+        name === "mcp_outro" ? "mcp" :
+        "builtin",
+    },
+  }));
+  return {
+    active,
+    all,
+    getActiveTools: vi.fn(() => [...active]),
+    getAllTools: vi.fn(() => all),
+    setActiveTools: vi.fn((names: string[]) => {
+      active.splice(0, active.length, ...names);
+    }),
+    notify: vi.fn(),
+  };
+}
+
+function run(pi: ReturnType<typeof makeFakePi>, args?: string) {
+  let handler: (args: string | undefined, ctx: unknown) => Promise<void> = async () => {};
+  const api = {
+    registerCommand: (_name: string, def: { handler: typeof handler }) => { handler = def.handler; },
+    getActiveTools: pi.getActiveTools,
+    getAllTools: pi.getAllTools,
+    setActiveTools: pi.setActiveTools,
+  };
+  registerPolyreplCommand(api as never);
+  return handler(args, { ui: { notify: pi.notify } });
+}
+
+describe("/polyrepl — lua subdomain (RF-100, RF-101, RF-102)", () => {
+  it("RF-100 (RF-99): 'lua activate' adds polyrepl to active set if missing", async () => {
+    const pi = makeFakePi({ active: ["read", "bash", "mcp_outro"] }); // polyrepl NOT in active
+    await run(pi, "lua activate");
+    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(last).toContain("polyrepl");
+    expect(pi.notify.mock.calls.at(-1)![0]).toMatch(/lua.*active/i);
+  });
+
+  it("RF-100 (RF-99): 'lua on' is an alias of 'lua activate'", async () => {
+    const pi = makeFakePi({ active: ["read", "bash", "mcp_outro"] }); // polyrepl NOT in active
+    await run(pi, "lua on");
+    expect(pi.setActiveTools.mock.calls.at(-1)![0]).toContain("polyrepl");
+  });
+
+  it("RF-101: 'lua deactivate' removes polyrepl from active set", async () => {
+    const pi = makeFakePi();
+    await run(pi, "lua deactivate");
+    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(last).not.toContain("polyrepl");
+  });
+
+  it("RF-101: 'lua off' is an alias of 'lua deactivate'", async () => {
+    const pi = makeFakePi();
+    await run(pi, "lua off");
+    expect(pi.setActiveTools.mock.calls.at(-1)![0]).not.toContain("polyrepl");
+  });
+
+  it("RF-102 (RF-99): 'lua activate' is a no-op when polyrepl is already active", async () => {
+    // RF-99: when polyrepl is already in the active set, "lua activate" must be a
+    // pure no-op — no setActiveTools call (which would risk kicking other tools
+    // out of the active set) and a changed=false notify.
+    const pi = makeFakePi({ active: ["read", "bash", "polyrepl"] });
+    await run(pi, "lua activate");
+    expect(pi.setActiveTools.mock.calls.length).toBe(0); // no setActiveTools call
+  });
+});
+
+describe("/polyrepl — python subdomain (RF-103, RF-104, RF-105)", () => {
+  it("RF-103 (RF-99): 'python activate' adds polyrepl to active set if missing", async () => {
+    // RF-99 consolidation: "python activate" primes the auto-detect default to python
+    // and ensures polyrepl is in the active set.
+    const pi = makeFakePi({ active: ["read", "bash", "mcp_outro"] }); // polyrepl NOT in active
+    await run(pi, "python activate");
+    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(last).toContain("polyrepl");
+  });
+
+  it("RF-103 (RF-99): 'python on' is an alias of 'python activate'", async () => {
+    const pi = makeFakePi({ active: ["read", "bash", "mcp_outro"] }); // polyrepl NOT in active
+    await run(pi, "python on");
+    expect(pi.setActiveTools.mock.calls.at(-1)![0]).toContain("polyrepl");
+  });
+
+  it("RF-104: 'python deactivate' removes polyrepl from active set", async () => {
+    const pi = makeFakePi();
+    await run(pi, "python deactivate");
+    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(last).not.toContain("polyrepl");
+  });
+
+  it("RF-104: 'python off' is an alias of 'python deactivate'", async () => {
+    const pi = makeFakePi();
+    await run(pi, "python off");
+    expect(pi.setActiveTools.mock.calls.at(-1)![0]).not.toContain("polyrepl");
+  });
+
+  it("RF-105 (RF-99): 'python activate' is a no-op when polyrepl is already active", async () => {
+    const pi = makeFakePi({ active: ["read", "bash", "polyrepl"] });
+    await run(pi, "python activate");
+    expect(pi.setActiveTools.mock.calls.length).toBe(0);
+  });
+});
+
+describe("/polyrepl — builtin subdomain (RF-110, RF-111, RF-112)", () => {
+  it("RF-110: 'builtin deactivate' removes builtins, keeps polyrepl+mcp", async () => {
+    const pi = makeFakePi();
+    await run(pi, "builtin deactivate");
+    const next = pi.setActiveTools.mock.calls[0]![0] as string[];
+    expect(next.sort()).toEqual(["polyrepl", "mcp_outro", "polyrepl"].sort());
+  });
+
+  it("RF-110: 'builtin off' is an alias of 'builtin deactivate'", async () => {
+    const pi = makeFakePi();
+    await run(pi, "builtin off");
+    const next = pi.setActiveTools.mock.calls[0]![0] as string[];
+    expect(next.sort()).toEqual(["polyrepl", "mcp_outro", "polyrepl"].sort());
+  });
+
+  it("RF-111: 'builtin activate' restores builtins preserving current selection", async () => {
+    const pi = makeFakePi();
+    await run(pi, "builtin deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]);
+    await run(pi, "builtin activate");
+    const next = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    for (const b of ["read", "bash", "edit", "write", "grep"]) expect(next).toContain(b);
+    for (const keep of ["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]) expect(next).toContain(keep);
+  });
+
+  it("RF-111: 'builtin on' is an alias of 'builtin activate' (same result after deactivate)", async () => {
+    const pi = makeFakePi();
+    await run(pi, "builtin deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]);
+    await run(pi, "builtin on");
+    const next = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    for (const b of ["read", "bash", "edit", "write", "grep"]) expect(next).toContain(b);
+    for (const keep of ["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]) expect(next).toContain(keep);
+  });
+});
+
+describe("/polyrepl — extension subdomain (RF-120, RF-121, RF-122)", () => {
+  it("RF-120: 'extension deactivate' removes other-extension tools, keeps polyrepl+builtins", async () => {
+    const pi = makeFakePi();
+    await run(pi, "extension deactivate");
+    const next = pi.setActiveTools.mock.calls[0]![0] as string[];
+    expect(next).not.toContain("mcp_outro");
+    for (const keep of ["polyrepl", "polyrepl", "read", "bash"]) expect(next).toContain(keep);
+  });
+
+  it("RF-120: 'extension off' is an alias of 'extension deactivate'", async () => {
+    const pi = makeFakePi();
+    await run(pi, "extension off");
+    expect(pi.setActiveTools.mock.calls[0]![0] as string[]).not.toContain("mcp_outro");
+  });
+
+  it("RF-121: 'extension activate' restores other-extension tools", async () => {
+    const pi = makeFakePi();
+    await run(pi, "extension deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "read", "bash", "edit", "write", "grep"]);
+    await run(pi, "extension activate");
+    const next = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(next).toContain("mcp_outro");
+  });
+
+  it("RF-121: 'extension on' is an alias of 'extension activate'", async () => {
+    const pi = makeFakePi();
+    await run(pi, "extension deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "read", "bash", "edit", "write", "grep"]);
+    await run(pi, "extension on");
+    expect(pi.setActiveTools.mock.calls.at(-1)![0] as string[]).toContain("mcp_outro");
+  });
+});
+
+describe("/polyrepl — default + invalid (RF-130, RF-131)", () => {
+  it("RF-130: empty args prints help + deactivates builtins and extensions (legacy behavior)", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    const first = pi.notify.mock.calls[0]![0] as string;
+    expect(first).toMatch(/polyrepl/i);
+    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(last.sort()).toEqual(["polyrepl", "polyrepl"].sort());
+  });
+
+  it("RF-131: unknown subcommand notifies usage and does not touch setActiveTools", async () => {
+    const pi = makeFakePi();
+    await run(pi, "explode activate");
+    expect(pi.setActiveTools).not.toHaveBeenCalled();
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
+  });
+
+  it("RF-131: 'lua' without action notifies usage", async () => {
+    const pi = makeFakePi();
+    await run(pi, "lua");
+    expect(pi.setActiveTools).not.toHaveBeenCalled();
+    expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
+  });
+});

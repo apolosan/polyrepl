@@ -1,9 +1,9 @@
 {
-  "name": "luarepl",
-  "version": "0.5.0",
+  "name": "polyrepl",
+  "version": "0.6.0",
   "type": "module",
-  "description": "pi extension: exclusive Lua REPL execution environment (RLM) with persistent agent state, print-gating and episodic memory",
-  "keywords": ["pi-package", "pi-extension", "lua", "repl", "rlm"],
+  "description": "pi extension: polyglot REPL execution environment (Lua + Python) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; Python is the default.",
+  "keywords": ["pi-package", "pi-extension", "lua", "python", "repl", "rlm", "polyglot", "jupyter"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -19,15 +19,17 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",
-   "bench": "bun run bench/oolong-lite.bench.ts",
+    "bench": "bun run bench/oolong-lite.bench.ts",
     "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\""
   },
   "dependencies": {
     "@sinclair/typebox": "^0.32.0"
   },
-  "peerDependencies": {    "@earendil-works/pi-coding-agent": "*"
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
   },
-  "devDependencies": {    "@earendil-works/pi-coding-agent": "*",
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^2.1.9",
     "typescript": "^5.4.0",

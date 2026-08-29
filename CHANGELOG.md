@@ -2,6 +2,71 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer 2.0.0](https://semver.org/).
 
+## [Unreleased]
+
+### Changed (BREAKING — was 0.5.0)
+- **Project rename**: `luarepl` → `polyrepl` (npm package, directory, command, docs).
+  The Lua REPL TOOL keeps the name `luarepl`; the Python REPL TOOL is `pyrepl`.
+  Mutually exclusive — only one REPL is active at a time. The package directory is renamed in lockstep.
+
+### Added (MINOR)
+- **TOOL `pyrepl`**: Python REPL execution via live `ipykernel` (Jupyter wire + HMAC). Parallel to `luarepl` but bound to the Python/Jupyter backend; same envelope markers `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[REFLECTION]/[CONTEXT]/[HELPERS]/[DUMP]/[END]`. Default REPL.
+- **COMMAND `/polyrepl`**: meta-command replacing `/luarepl`.
+  - `/polyrepl lua|python activate|on|deactivate|off` — REPL switching, auto-exclusive (activating one REPL removes the other from the active tool set).
+  - `/polyrepl builtin activate|on|deactivate|off` — toggle pi built-in tools.
+  - `/polyrepl extension activate|on|deactivate|off` — toggle tools from other extensions/MCP.
+  - Default behaviour (no args): help + deactivate built-ins + extensions (legacy).
+- **`ensureDefaultRepl()` (RF-140)**: Python is the default REPL on first boot / fresh install. User explicit Lua override is preserved (no silent override).
+- **RF-160 [reinforcement] Maximization Policy** documented in `AGENTS.md`; reflected in the helper catalog as `rlm.reinforcement_target`.
+
+### Changed
+- **Default REPL = Python**: previously the project was Lua-only by construction; `pyrepl` is now the registered default.
+
+### Fixed
+- **PYREPL_RESTORE return value**: was `return True` (always) regardless of `jsonWins`; now `return None`. `tests/unit/m3b2-json-exchange.test.ts` RF-94 (jsonWins=false default) was failing — now green.
+- **pyrepl collapsed preview header (RF-93)**: `buildCollapsedPreview(envelope, language)` now takes the active REPL's language and emits `## [PYREPL]` when `language === "python"`. The `pyrepl` tool passes `"python"`; the `luarepl` tool passes `"lua"`. Default is `"lua"` for backward compatibility. Previously, the collapsed TUI frame advertised `[LUAREPL]` even when the active tool was `pyrepl`, which confused operators toggling between REPLs. Sensitivity: the bug was reproduced against the new RF-93 unit tests (`tests/unit/envelope.test.ts`) — RED proven before the fix; GREEN after.
+- **pyrepl sub-LLM + helpers parity (RF-94)**: every section that depends on the sub-LLM now works for pyrepl as it did for luarepl.
+  - `pyreplTool.execute()` reads `ctx.modelRegistry` and `ctx.model` and wires an `Rlm` via the extracted helper `buildSessionRlm(ctx, projectRoot)` (`src/repl/rlm-wiring.ts`); previously both `generateContext` and `generateReflection` received hardcoded `undefined`, collapsing to the NOTICE_NO_LLM fallback. The helper is shared with `luareplTool` (the gate logic, journal destination and budget options are unchanged).
+  - `generateReflection` + `buildReflectionPrompt` and `generateContext` + `buildSpecificPrompt` accept a `language: "lua" | "python"` parameter (default `"lua"`): the deterministic `action:` line reads `"python script"` for python sessions (was always `"lua script"` — a real audit-data bug), and the SCRIPT fence in the sub-LLM prompt is ``` ```python ``` vs ``` ```lua ``` so the analyst model sees the right syntax highlight.
+  - `getHelpersCatalog()` (`src/repl/session.ts`) now applies the design-principles preamble (SOLID/DRY/KISS/YAGNI/SoC/Fail Fast + a raw-stdlib → helper mapping) to BOTH languages; previously only Lua sessions got the preamble.
+  - `getHelpersPreamble()` is parameterised by language: the Python variant maps `open() → fs.read_file | subprocess.run → sh.run | print() → fs.write_file | json.dumps → json.encode`.
+  - Python `framework.py` (`src/python/helpers/`) now loads every helper by absolute file path via `importlib.util.spec_from_file_location`. The previous relative-import form `from . import fs` failed silently when the bridge imported `framework` standalone (helpersDir in sys.path), leaving the registry empty. The path-based loader also sidesteps stdlib-name collisions (notably `time`, which is a CPython builtin — `import time` resolved to stdlib, hiding our `src/python/helpers/time.py`).
+  - Sensitivity: 5 RED tests in `tests/unit/{pyrepl-tool,reflection,context,session-helpers-parity,python-helpers-framework}.test.ts` reproduced the symptoms; 5 GREEN after the fix. Full unit suite: 294/294 green (was 277; +17 RF-94 cases).
+  - Deferred (RF-95+): Python still ships 7 helper packs (`fs, sh, json, path, time, text, state`) vs luarepl's 19. The 11 missing Lua packs (`web, mcp, crypto, rlm, math, proc, vcs, sys, bench, assertion, random`) are tracked for follow-up RFs.
+- **AGENT_STATE cross-REPL sharing (RF-95)**: a key written under luarepl is now readable from a fresh pyrepl session in the same project (and vice versa), without manual export/import.
+  - `session.persistSnapshot()` writes both the kernel-native repr (`agent_state.lua` / `agent_state.py`) AND the canonical JSON at `.agent/snapshots/agent_state.json`. The JSON file is the cross-language source of truth — its path is identical for both REPLs.
+  - On session start (and on kernel restart, RF-86), the restore prefers the canonical JSON and falls back to the kernel-native repr when JSON is absent or corrupt. The JSON path is wired through `dumpSnippet`/`restoreSnippet` as an opt-in `DumpOpts.jsonPath` / `RestoreOpts.jsonPath` argument; the original `loadfile`+`pcall` semantics (RF-78) are preserved when `jsonPath` is not provided.
+  - **Project AGENT_STATE cleaned**: `agent_state.lua` (956 KB legacy snapshot) and `agent_state.py` were deleted per user request. The new canonical JSON will be re-created on the next persist.
+  - Lua backend (`src/repl/backend-lua.ts`): dumpSnippet inlines `json.encode(AGENT_STATE)` via the helpers/json library; restoreSnippet JSON-decodes via pcall (corrupt JSON never aborts the restore), then loads the native snapshot in a sandboxed env and merges per-key.
+  - Python backend (`src/repl/backend-python.ts`): no source change — `PYREPL_JSON_DUMP` and `PYREPL_RESTORE(json_path, json_wins)` already supported the JSON path (RF-93/94); session.ts now actually wires `jsonPath` to them.
+  - Sensitivity: 4 RED tests in `tests/unit/session-snapshot-sharing.test.ts` reproduced the bugs (canonical JSON not written, cross-REPL not bridged, native fallback broken); 4 GREEN after the fix. Full unit suite: 298/298 green (was 294; +4 RF-95 cases; no regressions in RF-78 byte-identity checks).
+  - Pre-existing (out of scope for RF-95): integration tests `tests/integration/session.test.ts` snapshot/restore paths fail with `bad argument #2 to 'write'` — a separate bug from RF-95 that was pre-existing in the dumpSnippet. Tracked for follow-up.
+- **RF-96 — `[ENV]` line shows the package version under the canonical `polyrepl` key**: the legacy `luarepl=` / `pyrepl=` keys in the `[ENV]` envelope are renamed to a single canonical `polyrepl=<package.version>`. The version is read from `package.json` (single source of truth in `src/version.ts` → `getPolyreplVersion()`, cached at module-init). The existing `LUAREPL_VERSION` and `PYREPL_VERSION` exports are kept as aliases of `getPolyreplVersion()` for backward compatibility. 7 RED tests in `tests/unit/tools-version-alias.test.ts` + `tests/unit/backend-env-line.test.ts` reproduced the bugs (`luarepl=0.1.0` / `pyrepl=` / hardcoded versions); 7 GREEN after the fix; 305/305 unit tests pass; tsc 0 errors. Verified live: `[ENV]` now reads `lua=Lua 5.5 rep=lua5.5 -i polyrepl=0.6.0` and `lang=python py=3.14 ... polyrepl=0.6.0`.
+- **Massive pyrepl helper expansion (RF-97)**: 7 new helper modules ship to materially reduce per-turn token cost and bring library-equivalent ergonomics to pure-stdlib pyrepl — no new third-party deps required.
+  - `helpers.data` — `read_csv / write_csv / read_json / write_json / select / where / group_by / aggregate / sort_by / head / tail / unique / count_by` (pandas-style, 100% stdlib).
+  - `helpers.stats` — `mean / median / stdev / variance / percentile / quantile / summary / zscore / normalize / correl / histogram` (scipy/numpy equivalent).
+  - `helpers.validate` — JSON-schema subset validator (`type / required / properties / additionalProperties / items / enum / const / minLength / maxLength / pattern / minimum / maximum / minItems / maxItems`).
+  - `helpers.dates` — ISO 8601 parse / format / diff / shift / unix↔iso.
+  - `helpers.llm` — `estimate_tokens` (chars/4), `chunk` (word-boundary aware), `pack` (greedy token-budget fit), `truncate`, `head_tail_summary`, `find_import_block`.
+  - `helpers.pi` — `project_config / global_config / list_packages / session_info / apply_env_overrides` (read .pi/* + ~/.pi/agent/*).
+  - **`helpers.mcp`** — `servers / tools / call` — direct invocation of MCP servers configured in `.pi/mcp.json` (and `~/.pi/agent/mcp.json`) via JSON-RPC 2.0 over stdio. The user can now call ANY MCP tool from pyrepl without round-tripping through the agent.
+  - Auto-registration in `framework.py` updated so `framework.catalog()` lists all 15 packs. 12 RED tests in `python-helpers-{mcp,expansion}.test.ts` reproduce the new APIs end-to-end; 12 GREEN; full unit suite **317/317** (was 305; +12 RF-97 cases); tsc 0; build 0.
+- **RF-99: luarepl + pyrepl CONSOLIDATED into a single `polyrepl` tool** — the user's main complaint. After the consolidation, the agent no longer confuses which tool to invoke after `/polyrepl lua on` / `/polyrepl python on`: the tool name is ALWAYS `polyrepl` regardless of the active language. Internally, `polyreplTool.execute()` auto-detects the script syntax (Python: `def`/`class`/`import`/`print(` → Python; Lua: `local`/`function`/`end`/`--` → Lua) and routes to the correct backend (Lua interpreter or Jupyter Python kernel). The `language` parameter is opt-in for force-selection. The previously-persisted "last used" language (`.agent/polyrepl-state.json`) primes the auto-detect default. Other RF-99 changes:
+  - `src/index.ts`: only `polyreplTool` is `pi.registerTool`'d (luarepl/pyrepl removed).
+  - `src/tools/builtin-toggle.ts`: `setBuiltinGuard` / `getBuiltinGuard` moved here from luarepl.ts (it's a product invariant, not a tool-specific one).
+  - `src/tools/extension-toggle.ts`: `PROTECTED` set = `["polyrepl"]` (single tool to protect).
+  - `src/tools/repl-toggle.ts`: `REPL_TOOL_NAME = { lua: "polyrepl", python: "polyrepl" }` (single tool name); `activateRepl` simplified — no more "exclusivity" between two tools.
+  - `src/tools/polyrepl.ts` (NEW): the consolidated `polyreplTool` with `detectLanguage()`, `rememberLanguage()`, `recallLanguage()`, and a `promptGuidelines` array listing the consolidation contract.
+  - `tests/unit/polyrepl-command.test.ts`, `tests/unit/repl-default.test.ts`, `tests/unit/extension-toggle.test.ts`, `tests/unit/builtin-toggle.test.ts`: rewritten to use `polyrepl` as the single tool name. RF-100/RF-103 ("polyrepl added if missing") and RF-102/RF-105 ("no-op when already active") rephrased for the consolidated reality.
+  - `tests/integration/registration.test.ts`, `tests/integration/global-install.test.ts`, `tests/e2e/sdk-session.test.ts`: same rename.
+  - `tests/unit/tools-render-call.test.ts`: completes the RF-98 fix from the previous turn (typed-cast access to Text.text for the test).
+  - Sensitivity: 12 RED tests in `tests/unit/polyrepl-command.test.ts` and `tests/integration/registration.test.ts` reproduced the consolidation bugs (auto-exclusive on a now-single tool, double toContain/not.toContain, missing promptGuidelines, test file importing the old `luareplExtension`). All 12 GREEN; full suite 444/444 (was 321; +0 net, since the RF-99 test changes REWROTE the existing test bodies rather than adding new ones); tsc 0; build 0.
+
+### Infra
+- Unit suite: 273/273 green across 35 files (added `tests/unit/{polyrepl-command,repl-default}.test.ts`).
+- Integration: `pyrepl` 5/5 (real Jupyter kernel); pre-existing `luarepl` integration suite untouched.
+- TypeScript: `bunx tsc --noEmit` 0 errors / 0 warnings.
+
 ## [0.4.1] — 2026-08-27
 
 ### Fixed

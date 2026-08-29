@@ -8,18 +8,18 @@ import {
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import luareplExtension from "../../src/index.js";
+import polyreplExtension from "../../src/index.js";
 
 // E2E via SDK real do pi: extension carregada pelo DefaultResourceLoader.
-// Registro ponta-a-ponta da TOOL `luarepl` (RF-01).
+// Registro ponta-a-ponta da TOOL `polyrepl` (RF-99 consolidation: a única tool).
 // RF-12 (builtins off) é invariante de USO: guard em tool.execute +
 // session_start — coberto por unit/integration; aqui validamos registro.
-describe("luareplExtension via createAgentSession (RF-01 ponta-a-ponta)", () => {
+describe("polyreplExtension via createAgentSession (RF-01 ponta-a-ponta)", () => {
   let cwd: string;
   let agentDir: string;
 
   beforeEach(() => {
-    cwd = mkdtempSync(join(tmpdir(), "pi-e2e-luarepl-"));
+    cwd = mkdtempSync(join(tmpdir(), "pi-e2e-polyrepl-"));
     agentDir = join(cwd, "agent");
   });
   afterEach(() => rmSync(cwd, { recursive: true, force: true }));
@@ -32,7 +32,7 @@ describe("luareplExtension via createAgentSession (RF-01 ponta-a-ponta)", () => 
       cwd,
       agentDir,
       settingsManager,
-      extensionFactories: [luareplExtension],
+      extensionFactories: [polyreplExtension],
     });
     await loader.reload();
 
@@ -47,8 +47,8 @@ describe("luareplExtension via createAgentSession (RF-01 ponta-a-ponta)", () => 
 
     try {
       const allNames = session.getAllTools().map((t) => t.name);
-      expect(allNames).toContain("luarepl");
-      expect(session.getActiveToolNames()).toContain("luarepl");
+      expect(allNames).toContain("polyrepl");
+      expect(session.getActiveToolNames()).toContain("polyrepl");
     } finally {
       session.dispose?.();
     }

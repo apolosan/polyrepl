@@ -1,31 +1,39 @@
-// Entry da extension luarepl.
+// Entry of the polyrepl extension.
 //
-// DISTINÇÃO IMPORTANTE (usuário, 2026-08-26):
-//   - TOOL  `luarepl`   -> ambiente exclusivo de execução (registerTool)
-//   - COMANDO `/luarepl` -> controle de builtins (registerCommand)
-//
-// RF-12: deactivate dos builtins ocorre no evento session_start (pós-bind;
-// na factory as tools ainda não existem). Idempotente por design.
+// RF-99: ONE tool (`polyrepl`) replaces the previous separate `luarepl` and `pyrepl`
+// tools. The tool auto-detects the language of each script invocation and routes
+// to the correct backend (Lua interpreter or Jupyter Python kernel) transparently.
+// The /polyrepl command remains the meta-switcher for default language + builtin
+// toggles (RF-100..RF-122, RF-140).
+
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   deactivateBuiltins,
-  registerBuiltinToggleCommand,
+  registerPolyreplCommand,
+  setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
-import { luareplTool, setBuiltinGuard, setHelpersSectionVisible } from "./tools/luarepl.js";
+import {
+  polyreplTool,
+  setHelpersSectionVisible as setPolyreplHelpersVisible,
+} from "./tools/polyrepl.js";
+import { ensureDefaultRepl } from "./tools/repl-toggle.js";
 
-export default function luareplExtension(pi: ExtensionAPI): void {
-  pi.registerTool(luareplTool);
+export default function polyreplExtension(pi: ExtensionAPI): void {
+  // RF-99: the single registered tool — see ./tools/polyrepl.ts.
+  pi.registerTool(polyreplTool);
 
-  // RF-12: guard por turno + estado inicial na sessão
+  // RF-12: per-turn guard + initial state on the session
   setBuiltinGuard(() => deactivateBuiltins(pi));
   pi.on("session_start", async () => {
     deactivateBuiltins(pi);
+    // RF-140: Python is the default REPL on first boot / fresh install
+    ensureDefaultRepl(pi);
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
-    setHelpersSectionVisible(true);
+    setPolyreplHelpersVisible(true);
   });
 
-  // Reforço idempotente: defaults podem (re)ativar builtins APÓS session_start;
-  // antes de CADA turno do agente garantimos o estado do produto.
+  // Idempotent reinforcement: defaults can re-activate built-ins AFTER session_start;
+  // before EVERY agent turn we guarantee the product state.
   pi.on("before_agent_start", async () => {
     deactivateBuiltins(pi);
   });
@@ -33,9 +41,9 @@ export default function luareplExtension(pi: ExtensionAPI): void {
   // RF-67: /compact and auto-compaction reset the model context — re-arm the
   // one-shot [HELPERS] section so the catalog is offered again.
   pi.on("session_compact", async () => {
-    setHelpersSectionVisible(true);
+    setPolyreplHelpersVisible(true);
   });
 
-  // RF-10/RF-11: /luarepl builtin activate|deactivate
-  registerBuiltinToggleCommand(pi);
+  // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off
+  registerPolyreplCommand(pi);
 }

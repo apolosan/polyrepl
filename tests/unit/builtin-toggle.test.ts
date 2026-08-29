@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { registerBuiltinToggleCommand } from "../../src/tools/builtin-toggle.js";
+import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
 
-// RF-10/RF-11/RNF-07: comando /luarepl builtin activate|deactivate.
-// Handler testado contra API real do pi (getActiveTools/getAllTools/setActiveTools
-// simuladas por captura — o contrato sob teste é a LÓGICA de toggle, not os stubs).
+// RF-110/RF-111/RF-112/RNF-07: /polyrepl builtin activate|on|deactivate|off.
+// Handler tested against the real pi API (getActiveTools/getAllTools/setActiveTools
+// simulated by capture — the contract under test is the TOGGLE LOGIC, not the stubs).
 function makeFakePi(opts?: { builtinExtra?: string[] }) {
-  const active = ["read", "bash", "edit", "write", "grep", "luarepl", "mcp_outro"];
-  const all = [...active.map((name) => ({ name, sourceInfo: { source: name === "luarepl" ? "extension" : name === "mcp_outro" ? "mcp" : "builtin" } }))];
+  const active = ["read", "bash", "edit", "write", "grep", "polyrepl", "polyrepl", "mcp_outro"];
+  const all = [...active.map((name) => ({ name, sourceInfo: { source: (name === "polyrepl" || name === "polyrepl") ? "extension" : name === "mcp_outro" ? "mcp" : "builtin" } }))];
   return {
     active,
     all,
@@ -29,50 +29,68 @@ function run(pi: ReturnType<typeof makeFakePi>, args?: string) {
     getAllTools: pi.getAllTools,
     setActiveTools: pi.setActiveTools,
   };
-  registerBuiltinToggleCommand(api as never);
+  registerPolyreplCommand(api as never);
   return handler(args, { ui: { notify: pi.notify } });
 }
 
-describe("/luarepl builtin toggle (RF-10, RF-11, RNF-07)", () => {
-  it("RF-10: deactivate desativa SOMENTE builtins; extension e MCP permanecem", async () => {
+describe("/polyrepl builtin toggle (RF-110, RF-111, RF-112)", () => {
+  it("RF-110: deactivate disables ONLY builtins; extension and MCP remain (including polyrepl tools)", async () => {
     const pi = makeFakePi();
     await run(pi, "builtin deactivate");
     expect(pi.setActiveTools).toHaveBeenCalledTimes(1);
     const next = pi.setActiveTools.mock.calls[0]![0] as string[];
-    expect(next.sort()).toEqual(["luarepl", "mcp_outro"]);
+    expect(next.sort()).toEqual(["polyrepl", "mcp_outro", "polyrepl"].sort());
     expect(pi.notify.mock.calls[0]![0]).toMatch(/deactivated/i);
   });
 
-  it("RF-11: activate restaura builtins preserving o que já estava ativo", async () => {
+  it("RF-110: 'builtin off' is an alias of 'builtin deactivate'", async () => {
+    const pi = makeFakePi();
+    await run(pi, "builtin off");
+    const next = pi.setActiveTools.mock.calls[0]![0] as string[];
+    expect(next.sort()).toEqual(["polyrepl", "mcp_outro", "polyrepl"].sort());
+  });
+
+  it("RF-111: activate restores builtins preserving what was already active", async () => {
     const pi = makeFakePi();
     await run(pi, "builtin deactivate");
-    // usuário habilita algo próprio entre deactivate/activate
-    pi.setActiveTools(["luarepl", "mcp_outro", "mcp_extra"]);
+    // user enables something own between deactivate/activate
+    pi.setActiveTools(["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]);
     await run(pi, "builtin activate");
     const next = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
     for (const b of ["read", "bash", "edit", "write", "grep"]) expect(next).toContain(b);
-    for (const keep of ["luarepl", "mcp_outro", "mcp_extra"]) expect(next).toContain(keep);
+    for (const keep of ["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]) expect(next).toContain(keep);
   });
 
-  it("RNF-07: deactivate é idempotente (2x == 1x)", async () => {
+  it("RF-111: 'builtin on' is an alias of 'builtin activate' (same result after deactivate)", async () => {
+    const pi = makeFakePi();
+    await run(pi, "builtin deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]);
+    await run(pi, "builtin on");
+    const next = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    for (const b of ["read", "bash", "edit", "write", "grep"]) expect(next).toContain(b);
+    for (const keep of ["polyrepl", "polyrepl", "mcp_outro", "mcp_extra"]) expect(next).toContain(keep);
+  });
+
+  it("RNF-07: deactivate is idempotent (2x == 1x)", async () => {
     const pi = makeFakePi();
     await run(pi, "builtin deactivate");
     await run(pi, "builtin deactivate");
     const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
-    expect(last.sort()).toEqual(["luarepl", "mcp_outro"]);
+    expect(last.sort()).toEqual(["polyrepl", "mcp_outro", "polyrepl"].sort());
   });
 
-  it("RNF-07: activate sem deactivate prévio é no-op safe (notifica)", async () => {
+  it("RNF-07: activate without prior deactivate is a safe no-op (notifies)", async () => {
     const pi = makeFakePi();
     await run(pi, "builtin activate");
     expect(pi.setActiveTools).not.toHaveBeenCalled();
     expect(pi.notify.mock.calls[0]![0]).toMatch(/nothing to restore|already active/i);
   });
-  it("invalid args do not touch setActiveTools and report usage", async () => {
+
+  it("RF-112: invalid args do not touch setActiveTools and report usage", async () => {
     const pi = makeFakePi();
-    // NOTA: args undefined/vazio NAO e invalido — dispara o default (help + deactivate-all).
-    await run(pi, "builtin explodir");
-    await run(pi, "activate"); // falta subcomando builtin
+    // NOTE: args undefined/empty are NOT invalid — they trigger the default (help + deactivate-all).
+    await run(pi, "builtin explode");
+    await run(pi, "activate"); // missing subdomain builtin
     expect(pi.setActiveTools).not.toHaveBeenCalled();
     expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
   });

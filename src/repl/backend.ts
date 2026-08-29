@@ -34,6 +34,7 @@ export interface PreambleOpts {
   helpersDir?: string;
 }
 export interface RestoreOpts {
+  pythonSrcDir?: string;
   /** M3b2 (RF-93/94): canonical JSON exchange file to merge after the native restore. */
   jsonPath?: string;
   /** M3b2: json.mtime > native.mtime — JSON wins same-key conflicts. */
@@ -79,6 +80,6 @@ export interface InterpreterBackend {
   /** Snippet producing the one-shot [HELPERS] catalog text (RET channel). */
   catalogSnippet(): string;
   /** [ENV] line rendered for this language. */
-  envLine(info: { version: string; bin: string; luarepl: string; kernel?: string; jc?: string; zmq?: string }): string;
+  envLine(info: { version: string; bin: string; polyrepl: string; kernel?: string; jc?: string; zmq?: string }): string;
 }
 

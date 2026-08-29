@@ -149,3 +149,42 @@ describe("prohibition axis focus (RF-71)", () => {
     expect(prompt).toMatch(/no skill[^\n]*principle[^\n]*(context|user)/i);
   });
 });
+
+
+// RF-94: language-aware action: line + prompt fence for [REFLECTION]
+describe("RF-94: generateReflection — language-aware action: line + prompt fence", () => {
+  const baseInp = {
+    input: "print('x')",
+    output: "x\n",
+    ok: true,
+    stateKeys: ["a"],
+    durationMs: 7,
+    scriptBytes: 12,
+    outputBytes: 2,
+    dumpOk: true,
+  };
+
+  it("RF-94: language='python' -> actionSummary reads 'python script' (NOT 'lua script')", async () => {
+    const r = await generateReflection(baseInp, undefined, "python");
+    expect(r.actionSummary).toMatch(/action: python script/);
+    expect(r.actionSummary).not.toMatch(/lua script/);
+  });
+
+  it("RF-94: language='lua' (default) -> actionSummary reads 'lua script'", async () => {
+    const r = await generateReflection(baseInp, undefined, "lua");
+    expect(r.actionSummary).toMatch(/action: lua script/);
+  });
+
+  it("RF-94: language='python' -> the SCRIPT fence in the prompt is ```python (NOT ```lua)", async () => {
+    let captured = "";
+    const r = await generateReflection(baseInp, async (p) => { captured = p; return "stub"; }, "python");
+    expect(captured).toContain("\x60\x60\x60python");
+    expect(captured).not.toContain("\x60\x60\x60lua\n");
+  });
+
+  it("RF-94: language='lua' (default) -> the SCRIPT fence in the prompt is ```lua", async () => {
+    let captured = "";
+    const r = await generateReflection(baseInp, async (p) => { captured = p; return "stub"; }, "lua");
+    expect(captured).toContain("\x60\x60\x60lua");
+  });
+});

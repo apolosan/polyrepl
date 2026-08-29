@@ -1,116 +1,80 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  activateExtensions,
-  deactivateExtensions,
-} from "../../src/tools/extension-toggle.js";
-import { registerBuiltinToggleCommand } from "../../src/tools/builtin-toggle.js";
+import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
 
-// RF-28/RF-29/RF-30/RNF-07: comando /luarepl extensions activate|deactivate.
-// Contrato sob teste = LOGICA de toggle sobre a API real do pi
-// (getActiveTools/getAllTools/setActiveTools simuladas por captura).
-// Cenario real motivador: desativar ctx_batch_execute (MCP context-mode)
-// para o agente preferir a tool luarepl - sem tocar builtins nem a propria luarepl.
-function makeFakePi(opts?: { extraExtensionTools?: string[] }) {
-  const extensionTools = ["ctx_batch_execute", "ctx_search", ...(opts?.extraExtensionTools ?? [])];
-  const allTools = [
-    ...["read", "bash", "edit"].map((name) => ({ name, sourceInfo: { source: "builtin" } })),
-    { name: "luarepl", sourceInfo: { source: "local" } },
-    ...extensionTools.map((name) => ({ name, sourceInfo: { source: "local" } })),
-  ];
-  let active = [...allTools.map((t) => t.name)];
-  const pi = {
+// RF-120/RF-121/RF-122/RNF-07: /polyrepl extension activate|on|deactivate|off.
+// Handler tested against the real pi API surface (getActiveTools/getAllTools/setActiveTools).
+function makeFakePi() {
+  const active = ["read", "bash", "edit", "write", "grep", "polyrepl", "polyrepl", "mcp_outro"];
+  const all = [...active.map((name) => ({ name, sourceInfo: { source: (name === "polyrepl" || name === "polyrepl") ? "extension" : name === "mcp_outro" ? "mcp" : "builtin" } }))];
+  return {
+    active,
+    all,
+    getActiveTools: vi.fn(() => [...active]),
+    getAllTools: vi.fn(() => all),
+    setActiveTools: vi.fn((names: string[]) => {
+      active.splice(0, active.length, ...names);
+    }),
     notify: vi.fn(),
-    setActiveToolsCalls: [] as string[][],
-    getActiveTools: () => [...active],
-    getAllTools: () => allTools.map((t) => ({ ...t })),
-    setActiveTools: (names: string[]) => {
-      pi.setActiveToolsCalls.push(names);
-      active = [...names];
-    },
   };
-  return pi;
 }
 
-async function run(pi: ReturnType<typeof makeFakePi>, args: string): Promise<void> {
+function run(pi: ReturnType<typeof makeFakePi>, args?: string) {
+  let handler: (args: string | undefined, ctx: unknown) => Promise<void> = async () => {};
   const api = {
+    registerCommand: (_name: string, def: { handler: typeof handler }) => {
+      handler = def.handler;
+    },
     getActiveTools: pi.getActiveTools,
     getAllTools: pi.getAllTools,
     setActiveTools: pi.setActiveTools,
-    registerCommand: (
-      _name: string,
-      o: { handler: (a: string, c: unknown) => Promise<void> },
-    ) => o.handler(args, { ui: { notify: pi.notify } }),
   };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await registerBuiltinToggleCommand(api as any);
+  registerPolyreplCommand(api as never);
+  return handler(args, { ui: { notify: pi.notify } });
 }
 
-describe("/luarepl extensions toggle (RF-28, RF-29, RF-30)", () => {
-  it("RF-28: deactivate only toggles tools from OTHER extensions/MCP; luarepl and built-ins remain", async () => {
+describe("/polyrepl extension toggle (RF-120, RF-121, RF-122)", () => {
+  it("RF-120: deactivate removes other-extension tools, keeps polyrepl tools + built-ins", async () => {
     const pi = makeFakePi();
-    await run(pi, "extensions deactivate");
-    expect(pi.setActiveToolsCalls.length).toBe(1);
-    expect([...pi.setActiveToolsCalls[0]!].sort()).toEqual(["bash", "edit", "luarepl", "read"]);
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/deactivated/i);
+    await run(pi, "extension deactivate");
+    const next = pi.setActiveTools.mock.calls[0]![0] as string[];
+    expect(next).not.toContain("mcp_outro");
+    for (const keep of ["polyrepl", "polyrepl", "read", "bash"]) expect(next).toContain(keep);
   });
 
-  it("RF-29: activate restores extension tools preserving the current selection", async () => {
+  it("RF-120: 'extension off' is an alias of 'extension deactivate'", async () => {
     const pi = makeFakePi();
-    await run(pi, "extensions deactivate");
-    pi.setActiveTools(["luarepl", "read"]);
-    await run(pi, "extensions activate");
-    const next = pi.setActiveToolsCalls.at(-1)!;
-    for (const t of ["ctx_batch_execute", "ctx_search"]) expect(next).toContain(t);
-    for (const keep of ["luarepl", "read"]) expect(next).toContain(keep);
+    await run(pi, "extension off");
+    expect(pi.setActiveTools.mock.calls[0]![0] as string[]).not.toContain("mcp_outro");
   });
 
-  it("RF-30: luarepl is never a target — repeated deactivate keeps luarepl always active", async () => {
+  it("RF-121: activate restores other-extension tools", async () => {
     const pi = makeFakePi();
-    await run(pi, "extensions deactivate");
-    await run(pi, "extensions deactivate");
-    for (const call of pi.setActiveToolsCalls) {
-      expect(call).toContain("luarepl");
-      expect(call).not.toContain("ctx_batch_execute");
-    }
+    await run(pi, "extension deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "read", "bash", "edit", "write", "grep"]);
+    await run(pi, "extension activate");
+    const next = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(next).toContain("mcp_outro");
   });
 
-  it("RNF-07: activate without a prior deactivate is a safe no-op (notifies, does not call setActiveTools)", async () => {
+  it("RF-121: 'extension on' is an alias of 'extension activate'", async () => {
     const pi = makeFakePi();
-    await run(pi, "extensions activate");
-    expect(pi.setActiveToolsCalls.length).toBe(0);
-    expect(pi.notify.mock.calls[0]![0]).toMatch(/nada a restaurar|already active/i);
+    await run(pi, "extension deactivate");
+    pi.setActiveTools(["polyrepl", "polyrepl", "read", "bash", "edit", "write", "grep"]);
+    await run(pi, "extension on");
+    expect(pi.setActiveTools.mock.calls.at(-1)![0] as string[]).toContain("mcp_outro");
   });
 
-  it("RF-28: extra extensions are reachable (derived from getAllTools, no cache)", async () => {
-    const pi = makeFakePi({ extraExtensionTools: ["nova_tool"] });
-    await run(pi, "extensions deactivate");
-    expect(pi.setActiveToolsCalls.at(-1)).not.toContain("nova_tool");
+  it("RNF-07: deactivate is idempotent (2x == 1x)", async () => {
+    const pi = makeFakePi();
+    await run(pi, "extension deactivate");
+    await run(pi, "extension deactivate");
+    expect(pi.setActiveTools).toHaveBeenCalledTimes(1);
   });
 
-  it("pure functions: deactivateExtensions/activateExtensions expose a coherent ToggleResult", () => {
+  it("RF-122: invalid action notifies usage and does not touch setActiveTools", async () => {
     const pi = makeFakePi();
-    const api = {
-      getActiveTools: pi.getActiveTools,
-      getAllTools: pi.getAllTools,
-      setActiveTools: pi.setActiveTools,
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const a = api as any;
-    const off = deactivateExtensions(a);
-    expect(off.changed).toBe(true);
-    expect(off.message).toMatch(/deactivated/i);
-    const offAgain = deactivateExtensions(a);
-    expect(offAgain.changed).toBe(false);
-    const on = activateExtensions(a);
-    expect(on.changed).toBe(true);
-    expect(on.message).toMatch(/restored/i);
-  });
-
-  it("invalid args for the extensions subcommand do not touch setActiveTools and report usage", async () => {
-    const pi = makeFakePi();
-    await run(pi, "extensions explodir");
-    await run(pi, "extensios deactivate");
-    expect(pi.setActiveToolsCalls.length).toBe(0);
+    await run(pi, "extension explode");
+    expect(pi.setActiveTools).not.toHaveBeenCalled();
     expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
   });
 });

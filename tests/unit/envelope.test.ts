@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { buildEnvelope, buildEnvelopeSections , buildCollapsedPreview } from "../../src/repl/envelope.js";
 
-const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", luarepl: "0.1.0" };
+const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", polyrepl: "0.1.0" };
 const baseDump = { ok: true as const, path: "/tmp/snap.lua", bytes: 1668, keyCount: 7 };
 
 describe("buildEnvelope (RF-06)", () => {
@@ -99,7 +99,7 @@ describe("buildEnvelope (RF-06)", () => {
       output: "",
       dump: baseDump,
     });
-    expect(env).toContain("```text\nlua=Lua 5.5 rep=lua5.5 -i luarepl=0.1.0\n```");
+    expect(env).toContain("```text\nlua=Lua 5.5 rep=lua5.5 -i polyrepl=0.1.0\n```");
   });
 
   it("RF-06: [STATE] body lists keys, count and AGENT_VERSION", () => {
@@ -171,7 +171,7 @@ describe("buildEnvelope (RF-06)", () => {
 });
 describe("RF-59: collapsed envelope preview — whole-frame few-line summary (TUI ctrl+o)", () => {
   const baseEnv = [
-    "## [ENV]", "\x60\x60\x60text", "lua=Lua 5.5 rep=lua5.5 -i luarepl=0.4.0", "\x60\x60\x60", "",
+    "## [ENV]", "\x60\x60\x60text", "lua=Lua 5.5 rep=lua5.5 -i polyrepl=0.4.0", "\x60\x60\x60", "",
     "## [STATE]", "\x60\x60\x60text", "AGENT_STATE keys: x (1 entries, AGENT_VERSION=1)", "\x60\x60\x60", "",
     "## [INPUT]", "\x60\x60\x60lua",
     "local function greet(name)", "  print('hello, ' .. tostring(name))", "end", "greet('world')", "\x60\x60\x60", "",
@@ -260,8 +260,8 @@ describe("RF-66: one-shot [HELPERS] envelope section (knowledge from luarepl its
       helpers: "sh.run - run shell command",
     });
     expect(env).toContain("## [HELPERS]\n```text\nsh.run - run shell command\n```\n\n## [STATE]");
-    // [ENV] body keeps its canonical shape (lua= rep= luarepl=)
-    expect(env).toContain("lua=" + baseEnv.lua + " rep=" + baseEnv.rep + " luarepl=" + baseEnv.luarepl);
+    // [ENV] body keeps its canonical shape (lua= rep= polyrepl=)
+    expect(env).toContain("lua=" + baseEnv.lua + " rep=" + baseEnv.rep + " polyrepl=" + baseEnv.polyrepl);
   });
 
   it("RF-66: helpers omitted -> exactly six sections, no HELPERS (backward compatible)", () => {
@@ -329,6 +329,62 @@ describe("RF-74: [CONTEXT] envelope section — rolling session context (sub-LLM
     const env = buildEnvelope({ ...base, context: "line one\nline two" });
     const out = buildCollapsedPreview(env);
     expect(out).toMatch(/CONTEXT:\s*2\s*ln/);
+  });
+});
+
+// RF-93: collapsed preview header reflects the active REPL tool
+// ([LUAREPL] vs [PYREPL]). The tool name on the collapsed TUI frame must
+// match the language of the session; advertising the wrong name confuses the
+// operator when both REPLs are toggled in the same session.
+describe("RF-93: collapsed preview header names the active REPL tool", () => {
+  const sample = [
+    "## [ENV]", "```text",
+    "lang=python py=3.12.0 ipykernel=7.3.0 jc=8.9.1 zmq=27.2.0 rep=uv polyrepl=0.6.0",
+    "```", "",
+    "## [STATE]", "```text",
+    "AGENT_STATE keys: counter (1 entries, AGENT_VERSION=3)",
+    "```", "",
+    "## [INPUT]", "```text",
+    "AGENT_STATE['counter'] = AGENT_STATE.get('counter', 0) + 1",
+    "print(AGENT_STATE['counter'])",
+    "```", "",
+    "## [OUTPUT]", "```text", "1", "```", "",
+    "## [DUMP]", "```text", "path=/tmp/snap.py bytes=64 keys=1", "```", "",
+    "## [END]",
+  ].join("\n");
+
+  it("RF-93: language='python' -> first line is '## [PYREPL]' (the bug fix)", () => {
+    const out = buildCollapsedPreview(sample, "python");
+    const lines = out.split("\n").filter((l) => l.trim().length > 0);
+    expect(lines[0]).toBe("## [PYREPL]");
+    // regression: must not advertise the Lua tool when previewing a Python envelope
+    expect(out).not.toContain("## [LUAREPL]");
+  });
+
+  it("RF-93: language='lua' -> first line is '## [LUAREPL]' (backward compatible)", () => {
+    const out = buildCollapsedPreview(sample, "lua");
+    const lines = out.split("\n").filter((l) => l.trim().length > 0);
+    expect(lines[0]).toBe("## [LUAREPL]");
+    expect(out).not.toContain("## [PYREPL]");
+  });
+
+  it("RF-93: default language is 'lua' so existing callers (no second arg) keep their header", () => {
+    const out = buildCollapsedPreview(sample);
+    const lines = out.split("\n").filter((l) => l.trim().length > 0);
+    expect(lines[0]).toBe("## [LUAREPL]");
+  });
+
+  it("RF-93: the rest of the summary (env, state, counts, DUMP, expand hint) is identical regardless of language", () => {
+    const lua = buildCollapsedPreview(sample, "lua");
+    const py = buildCollapsedPreview(sample, "python");
+    // strip the first non-empty line (the only header that differs) and compare body
+    const tail = (s: string): string => s.split("\n").filter((l) => l.trim().length > 0).slice(1).join("\n");
+    expect(tail(lua)).toBe(tail(py));
+    // the common body must still carry the expand hint and the env line
+    expect(lua).toContain("ctrl+o to expand");
+    expect(py).toContain("ctrl+o to expand");
+    expect(lua).toContain("lang=python py=3.12.0");
+    expect(py).toContain("lang=python py=3.12.0");
   });
 });
 

@@ -81,7 +81,13 @@ function capContext(text: string): string {
 }
 
 /** Build the SPECIFIC-analysis prompt for one action. */
-export function buildSpecificPrompt(action: ActionEvidence): string {
+export function buildSpecificPrompt(
+  action: ActionEvidence,
+  /** RF-94: language hint for the INPUT label + prompt fence. Default "lua". */
+  language: "lua" | "python" = "lua",
+): string {
+  const scriptLabel = language === "python" ? "Python script" : "Lua script";
+  const fenceOpen = "```" + language;
   return [
     "You are the session-context narrator for an AI coding agent driving a Lua REPL.",
     "Analyze the single ACTION below and explain, in plain user-facing language,",
@@ -93,8 +99,8 @@ export function buildSpecificPrompt(action: ActionEvidence): string {
     ...(action.ok ? [] : [`- error: ${action.error ?? "unknown"}`]),
     `- duration_ms: ${action.durationMs}`,
     "",
-    "INPUT (Lua script, may be truncated)",
-    "```lua",
+    `INPUT (${scriptLabel}, may be truncated)`,
+    fenceOpen,
     cap(action.input, PROMPT_SCRIPT_CAP),
     "```",
     "",
@@ -152,13 +158,15 @@ export async function generateContext(
   prev: PreviousContext | null,
   llmQuery?: ContextLlmQuery,
   now: () => Date = () => new Date(),
+  /** RF-94: language hint forwarded to buildSpecificPrompt. Default "lua". */
+  language: "lua" | "python" = "lua",
 ): Promise<ContextResult> {
   if (!llmQuery) {
     return { state: null, merged: false, llmUsed: false, notice: NOTICE_NO_LLM };
   }
   let specific: string;
   try {
-    specific = capContext((await llmQuery(buildSpecificPrompt(action))).trim());
+    specific = capContext((await llmQuery(buildSpecificPrompt(action, language))).trim());
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     return {

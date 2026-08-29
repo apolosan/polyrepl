@@ -27,10 +27,13 @@ import {
 } from "../repl/context.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
-import { createHostRegistryBackend } from "../rlm/backend.js";
-import { createRlm, type Rlm } from "../rlm/llm-query.js";
+import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { buildToolText, type TruncationShape } from "./format.js";
-export const LUAREPL_VERSION = "0.4.0";
+import { getPolyreplVersion } from "../version.js";
+// RF-96: alias to the single package version (POLYREPL_VERSION in src/version.ts).
+// Kept as LUAREPL_VERSION for backward compatibility with the existing
+// public API (re-exports, snapshots, etc.).
+export const LUAREPL_VERSION: string = getPolyreplVersion();
 const sessions = new Map<string, LuaReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
@@ -130,20 +133,10 @@ export const luareplTool = {
         helpersCatalog = undefined;
       }
     }
-    // M1 / RF-13: route the turn through the host-call bridge when RLM is available
-    let rlm: Rlm | null = null;
-    if (process.env.LUAREPL_RLM !== "0" && ctx?.modelRegistry && ctx?.model) {
-      const journalPath = `${projectRoot}/.agent/events.log`;
-      rlm = createRlm({
-        backend: createHostRegistryBackend(
-          ctx.modelRegistry as Parameters<typeof createHostRegistryBackend>[0],
-          ctx.model as Parameters<typeof createHostRegistryBackend>[1],
-        ),
-        budget: {},
-        onEvent: (e) =>
-          appendEvent(journalPath, { event: `sub_llm_${e.type.replace("sub_llm_", "")}`, ...e }),
-      });
-    }
+    // M1 / RF-13: route the turn through the host-call bridge when RLM is available.
+    // RF-94: extracted to buildSessionRlm() (src/repl/rlm-wiring.ts) so the
+    // gate + construction is unit-testable; both tools share the helper.
+    const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
     const result = rlm
       ? await session.execWithHostCalls(
           params.code,
@@ -180,6 +173,8 @@ export const luareplTool = {
       },
       prevCtx,
       rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
+      undefined,
+      "lua", // RF-94: language hint
     );
     if (contextResult.state) {
       try {
@@ -220,8 +215,8 @@ export const luareplTool = {
     if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
     const envelope = buildEnvelope({
       env: session.backend.language === "python" && session.pyBoot
-        ? { lang: "python", py: session.pyBoot.py, ipykernel: session.pyBoot.ipykernel, jc: session.pyBoot.jc, zmq: session.pyBoot.zmq, rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`, luarepl: LUAREPL_VERSION }
-        : { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, luarepl: LUAREPL_VERSION },
+        ? { lang: "python", py: session.pyBoot.py, ipykernel: session.pyBoot.ipykernel, jc: session.pyBoot.jc, zmq: session.pyBoot.zmq, rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`, polyrepl: LUAREPL_VERSION }
+        : { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
       stateKeys,
       agentVersion: session.agentVersion,
       input: params.code,
@@ -240,7 +235,7 @@ export const luareplTool = {
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined)),
+      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua")),
       dump: dump.ok
         ? { ok: true, path: dump.path as string, bytes: dump.bytes as number, keyCount: dump.keyCount as number }
         : { ok: false, reason: dump.reason as string },
@@ -296,7 +291,7 @@ export const luareplTool = {
     const COLLAPSE_MIN_LINES = 25;
     const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
     return new Markdown(
-      expanded ? envelope : buildCollapsedPreview(envelope),
+      expanded ? envelope : buildCollapsedPreview(envelope, "lua"),
       1,
       0,
       getMarkdownTheme(),
@@ -314,6 +309,6 @@ export const luareplTool = {
     // via buildEnvelope. Echoing the body here duplicates it in the TUI.
     const code = typeof args?.code === "string" ? args.code : "";
     const bytes = Buffer.byteLength(code, "utf8");
-    return new Text(`lua script (${bytes} bytes)`, 0, 0);
+    return new Text(`lua script (${bytes} bytes)\n`, 0, 0);
   },
 };

@@ -95,3 +95,15 @@ helpers.def("rlm", "budget_track", "Measure {bytes, lines} of a turn output for 
   if s ~= "" and not s:find("\n", 1, true) then n = 1 end
   return { bytes = #s, lines = n }
 end)
+
+-- [reinforcement] POLICY (RF-160): the harness computes a [reinforcement] [score:+N]
+-- sub-section inside every [REFLECTION] block — that score IS the quality indicator
+-- for the turn (positive = work landed cleanly; negative = failure or regression).
+-- This helper documents the rule so the agent maximises the score by default.
+helpers.def("rlm", "reinforcement_target", "POLICY (RF-160): the [reinforcement] score inside [REFLECTION] is the harness's quality indicator for the turn. Maximise it by (1) shipping all related tests green (no .skip, no 99%), (2) keeping tsc/build at 0 errors and 0 warnings, (3) producing only what was asked (least-change), (4) validating gates before declaring done, (5) one concise reply with no self-analysis. Use this helper to read the live target before any destructive action.", {
+  { name = "intent", type = "string", required = false, desc = "Optional 'why' string logged alongside the constant." },
+}, function(a)
+  AGENT_STATE.rlm_target = AGENT_STATE.rlm_target or { score = "+9", gate = "vitest=100% + tsc=0 + build=0" }
+  if a and a.intent then AGENT_STATE.rlm_target.last_intent = tostring(a.intent) end
+  return AGENT_STATE.rlm_target
+end)

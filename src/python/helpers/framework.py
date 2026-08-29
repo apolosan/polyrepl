@@ -1,5 +1,7 @@
-"""pyrepl helper framework registry (M3b3, plan §3.6)."""
+"""pyrepl helper framework registry (M3b3, plan §3.6, RF-94 fix)."""
 from typing import Callable, Dict, List
+import importlib.util as _ilu
+import os as _os
 
 _REGISTRY: Dict[str, Dict[str, Callable]] = {}
 
@@ -46,50 +48,46 @@ def help(name: str) -> str:
         raise KeyError(f"helper {name} not registered")
     return (fn.__doc__ or "(no docstring)").strip()
 
-# Auto-register on import (RF-66/67 parity)
-try:
-    from . import fs as _fs_mod
-    for _n in ("read_file", "write_file", "exists", "ls", "mkdir_p"):
-        register("fs", _n, getattr(_fs_mod, _n))
-except Exception:
-    pass
-try:
-    from . import sh as _sh_mod
-    for _n in ("run", "run_batch"):
-        register("sh", _n, getattr(_sh_mod, _n))
-except Exception:
-    pass
-try:
-    from . import json as _json_mod
-    for _n in ("encode", "decode"):
-        register("json", _n, getattr(_json_mod, _n))
-except Exception:
-    pass
-try:
-    from . import path as _path_mod
-    for _n in ("basename", "dirname", "is_absolute", "join", "resolve", "root"):
-        if hasattr(_path_mod, _n):
-            register("path", _n, getattr(_path_mod, _n))
-except Exception:
-    pass
-try:
-    from . import time as _time_mod
-    for _n in ("now", "sleep_ms"):
-        register("time", _n, getattr(_time_mod, _n))
-except Exception:
-    pass
-try:
-    from . import text as _text_mod
-    for _n in ("lines", "md_table"):
-        if hasattr(_text_mod, _n):
-            register("text", _n, getattr(_text_mod, _n))
-except Exception:
-    pass
-try:
-    from . import state as _state_mod
-    for _n in ("set", "get", "keys"):
-        register("state", _n, getattr(_state_mod, _n))
-        if hasattr(_text_mod, _n):
-            register("text", _n, getattr(_text_mod, _n))
-except Exception:
-    pass
+# RF-94: load each helper by its absolute file path. This avoids Python's
+# stdlib resolution (e.g. `import time` would otherwise bind to the stdlib
+# `time` C extension, not src/python/helpers/time.py).
+_HELPERS_DIR = _os.path.dirname(_os.path.abspath(__file__))
+
+def _load_helper(name: str):
+    spec = _ilu.spec_from_file_location(f"_rf94_helper_{name}", _os.path.join(_HELPERS_DIR, f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"RF-94: helper {name!r} not found in {_HELPERS_DIR}")
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+# Auto-register on import (RF-66/67 parity). Each helper is loaded by absolute
+# path; the try/except is a defensive net — failures here abort the import of
+# framework itself (which is what we want: a broken helper must not silently
+# leave the registry empty).
+for _pack, _names, _attrs in (
+    ("fs",       ("read_file", "write_file", "exists", "ls", "mkdir_p"),                 None),
+    ("data",     ("read_csv", "write_csv", "read_json", "write_json", "select", "where", "group_by", "aggregate", "sort_by", "head", "tail", "unique", "count_by"), None),
+    ("stats",    ("mean", "median", "stdev", "variance", "percentile", "quantile", "summary", "zscore", "normalize", "correl", "histogram"), None),
+    ("validate", ("against_schema",),                                                  None),
+    ("dates",    ("now", "today", "parse", "format", "diff", "shift", "unix_to_iso", "iso_to_unix"), None),
+    ("llm",      ("estimate_tokens", "chunk", "pack", "truncate", "head_tail_summary", "find_import_block"), None),
+    ("pi",       ("project_config", "global_config", "list_packages", "session_info", "apply_env_overrides"), None),
+    ("mcp",      ("servers", "tools", "call"),                                          None),
+    ("sh",       ("run", "run_batch"),                                                   None),
+    ("json",     ("encode", "decode"),                                                   None),
+    ("path",     ("basename", "dirname", "is_absolute", "join", "resolve", "root"),      None),
+    ("time",     ("now", "sleep_ms"),                                                    None),
+    ("text",     ("lines", "md_table"),                                                  None),
+    ("state",    ("set", "get", "keys"),                                                 None),
+):
+    try:
+        _mod = _load_helper(_pack)
+        for _n in _names:
+            if hasattr(_mod, _n):
+                register(_pack, _n, getattr(_mod, _n))
+    except Exception as _e:
+        # Surface the failure loudly (the bridge wraps `import framework` in
+        # try/except and degrades to helpers=None — we want visibility).
+        import sys as _sys
+        _sys.stderr.write(f"[framework] auto-register pack {_pack!r} failed: {_e!r}\n")

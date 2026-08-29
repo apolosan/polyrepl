@@ -42,7 +42,7 @@ export interface ReflectionInput {
 }
 export interface ReflectionResult {
   ok: boolean;
-  /** Deterministic telemetry line: "action: lua script → ok|error · NB (Nms)". */
+  /** Deterministic telemetry line: "action: <lua|python> script → ok|error · NB (Nms)". */
   actionSummary: string;
   /** Sub-LLM-generated analysis body, or an explicit unavailability notice. */
   analysis: string;
@@ -62,8 +62,12 @@ function cap(text: string, max: number): string {
     ? text
     : text.slice(0, max) + `\n… [+${text.length - max} chars cut from prompt evidence]`;
 }
-/** Build the single reflection prompt from the turn evidence. */
-function buildReflectionPrompt(inp: ReflectionInput): string {
+/** Build the single reflection prompt from the turn evidence. RF-94: language-aware. */
+function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python"): string {
+  const scriptLabel = language === "python" ? "python script" : "lua script";
+  // Compute the language-aware fence opener as a string to avoid two adjacent
+  // template literals (which TS interprets as a tagged template).
+  const fenceOpen = "```" + language;
   const prev = new Set(inp.prevStateKeys ?? []);
   const curr = new Set(inp.stateKeys);
   const added = [...curr].filter((k) => !prev.has(k));
@@ -86,8 +90,8 @@ function buildReflectionPrompt(inp: ReflectionInput): string {
     `- snapshot_dump: ${inp.dumpOk ? "ok" : "FAILED"}`,
     `- state_diff: ${stateDiff}`,
     "",
-    "SCRIPT (may be truncated)",
-    "```lua",
+    `SCRIPT (${scriptLabel}, may be truncated)`,
+    fenceOpen,
     cap(inp.input, PROMPT_SCRIPT_CAP),
     "```",
     "",
@@ -107,13 +111,16 @@ function buildReflectionPrompt(inp: ReflectionInput): string {
 export async function generateReflection(
   inp: ReflectionInput,
   llmQuery?: ReflectionLlmQuery,
+  /** RF-94: language hint for the action: line and the prompt fence. Default "lua". */
+  language: "lua" | "python" = "lua",
 ): Promise<ReflectionResult> {
-  const actionSummary = `action: lua script → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
+  const scriptLabel = language === "python" ? "python script" : "lua script";
+  const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
   if (!llmQuery) {
     return { ok: inp.ok, actionSummary, analysis: NOTICE_NO_LLM, llmUsed: false };
   }
   try {
-    const raw = (await llmQuery(buildReflectionPrompt(inp))).trim();
+    const raw = (await llmQuery(buildReflectionPrompt(inp, language))).trim();
     const analysis =
       raw.length <= ANALYSIS_CAP ? raw : raw.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]";
     return { ok: inp.ok, actionSummary, analysis, llmUsed: true };

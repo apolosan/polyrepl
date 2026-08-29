@@ -27,7 +27,7 @@ const theme = null as unknown as Theme; // placeholder (renderers ignore theme)
 const envelope = [
   "## [ENV]",
   "\x60\x60\x60text",
-  "lua=Lua 5.5 rep=lua5.5 -i luarepl=0.3.0",
+  "lua=Lua 5.5 rep=lua5.5 -i polyrepl=0.6.0",
   "\x60\x60\x60",
   "",
   "## [STATE]",

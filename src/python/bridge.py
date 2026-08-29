@@ -1,12 +1,27 @@
 #!/usr/bin/env python3
-"""pyrepl bridge (plan §4.4 option B, RF-79..RF-92). M3b clean baseline."""
+"""pyrepl bridge (M3c, RF-79..RF-92 + RF-86 fix + L() debug logging)."""
 import argparse, binascii, json, os, queue, signal, sys, threading, time
 from jupyter_client import KernelManager
+
+T0 = time.time()
+DEBUG_LOG = "/tmp/bridge-trace.log"
+def L(msg):
+    line = "[BRIDGE+%6.2f] %s\n" % (time.time() - T0, msg)
+    sys.stderr.write(line)
+    sys.stderr.flush()
+    try:
+        with open(DEBUG_LOG, "a") as _f:
+            _f.write(line)
+    except Exception:
+        pass
+
 def hx(data):
     if isinstance(data, str): data = data.encode("utf-8")
     return binascii.hexlify(data).decode("ascii")
 def emit(line):
+    L("emit: " + line[:80])
     sys.stdout.write(line + "\n"); sys.stdout.flush()
+
 def marker_of(text):
     if text.startswith("<<PYREPL_RET>>"):
         rest = text[len("<<PYREPL_RET>>"):]
@@ -23,8 +38,10 @@ def marker_of(text):
             if len(parts) == 3 and parts[1] == "REQ" and all(c in "0123456789abcdef" for c in parts[2]):
                 return ("REQ", "", parts[2])
     return None
+
 class KernelDied(Exception):
     pass
+
 class Bridge:
     def __init__(self, project_root, kernel_dir):
         self.project_root = project_root
@@ -34,7 +51,9 @@ class Bridge:
         self.km = None; self.client = None
         self.reply_sock = None; self.reply_port = None
         self._read_thread = None
+
     def spawn_kernel(self):
+        L("spawn_kernel BEGIN")
         os.makedirs(self.kernel_dir, exist_ok=True)
         env = dict(os.environ)
         env.pop("PYTHONPATH", None); env.pop("PYTHONHOME", None); env.pop("PYTHONSTARTUP", None)
@@ -50,15 +69,20 @@ class Bridge:
         self.client = self.km.client()
         self.client.start_channels()
         self.client.wait_for_ready(timeout=120)
+        L("spawn_kernel DONE")
+
     def teardown_kernel(self):
+        L("teardown_kernel")
         try:
             if self.client: self.client.stop_channels()
         except Exception: pass
         try:
             if self.km: self.km.shutdown_kernel(now=True)
         except Exception: pass
+
     def restart_kernel(self):
-        emit("<<PYREPL:NOTICE:" + hx("kernel died — restarting") + ">>")
+        L("restart_kernel BEGIN")
+        emit("<<PYREPL:NOTICE:" + hx("kernel died \xe2\x80\x94 restarting") + ">>")
         try:
             if self.client: self.client.stop_channels()
         except Exception: pass
@@ -76,15 +100,20 @@ class Bridge:
             emit("<<PYREPL:NOTICE:" + hx("kernel restart FAILED") + ">>")
             return False
         emit("<<PYREPL:NOTICE:" + hx("kernel restarted") + ">>")
+        L("restart_kernel DONE")
         return True
+
     def start_reader(self):
         def _read():
             for line in sys.stdin:
+                L("stdin line received (" + str(len(line)) + " bytes): " + repr(line)[:120])
                 self.cmd_queue.put(line)
         self._read_thread = threading.Thread(target=_read, daemon=True); self._read_thread.start()
+
     def next_cmd(self, timeout=0.2):
         try: return self.cmd_queue.get(timeout=timeout)
         except queue.Empty: return None
+
     def open_reply_channel(self):
         import zmq
         ctx = zmq.Context.instance()
@@ -92,11 +121,13 @@ class Bridge:
         self.reply_sock.bind("tcp://127.0.0.1:0")
         endpoint = self.reply_sock.getsockopt_string(zmq.LAST_ENDPOINT)
         self.reply_port = int(endpoint.rsplit(":", 1)[1])
+
     def route_message(self, msg, nonce, state):
         msg_type = msg.get("msg_type", "")
         content = msg.get("content", {})
         if msg_type == "stream":
             text = content.get("text", "")
+            L("route_message stream: bytes=" + str(len(text)) + " text_preview=" + text[:80].replace("\n","\\n"))
             kept_lines = []
             for line in text.splitlines(keepends=True):
                 line_no_nl = line.rstrip("\n")
@@ -115,27 +146,44 @@ class Bridge:
                 emit("<<PYREPL:%s:MSG:%s>>" % (nonce, hx(json.dumps({"msg_type": "stream", "content": {"name": content.get("name"), "text": kept}}))))
             return
         if msg_type in ("execute_result", "display_data", "error"):
+            L("route_message " + msg_type)
             slim = {"msg_type": msg_type, "content": content}
             emit("<<PYREPL:%s:MSG:%s>>" % (nonce, hx(json.dumps(slim))))
             return
+        L("route_message UNHANDLED msg_type=" + msg_type)
+
     def run_turn(self, nonce, code):
+        L("run_turn BEGIN nonce=" + nonce + " code_len=" + str(len(code)))
         state = {"saw_terminal": False}
         msg_id = self.client.execute(code)
+        L("run_turn msg_id=" + msg_id)
         last_progress = time.time()
+        iopub_count = 0
         while True:
             cmd = self.next_cmd(timeout=0)
             if cmd is not None: self.dispatch_async(cmd, nonce)
             try: msg = self.client.get_iopub_msg(timeout=0.5)
             except Exception:
-                if not self.km.is_alive(): raise KernelDied("kernel process exited")
-                if time.time() - last_progress > 240: raise KernelDied("iopub stall (>240s without messages)")
+                if not self.km.is_alive():
+                    L("run_turn kernel died"); raise KernelDied("kernel process exited")
+                if time.time() - last_progress > 240:
+                    L("run_turn iopub stall >240s"); raise KernelDied("iopub stall (>240s without messages)")
                 continue
+            iopub_count += 1
             last_progress = time.time()
-            if msg.get("parent_header", {}).get("msg_id") != msg_id: continue
+            ph = msg.get("parent_header", {}).get("msg_id", "?")
+            mt = msg.get("msg_type", "?")
+            es = msg.get("content", {}).get("execution_state", "")
+            if ph != msg_id:
+                L("iopub[%d] OTHER parent=%s type=%s" % (iopub_count, ph, mt))
+                continue
+            L("iopub[%d] MATCHED type=%s es=%s" % (iopub_count, mt, es))
             self.route_message(msg, nonce, state)
             if msg.get("msg_type") == "status" and msg.get("content", {}).get("execution_state") == "idle":
+                L("run_turn status:idle saw_terminal=" + str(state["saw_terminal"]))
                 if not state["saw_terminal"]: emit("<<PYREPL:%s:OK>>" % nonce)
                 return True
+
     def dispatch_async(self, line, current_nonce=None):
         line = line.strip()
         if not line.startswith("<<PYREPL:CMD:"): return
@@ -150,17 +198,24 @@ class Bridge:
             try: self.km.kill_kernel()
             except Exception: pass
             emit("<<PYREPL:NOTICE:" + hx("kernel killed for test") + ">>")
+            # RF-86 fix: restart immediately
+            try:
+                self.restart_kernel()
+            except Exception:
+                emit("<<PYREPL:NOTICE:" + hx("kernel restart FAILED") + ">>")
         elif op == "resume" and self.reply_sock is not None:
             value = payload.get("value", "")
             try: self.reply_sock.send(value.encode("utf-8"))
             except Exception: pass
+
     def run(self):
+        L("run BEGIN")
         self.start_reader()
         while True:
             line = self.next_cmd(timeout=10)
             if line is None:
                 if self.km and not self.km.is_alive():
-                    emit("<<PYREPL:NOTICE:" + hx("kernel died while idle — restarting") + ">>")
+                    emit("<<PYREPL:NOTICE:" + hx("kernel died while idle \xe2\x80\x94 restarting") + ">>")
                     if not self.restart_kernel(): self.teardown_kernel(); return
                 continue
             line = line.strip()
@@ -168,6 +223,7 @@ class Bridge:
             try: payload = json.loads(binascii.unhexlify(line[len("<<PYREPL:CMD:"):-2]).decode("utf-8"))
             except Exception: continue
             op = payload.get("op")
+            L("cmd: " + str(op))
             if op == "ping": emit("<<PYREPL:PONG>>")
             elif op == "shutdown":
                 self.teardown_kernel(); emit("<<PYREPL:NOTICE:" + hx("bridge shutdown complete") + ">>"); return
@@ -182,11 +238,13 @@ class Bridge:
                 except Exception as exc:
                     emit("<<PYREPL:%s:ERR:%s>>" % (nonce, hx("bridge turn failure: " + str(exc))))
             else: emit("<<PYREPL:NOTICE:" + hx("unknown op: " + str(op)) + ">>")
+
 def main():
-    ap = argparse.ArgumentParser(description="pyrepl bridge (option B)")
+    ap = argparse.ArgumentParser(description="pyrepl bridge (M3c, debug)")
     ap.add_argument("--project-root", required=True)
     ap.add_argument("--kernel-dir", required=True)
     args = ap.parse_args()
+    L("main BEGIN project_root=" + args.project_root + " kernel_dir=" + args.kernel_dir)
     def _sigterm(_sig, _frame): raise SystemExit(0)
     signal.signal(signal.SIGTERM, _sigterm)
     bridge = Bridge(args.project_root, args.kernel_dir)
@@ -202,4 +260,5 @@ def main():
     emit("<<PYREPL:BOOT:" + hx(json.dumps(boot)) + ">>")
     try: bridge.run()
     finally: bridge.teardown_kernel()
+
 if __name__ == "__main__": main()

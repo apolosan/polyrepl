@@ -10,7 +10,7 @@
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
 export interface EnvelopeInput {
-  env: { lua: string; rep: string; luarepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; luarepl: string };
+  env: { lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string };
   stateKeys: string[];
   agentVersion: number;
   input: string;
@@ -63,8 +63,8 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     `AGENT_STATE keys: ${keys}(${input.stateKeys.length} entries, AGENT_VERSION=${input.agentVersion})`;
   const envBody =
     "lua" in input.env
-      ? `lua=${input.env.lua} rep=${input.env.rep} luarepl=${input.env.luarepl}`
-      : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} luarepl=${input.env.luarepl}`;
+      ? `lua=${input.env.lua} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
+      : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`;
   const dumpBody = input.dump.ok
     ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
     : `ERROR ${input.dump.reason}`;
@@ -132,7 +132,11 @@ function sectionBody(sections: ParsedSection[], label: string): string[] {
   if (!sec) return [];
   return sec.body.filter((l) => l.trim().length > 0 && !l.startsWith(FENCE));
 }
-export function buildCollapsedPreview(envelope: string): string {
+export function buildCollapsedPreview(
+  envelope: string,
+  /** RF-93: active REPL tool's language. Default "lua" for backward compatibility. */
+  language: "lua" | "python" = "lua",
+): string {
   const sections = parseEnvelopeSections(envelope);
   if (sections.length === 0) return envelope;
   const envLine = sectionBody(sections, "ENV")[0] ?? "";
@@ -147,8 +151,9 @@ export function buildCollapsedPreview(envelope: string): string {
   const contextLines = sectionBody(sections, "CONTEXT").length;
   const dumpBody = sectionBody(sections, "DUMP")[0] ?? "";
   const dumpSummary = dumpBody.startsWith("path=") ? "ok" : dumpBody || "unknown";
+  const header = language === "python" ? "## [PYREPL]" : "## [LUAREPL]";
   return [
-    "## [LUAREPL]",
+    header,
     envLine,
     `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · CONTEXT: ${contextLines} ln · DUMP: ${dumpSummary}`,
     "_ctrl+o to expand — full envelope preserved in model context_",

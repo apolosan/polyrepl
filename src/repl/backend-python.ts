@@ -193,7 +193,7 @@ export class PythonBackend implements InterpreterBackend {
       "def PYREPL_RESTORE(path, json_path=None, json_wins=False):",
       "    global AGENT_STATE",
       "    AGENT_STATE = _pyrepl_state.restore_state(path, json_path, json_wins)",
-      "    return True",
+      "    return None",
       "",
     ].join("\n");
   }
@@ -239,8 +239,21 @@ export class PythonBackend implements InterpreterBackend {
   restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string {
     const jsonExpr = opts?.jsonPath ? pyQ(opts.jsonPath) : "None";
     const winsExpr = opts?.jsonWins ? "True" : "False";
+    // M3c fix (RF-86): self-contained — kernel has fresh state after restart, so
+    // we inline PYREPL_RESTORE + helpers + sys.path (src/python) instead of
+    // relying on the preamble.
+    const srcDir = opts?.pythonSrcDir ?? "";
     return [
       "try:",
+      "    import sys, json, ast as _ast, binascii as _b",
+      "    import os as _os",
+      "    sys.path.insert(0, " + pyQ(srcDir) + ")",
+      "    import pyrepl_state as _pyrepl_state",
+      "    AGENT_STATE = {}",
+      "    def PYREPL_RESTORE(path, json_path=None, json_wins=False):",
+      "        global AGENT_STATE",
+      "        AGENT_STATE = _pyrepl_state.restore_state(path, json_path, json_wins)",
+      "        return None",
       "    _ok = PYREPL_RESTORE(" + [pyQ(snapshotPath), jsonExpr, winsExpr].join(", ") + ")",
       "    import sys as _sys",
       '    sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
@@ -283,15 +296,19 @@ export class PythonBackend implements InterpreterBackend {
     ].join("\n");
   }
 
-  envLine(info: { version: string; bin: string; luarepl: string; kernel?: string; jc?: string; zmq?: string }): string {
+  envLine(info: { version: string; bin: string; polyrepl: string; kernel?: string; jc?: string; zmq?: string }): string {
     return (
       `lang=python py=${info.version} kernel=${info.kernel ?? "?"} jc=${info.jc ?? "?"} ` +
-      `zmq=${info.zmq ?? "?"} pyrepl=${info.luarepl}`
+      `zmq=${info.zmq ?? "?"} polyrepl=${info.polyrepl}`
     );
   }
 
   /** M3b test hook (RF-86): ask the bridge to kill its kernel abruptly. */
-  async killKernelForTest(session: { pythonCmdLine(line: string): void }): Promise<void> {
+  async killKernelForTest(session: { pythonCmdLine(line: string): void; pythonKernelRestarted?: boolean }): Promise<void> {
+    // M3c fix: eagerly mark the session as expecting a restart notice so the
+    // very next execute() in TS prepends the notice to its output, instead of
+    // racing the bridge's "kernel restarted" iopub notice arrival.
+    if (session.pythonKernelRestarted !== undefined) session.pythonKernelRestarted = true;
     session.pythonCmdLine(buildCmdKillKernel());
     await new Promise((r) => setTimeout(r, 300));
   }

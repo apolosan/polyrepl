@@ -199,3 +199,32 @@ describe("prompt builders", () => {
     expect(p).toContain("OLD-GEN");
   });
 });
+
+
+// RF-94: language-aware [CONTEXT] specific prompt (buildSpecificPrompt)
+describe("RF-94: buildSpecificPrompt — language-aware INPUT label + fence", () => {
+  const action = {
+    input: "print('hello')",
+    output: "hello\n",
+    ok: true,
+    durationMs: 3,
+  };
+
+  it("RF-94: language='python' -> prompt says 'INPUT (Python script' (NOT 'Lua script')", () => {
+    const p = buildSpecificPrompt(action, "python");
+    expect(p).toContain("INPUT (Python script");
+    expect(p).not.toContain("INPUT (Lua script");
+  });
+
+  it("RF-94: language='python' -> SCRIPT fence is ```python", () => {
+    const p = buildSpecificPrompt(action, "python");
+    expect(p).toContain("\x60\x60\x60python");
+    expect(p).not.toContain("\x60\x60\x60lua\n");
+  });
+
+  it("RF-94: language='lua' (default) -> prompt says 'INPUT (Lua script' + ```lua fence", () => {
+    const p = buildSpecificPrompt(action, "lua");
+    expect(p).toContain("INPUT (Lua script");
+    expect(p).toContain("\x60\x60\x60lua");
+  });
+});

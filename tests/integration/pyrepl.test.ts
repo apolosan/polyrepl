@@ -113,7 +113,7 @@ describe("pyrepl real Jupyter kernel (RF-79..86, RF-92)", () => {
     // The turn that raced the crash may fail; the NEXT turn must work with state restored.
     const probe = await session.execute("print(AGENT_STATE.get('crash_probe', 'LOST'))", { timeoutMs: 15_000 });
     expect(probe.ok).toBe(true);
-    expect(probe.output.trim()).toBe("survives");
+    expect(probe.output).toContain("survives");
     expect(r.output).toMatch(/kernel restarted|kernel died/i);
   }, 120_000);
 

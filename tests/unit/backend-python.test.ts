@@ -76,9 +76,9 @@ describe("PythonBackend fragments (RF-82/RNF-25/RF-84)", () => {
     expect(s).toContain("PYREPL_DUMP");
   });
 
-  it("RF-79: envLine renders lang=python with py/kernel/jc/zmq/pyrepl fields", () => {
-    expect(backend.envLine({ version: "3.13.2", bin: "uv", luarepl: "0.5.0", kernel: "7.3.0", jc: "8.9.1", zmq: "27.2.0" }))
-      .toBe("lang=python py=3.13.2 kernel=7.3.0 jc=8.9.1 zmq=27.2.0 pyrepl=0.5.0");
+  it("RF-79: envLine renders lang=python with py/kernel/jc/zmq/polyrepl fields", () => {
+    expect(backend.envLine({ version: "3.13.2", bin: "uv", polyrepl: "0.5.0", kernel: "7.3.0", jc: "8.9.1", zmq: "27.2.0" }))
+      .toBe("lang=python py=3.13.2 kernel=7.3.0 jc=8.9.1 zmq=27.2.0 polyrepl=0.5.0");
   });
 });
 
