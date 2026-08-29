@@ -16,6 +16,8 @@
 // Design patterns: Strategy (llmQuery injected) + Fallback (notice-only
 // degradation, no substitute content) — design-patterns MCP 2026-08-28
 // (fallback-pattern / fault-tolerance).
+import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
+
 export interface ReflectionInput {
   /** The Lua script that was executed. */
   input: string;
@@ -102,9 +104,10 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python")
     "",
     "RULES",
     "- Every question, score and statement MUST be spontaneous and grounded in the evidence above; generic boilerplate is forbidden.",
-    "- Cover these axes IN THE EXACT CANONICAL ORDER, only where relevant to the evidence: what, why, where, when, who, how, how_much, simplify, prohibition, reinforcement.",
+    "- Cover these axes IN THE EXACT CANONICAL ORDER, only where relevant to the evidence: what, who, when, where, why, how, how_much, simplify, prohibition, reinforcement.",
     "- Each axis appears at most once per turn (no duplicates of [what], [why], etc.); if an axis has no evidence to report, OMIT it rather than repeat it.",
     '- Format: one finding per line, numbered and axis-tagged: "N. [axis] text". The reinforcement line carries "[score: ±N]".',
+    "- [reinforcement] is MANDATORY: it MUST be the LAST finding and MUST carry [score: ±N] (integer -10..+10). Never omit it.",
     "- [prohibition] focus: question whether any action in the SCRIPT violates a principle of an invoked skill or of the global AGENTS.md directive; when no skill or directive principle applies, examine context violations (state, memory, files) or deviations from the user's most recent request instead.",
     "- At most 12 findings. American English only. No preamble, no closing remarks.",
   ].join("\n");
@@ -122,8 +125,13 @@ export async function generateReflection(
   }
   try {
     const raw = (await llmQuery(buildReflectionPrompt(inp, language))).trim();
+    // RF-172/RF-173/RF-174: deterministic normalization of the sub-LLM body —
+    // canonical 5W2H order, at-most-once axes, mandatory scored [reinforcement].
+    const normalized = normalizeReflectionAnalysis(raw);
     const analysis =
-      raw.length <= ANALYSIS_CAP ? raw : raw.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]";
+      normalized.length <= ANALYSIS_CAP
+        ? normalized
+        : normalized.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]";
     return { ok: inp.ok, actionSummary, analysis, llmUsed: true };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);

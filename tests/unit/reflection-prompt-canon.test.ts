@@ -14,8 +14,9 @@
 //   "[REFLECTION] out of order and repeating" complaint was therefore
 //   root-caused to the generator layer, not the parser.
 //
-//   The CANONICAL order (RF-170.canon, AGENTS.md section 10) is:
-//     [what] [why] [where] [when] [who] [how] [how_much]
+//   The CANONICAL order (RF-172 — user decision 2026-08-29, supersedes the
+//   RF-170.canon axis order) is the 5W2H sequence:
+//     [what] [who] [when] [where] [why] [how] [how_much]
 //     [simplify] [prohibition] [reinforcement]
 //
 // These tests pin the generator by capturing the prompt the sub-LLM would
@@ -40,10 +41,10 @@ const SAMPLE_INPUT: ReflectionInput = {
 // The canonical axis sequence per RF-170.canon + AGENTS.md section 10.
 const CANONICAL_AXES = [
   "what",
-  "why",
-  "where",
-  "when",
   "who",
+  "when",
+  "where",
+  "why",
   "how",
   "how_much",
   "simplify",

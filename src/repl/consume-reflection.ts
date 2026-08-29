@@ -4,8 +4,9 @@
 // NextActionPlan that maximizes the next [reinforcement] score.
 //
 // Policy (RF-170, AGENTS.md section 10):
-//   1. Read ALL canonical subsections of [REFLECTION] in the strict order:
-//        [what] [why] [where] [when] [who] [how] [how_much]
+//   1. Read ALL canonical subsections of [REFLECTION] in the strict 5W2H
+//      order (RF-172, supersedes the RF-170.canon axis order):
+//        [what] [who] [when] [where] [why] [how] [how_much]
 //        [simplify] [prohibition] [reinforcement]
 //   2. Each subsection MUST appear at most once (RF-170.unique); a repeat
 //      of the same marker is dropped (first occurrence wins; parser does
@@ -29,8 +30,8 @@ export type RiskLevel = "minimal" | "low" | "moderate" | "high";
 
 /**
  * Canonical subsection keys, in the order they must appear in
- * `consideredSubsections` and in the [REFLECTION] envelope (RF-170.canon,
- * AGENTS.md section 10).
+ * `consideredSubsections` and in the [REFLECTION] envelope (RF-172,
+ * superseding the RF-170.canon axis order).
  *
  * The array is `as const` so each element keeps its literal type and the
  * derived `SubsectionKey` union is closed. The parser is required to honor
@@ -39,10 +40,10 @@ export type RiskLevel = "minimal" | "low" | "moderate" | "high";
  */
 export const CANONICAL_SUBSECTIONS = [
   "what",
-  "why",
-  "where",
-  "when",
   "who",
+  "when",
+  "where",
+  "why",
   "how",
   "how_much",
   "simplify",

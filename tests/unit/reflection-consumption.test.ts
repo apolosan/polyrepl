@@ -4,9 +4,10 @@
 // subsections and specifically attends to [reinforcement] as the optimization
 // target. Score scale: -10..+10. Next action aims to push score toward +10.
 //
-// Canonical sub-section order (RF-170.canon, AGENTS.md section 10):
-//   1. [what]      2. [why]      3. [where]    4. [when]
-//   5. [who]       6. [how]      7. [how_much] 8. [simplify]
+// Canonical sub-section order (RF-172 — user decision 2026-08-29, supersedes
+// the RF-170.canon axis order):
+//   1. [what]      2. [who]      3. [when]     4. [where]
+//   5. [why]       6. [how]      7. [how_much] 8. [simplify]
 //   9. [prohibition] 10. [reinforcement]
 //
 // Uniqueness invariant (RF-170.unique): every subsection MUST appear at most
@@ -56,10 +57,10 @@ function makeReflection(opts: {
     );
   }
   for (const w of opts.what ?? []) lines.push("2. [what] " + w);
-  for (const w of opts.why ?? []) lines.push("3. [why] " + w);
-  for (const w of opts.where ?? []) lines.push("4. [where] " + w);
-  for (const w of opts.when ?? []) lines.push("5. [when] " + w);
-  for (const w of opts.who ?? []) lines.push("6. [who] " + w);
+  for (const w of opts.who ?? []) lines.push("3. [who] " + w);
+  for (const w of opts.when ?? []) lines.push("4. [when] " + w);
+  for (const w of opts.where ?? []) lines.push("5. [where] " + w);
+  for (const w of opts.why ?? []) lines.push("6. [why] " + w);
   for (const w of opts.how ?? []) lines.push("7. [how] " + w);
   for (const w of opts.howMuch ?? []) lines.push("8. [how_much] " + w);
   for (const s of opts.simplify ?? []) lines.push("9. [simplify] " + s);
@@ -274,10 +275,10 @@ describe("RF-170: agent consumes [REFLECTION] prose and maximizes [reinforcement
 describe("RF-170.canon: [REFLECTION] sub-sections follow the canonical order", () => {
   const CANONICAL_ORDER = [
     "what",
-    "why",
-    "where",
-    "when",
     "who",
+    "when",
+    "where",
+    "why",
     "how",
     "how_much",
     "simplify",
