@@ -212,9 +212,11 @@ export class PythonBackend implements InterpreterBackend {
     return [
       "try:",
       "    import framework as _framework",
-      "    helpers = _framework",
+      "    # RF-203: bind the attribute namespace Facade (helpers.fs.read_file works",
+      "    # from the FIRST turn) — never the bare registry module (catalog/register only).",
+      "    helpers = _framework.helpers",
       "except Exception:",
-      "    helpers = None  # M3c lands the python helper packs",
+      "    helpers = None  # helpers unavailable — [HELPERS] section reports degradation",
     ].join("\n");
   }
 

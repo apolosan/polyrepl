@@ -1,19 +1,30 @@
-"""pyrepl state serializer (RF-82, RF-93/94, RNF-24, plan 3.4).
+"""pyrepl state serializer (RF-82, RF-93/94, RNF-24, plan 3.4, RF-200).
 
 Python AGENT_STATE survives across turns through two files:
-  * native: .agent/snapshots/agent_state.py   -- "AGENT_STATE = <repr>" round-trip
-  * canonical JSON exchange: agent_state.json  -- shared with the Lua mode (M3b2)
+  * native: .agent/snapshots/agent_state.py      -- "AGENT_STATE = <repr>" round-trip
+  * canonical JSON exchange: agent_state.json   -- zstd-compressed JSON (RF-200, transparent)
 
 Safety (RNF-24): NO pickle, NO eval. Restore uses ast.literal_eval, which
 REJECTS hostile grammars by construction; the whitelist keeps only JSON-shaped
 values (str/int/float/bool/None/list/dict) and caps depth at 32.
+
+Compression (RF-200): zstd at level 22 (highest practical ratio with CRC32
+integrity, lossless roundtrip via decompress()). The cross-REPL JSON file is
+written as a binary blob prefixed with the zstd magic 0x28b52ffd. Restore
+auto-detects zstd vs legacy raw JSON and falls back gracefully (fail-safe).
 """
 
 import ast
 import json
 import os
 
+import zstandard as zstd
+
 MAX_DEPTH = 32
+
+# RF-200: zstd level 22 (max practical) for highest compression ratio.
+_ZSTD_LEVEL = 22
+_ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
 def whitelist(value, depth=0):
@@ -33,7 +44,7 @@ def whitelist(value, depth=0):
         return out
     if isinstance(value, (list, tuple)):
         return [whitelist(item, depth + 1) for item in value]
-    return None  # functions, sets, bytes, modules, user objects
+    return None
 
 
 def _chmod_600(path):
@@ -41,6 +52,28 @@ def _chmod_600(path):
         os.chmod(path, 0o600)
     except OSError:
         pass
+
+
+# RF-200: transparent zstd compression for the canonical JSON exchange.
+def compress(data):
+    """Compress bytes with zstd (RF-200); lossless roundtrip via decompress()."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("compress requires bytes, got " + type(data).__name__)
+    return zstd.ZstdCompressor(level=_ZSTD_LEVEL).compress(bytes(data))
+
+
+def decompress(data):
+    """Decompress bytes previously produced by compress() (RF-200)."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("decompress requires bytes, got " + type(data).__name__)
+    try:
+        return zstd.ZstdDecompressor().decompress(bytes(data))
+    except zstd.ZstdError as e:
+        raise ValueError("zstd decompression failed: " + str(e)) from e
+
+
+def _looks_like_zstd(data):
+    return isinstance(data, (bytes, bytearray)) and len(data) >= 4 and bytes(data[:4]) == _ZSTD_MAGIC
 
 
 def dump_state(path, state):
@@ -53,20 +86,28 @@ def dump_state(path, state):
 
 
 def dump_state_json(path, state):
-    """Write the canonical JSON exchange file (RF-93)."""
+    """Write the canonical JSON exchange file (RF-93) compressed with zstd (RF-200).
+
+    The on-disk content is binary zstd-compressed JSON (magic 0x28b52ffd). The
+    path extension is cosmetic. Restore is transparent via restore_state().
+    """
     cleaned = whitelist(state) or {}
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(cleaned, handle, ensure_ascii=False)
+    raw = json.dumps(cleaned, ensure_ascii=False).encode("utf-8")
+    compressed = compress(raw)
+    with open(path, "wb") as handle:
+        handle.write(compressed)
     _chmod_600(path)
-    return 0
+    return len(compressed)
 
 
 def restore_state(path, json_path=None, json_wins=False):
-    """Restore native first, then merge the canonical JSON (RF-94).
+    """Restore native first, then merge the canonical JSON (RF-94, RF-200).
 
-    native snapshot wins same-key conflicts unless json_wins (json.mtime >
-    native.mtime, computed host-side). A corrupt JSON file is skipped so the
-    native state survives (fail-safe, RNF-24).
+    The JSON file (if present) is auto-detected:
+      * zstd-compressed (RF-200) -> decompress and parse
+      * legacy raw JSON -> parse directly
+    A corrupt or unrecognized file is skipped (fail-safe) so the native state
+    survives (RNF-24).
     """
     if not os.path.exists(path):
         state = {}
@@ -74,26 +115,27 @@ def restore_state(path, json_path=None, json_wins=False):
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         rhs = source.split("=", 1)[1].strip() if "=" in source else source
-        parsed = ast.literal_eval(rhs)  # never eval()
+        parsed = ast.literal_eval(rhs)
         if not isinstance(parsed, dict):
             raise ValueError("AGENT_STATE root must be a dict")
         state = whitelist(parsed) or {}
     if json_path and os.path.exists(json_path):
         try:
-            with open(json_path, "r", encoding="utf-8") as handle:
-                merged = json.load(handle)
+            with open(json_path, "rb") as handle:
+                blob = handle.read()
+            if _looks_like_zstd(blob):
+                blob = decompress(blob)
+            merged = json.loads(blob.decode("utf-8"))
             if isinstance(merged, dict):
                 merged = whitelist(merged) or {}
                 for key, value in merged.items():
                     if key not in state or json_wins:
                         state[key] = value
         except Exception:
-            pass  # corrupt/exotic JSON: native state survives
+            pass
     return state
 
-# ---------------------------------------------------------------------------
-# CLI self-check (unit tests spawn `python3 pyrepl_state.py --selfcheck <file>`)
-# ---------------------------------------------------------------------------
+
 if __name__ == "__main__":
     import sys
 
@@ -103,9 +145,18 @@ if __name__ == "__main__":
 
         tmp = tempfile.mkdtemp()
         native = os.path.join(tmp, "agent_state.py")
+        js = os.path.join(tmp, "agent_state.json")
         dumped = dump_state(native, {"a": 1, "fn": lambda: None, "deep": [[[1]]]})
         assert dumped == 3
         restored = restore_state(native)
-        assert restored == {'a': 1, 'deep': [[[1]]]}
+        assert restored == {"a": 1, "deep": [[[1]]]}
+        # RF-200: zstd-compressed JSON roundtrip + factor
+        big = "x" * 10000
+        dump_state_json(js, {"a": 1, "b": [1, 2, 3], "long": big})
+        merged = restore_state(native, json_path=js)
+        assert merged == {"a": 1, "b": [1, 2, 3], "long": big}, merged
+        with open(js, "rb") as f:
+            blob = f.read()
+        assert len(blob) < 2000, ("compression failed", len(blob))
+        assert _looks_like_zstd(blob), "file should start with zstd magic"
         print("selfcheck ok")
-

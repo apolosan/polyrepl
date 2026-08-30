@@ -25,7 +25,7 @@ const PROMPT_SCRIPT_CAP = 4000;
 const PROMPT_OUTPUT_CAP = 4000;
 
 export interface ActionEvidence {
-  /** The Lua script that was executed ([INPUT]). */
+  /** The script that was executed ([INPUT]) — Lua or Python per active mode. */
   input: string;
   /** The captured output ([OUTPUT]). */
   output: string;
@@ -89,7 +89,7 @@ export function buildSpecificPrompt(
   const scriptLabel = language === "python" ? "Python script" : "Lua script";
   const fenceOpen = "```" + language;
   return [
-    "You are the session-context narrator for an AI coding agent driving a Lua REPL.",
+    `You are the session-context narrator for an AI coding agent driving a ${language === "python" ? "Python" : "Lua"} REPL.`,
     "Analyze the single ACTION below and explain, in plain user-facing language,",
     "what the agent is actually DOING (intent + effect), so a non-technical",
     "requester following the session understands it.",
@@ -118,9 +118,14 @@ export function buildSpecificPrompt(
 }
 
 /** Build the GENERAL-merge prompt: new specific + previous general -> new general. */
-export function buildGeneralPrompt(specific: string, previousGeneral: string): string {
+export function buildGeneralPrompt(
+  specific: string,
+  previousGeneral: string,
+  /** RF-204: language hint — the narrator framing must match the active backend. */
+  language: "lua" | "python" = "lua",
+): string {
   return [
-    "You are the session-context narrator for an AI coding agent driving a Lua REPL.",
+    `You are the session-context narrator for an AI coding agent driving a ${language === "python" ? "Python" : "Lua"} REPL.`,
     "Merge the NEW SPECIFIC CONTEXT (latest action) into the PREVIOUS GENERAL",
     "CONTEXT, producing a NEW general context: a coherent running narrative of",
     "what the agent has been doing across the session, in plain user-facing",
@@ -181,7 +186,7 @@ export async function generateContext(
   let notice: string | undefined;
   if (prev) {
     try {
-      general = capContext((await llmQuery(buildGeneralPrompt(specific, prev.general))).trim());
+      general = capContext((await llmQuery(buildGeneralPrompt(specific, prev.general, language))).trim());
       merged = true;
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

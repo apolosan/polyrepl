@@ -3,3 +3,4 @@
 ipykernel>=6.29
 jupyter_client>=8.6
 pyzmq>=26.0
+zstandard>=0.23.0  # RF-200: zstd compression for pyrepl_state.dump_state_json

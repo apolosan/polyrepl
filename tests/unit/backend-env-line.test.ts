@@ -1,6 +1,7 @@
 // RF-96: backend envLine() must emit "polyrepl=<version>" — NOT "luarepl=" or "pyrepl=".
 // The interface field is renamed from `luarepl:` to `polyrepl:` (single canonical key).
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { LuaBackend } from "../../src/repl/backend-lua.js";
 import { PythonBackend } from "../../src/repl/backend-python.js";
 import { getPolyreplVersion } from "../../src/version.js";
@@ -32,8 +33,11 @@ describe("RF-96: backend envLine key is the canonical 'polyrepl'", () => {
     expect(line).not.toMatch(/\bpyrepl=/);
   });
 
-  it("RF-96: envLine version comes from package.json (0.7.0 today; tested via getter)", () => {
+  it("RF-96: envLine version comes from package.json (tested via getter, never a hardcoded literal)", () => {
     const v = getPolyreplVersion();
-    expect(v).toBe("0.7.0");
+    // Dynamic by design: the assertion reads package.json so a version bump
+    // (e.g. 0.7.0 -> 0.7.1) never breaks this test again.
+    const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
+    expect(v).toBe(pkg.version);
   });
 });

@@ -109,9 +109,12 @@ describe("random pack (RF-57..RF-58)", () => {
       `local t = {1,2,3,4,5}\n` +
       `local s = random.shuffle(t)\n` +
       `local sum = 0 for _, v in ipairs(s) do sum = sum + v end\n` +
-      `local w = random.weighted_pick({'a','b'}, {1, 99})\n` +
+      `local wins = 0 for i = 1, 200 do if random.weighted_pick({'a','b'}, {1, 99}) == 'b' then wins = wins + 1 end end\n` +
       `local sub = random.subset({1,2,3,4,5,6,7,8}, 3)\n` +
-      `return tostring(sum == 15), tostring(w == 'b'), tostring(#sub == 3)`,
+      // Dominance is asserted STATISTICALLY (majority of 200 draws, threshold 150):
+      // a single draw flakes 1% of the time; a weight-ignoring implementation
+      // (~50% picks of 'b') fails wins > 150 with probability ~1.
+      `return tostring(sum == 15), tostring(wins > 150), tostring(#sub == 3)`,
     );
     expect(r.ok && r.returns).toEqual(["true", "true", "true"]);
   });

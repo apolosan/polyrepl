@@ -1,10 +1,12 @@
 // Entry of the polyrepl extension.
 //
 // RF-99: ONE tool (`polyrepl`) replaces the previous separate `luarepl` and `pyrepl`
-// tools. The tool auto-detects the language of each script invocation and routes
-// to the correct backend (Lua interpreter or Jupyter Python kernel) transparently.
-// The /polyrepl command remains the meta-switcher for default language + builtin
-// toggles (RF-100..RF-122, RF-140).
+// tools. Routing is STATE-BASED (no content detection): the persisted hint written
+// ONLY by `/polyrepl <lang> on|off` decides the backend (Lua interpreter or Jupyter
+// Python kernel), with an explicit per-call `language` as a one-shot, never-persisted
+// override (RF-184) and Python as the no-hint default (RF-140). The /polyrepl command
+// remains the meta-switcher for the language mode + builtin toggles
+// (RF-100..RF-122, RF-140, RF-184..RF-187).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {

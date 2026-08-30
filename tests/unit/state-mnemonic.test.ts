@@ -82,14 +82,34 @@ describe("RF-100: state.validate_key enforces mnemonic convention", () => {
     expect((r as any).returns).toEqual(["true", "true"]);
   });
 
-  it("RF-100: overly long keys fail", async () => {
+  it("RF-201: validate_key accepts keys longer than the legacy 48-char cap", async () => {
     const r = await run(`
-      local long = string.rep("a", 50)
+      local long = "rf201_compression_precheck_descriptive_words_extended"
       local v = state.validate_key({ key = long })
-      return tostring(v.valid == false and v.reason:find("long") ~= nil)
+      return tostring(v.valid == true), tostring(#long)
     `);
     expect(r.ok).toBe(true);
-    expect((r as any).returns).toEqual(["true"]);
+    expect((r as any).returns).toEqual(["true", "53"]);
+  });
+
+  it("RF-201: validate_key accepts very long keys (no upper cap, RF-201)", async () => {
+    const r = await run(`
+      local long = "rf201_max_length_compression_precheck_payload_extended_with_very_descriptive_descriptor_words"
+      local v = state.validate_key({ key = long })
+      return tostring(v.valid == true), tostring(#long)
+    `);
+    expect(r.ok).toBe(true);
+    expect((r as any).returns).toEqual(["true", "93"]);
+  });
+
+  it("RF-201: set_smart writes a 93-char mnemonic key (cap removed)", async () => {
+    const r = await run(`
+      local long = "rf201_max_length_compression_precheck_payload_extended_with_very_descriptive_descriptor_words"
+      local ok, err = state.set_smart({ path = long, value = { x = 1 } })
+      return tostring(ok == true and err == nil), tostring(AGENT_STATE[long] ~= nil)
+    `);
+    expect(r.ok).toBe(true);
+    expect((r as any).returns).toEqual(["true", "true"]);
   });
 });
 

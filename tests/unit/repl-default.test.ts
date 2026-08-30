@@ -35,7 +35,21 @@ function setCalls(pi: ReturnType<typeof makePi>): string[][] {
   return (pi.setActiveTools as unknown as Mock).mock.calls.map((c: unknown[]) => c[0] as string[]);
 }
 
-describe("ensureDefaultRepl (RF-140 + RF-99)", () => {
+describe("ensureDefaultRepl (RF-140 + RF-99 + RF-186)", () => {
+  // RF-186: the no-op branch reads the persisted hint via recallLanguage(cwd) —
+  // run inside a tmpDir so tests never touch the real repo state file.
+  let tmpDir: string;
+  let originalCwd: string;
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-rf140-"));
+    originalCwd = process.cwd();
+    process.chdir(tmpDir);
+  });
+  afterEach(() => {
+    process.chdir(originalCwd);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
   it("RF-140: DEFAULT_REPL constant is 'python'", () => {
     expect(DEFAULT_REPL).toBe("python");
   });

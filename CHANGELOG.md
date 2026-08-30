@@ -4,6 +4,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Se
 
 ## [Unreleased]
 
+
+### Fixed (PATCH)
+
+- **RF-202 — `[INPUT]` fence language follows the active backend**: Python turns now render a ```` ```python ```` fence (previously hardcoded ```` ```lua ```` — the envelope lied about the backend, which users read as "polyrepl invokes the Lua REPL even with `/polyrepl lua off`"; routing itself was already correct since RF-184).
+- **RF-203 — Python helpers as an attribute namespace from the FIRST turn**: `framework.py` gains a `HelpersNamespace` Facade exposing every eagerly-loaded pack as an attribute (`helpers.fs.read_file(...)`, `helpers.sh.run(...)`, …) plus discovery (`helpers.list()`, `helpers.help('<pack>.<fn>')`, `helpers.search('<kw>')`, `helpers.catalog()`). The kernel preamble now binds `helpers` to this namespace instead of the bare registry module (previously `helpers.fs.*` died with `AttributeError: module 'framework' has no attribute 'fs'` on the very first call).
+- **RF-204 — language-aware sub-LLM prompts**: the reflection analyst and the context narrator (specific + general-merge) prompts now say "Python REPL" on Python turns instead of the hardcoded "Lua REPL"; `buildGeneralPrompt` gained a `language` parameter threaded by `generateContext`.
+
+
 ## [0.7.0] - 2026-08-30
 
 ### Added (MINOR)

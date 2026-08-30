@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
+import { recallLanguage } from "../../src/tools/polyrepl.js";
 
 // RF-1xx: /polyrepl meta-command — four subdomains (lua/python/extension/builtin)
 // with on/off aliases and auto-exclusive REPL switching.
@@ -25,6 +29,20 @@ function makeFakePi(opts?: { active?: string[] }) {
     notify: vi.fn(),
   };
 }
+
+// RF-185 tests write the persisted hint — keep them away from the real repo
+// .agent/polyrepl-state.json by running every test in this file from a tmpDir.
+let tmpDir: string;
+let originalCwd: string;
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-cmd-"));
+  originalCwd = process.cwd();
+  process.chdir(tmpDir);
+});
+afterEach(() => {
+  process.chdir(originalCwd);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
 
 function run(pi: ReturnType<typeof makeFakePi>, args?: string) {
   let handler: (args: string | undefined, ctx: unknown) => Promise<void> = async () => {};
@@ -53,17 +71,20 @@ describe("/polyrepl — lua subdomain (RF-100, RF-101, RF-102)", () => {
     expect(pi.setActiveTools.mock.calls.at(-1)![0]).toContain("polyrepl");
   });
 
-  it("RF-101: 'lua deactivate' removes polyrepl from active set", async () => {
+  it("RF-185 (supersedes RF-101): 'lua deactivate' auto-switches to python — polyrepl stays active", async () => {
     const pi = makeFakePi();
     await run(pi, "lua deactivate");
-    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
-    expect(last).not.toContain("polyrepl");
+    // auto-exclusive: off = complement ON; the shared tool is NEVER deactivated.
+    expect(pi.getActiveTools()).toContain("polyrepl");
+    expect(recallLanguage()).toBe("python");
+    expect(pi.notify.mock.calls.at(-1)![0]).toMatch(/python/i);
   });
 
-  it("RF-101: 'lua off' is an alias of 'lua deactivate'", async () => {
+  it("RF-185 (supersedes RF-101): 'lua off' is an alias of 'lua deactivate'", async () => {
     const pi = makeFakePi();
     await run(pi, "lua off");
-    expect(pi.setActiveTools.mock.calls.at(-1)![0]).not.toContain("polyrepl");
+    expect(pi.getActiveTools()).toContain("polyrepl");
+    expect(recallLanguage()).toBe("python");
   });
 
   it("RF-102 (RF-99): 'lua activate' is a no-op when polyrepl is already active", async () => {
@@ -92,17 +113,19 @@ describe("/polyrepl — python subdomain (RF-103, RF-104, RF-105)", () => {
     expect(pi.setActiveTools.mock.calls.at(-1)![0]).toContain("polyrepl");
   });
 
-  it("RF-104: 'python deactivate' removes polyrepl from active set", async () => {
+  it("RF-185 (supersedes RF-104): 'python deactivate' auto-switches to lua — polyrepl stays active", async () => {
     const pi = makeFakePi();
     await run(pi, "python deactivate");
-    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
-    expect(last).not.toContain("polyrepl");
+    expect(pi.getActiveTools()).toContain("polyrepl");
+    expect(recallLanguage()).toBe("lua");
+    expect(pi.notify.mock.calls.at(-1)![0]).toMatch(/lua/i);
   });
 
-  it("RF-104: 'python off' is an alias of 'python deactivate'", async () => {
+  it("RF-185 (supersedes RF-104): 'python off' is an alias of 'python deactivate'", async () => {
     const pi = makeFakePi();
     await run(pi, "python off");
-    expect(pi.setActiveTools.mock.calls.at(-1)![0]).not.toContain("polyrepl");
+    expect(pi.getActiveTools()).toContain("polyrepl");
+    expect(recallLanguage()).toBe("lua");
   });
 
   it("RF-105 (RF-99): 'python activate' is a no-op when polyrepl is already active", async () => {

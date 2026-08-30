@@ -79,7 +79,7 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python")
       ? "none"
       : `added=[${added.join(", ")}] removed=[${removed.join(", ")}]`;
   return [
-    "You are the execution-reflection analyst for one Lua REPL agent turn.",
+    `You are the execution-reflection analyst for one ${language === "python" ? "Python" : "Lua"} REPL agent turn.`,
     "Write the analysis body of the [REFLECTION] section for the turn below.",
     "",
     "TURN EVIDENCE",

@@ -2,8 +2,8 @@
 // Subdomains:
 //   - builtin   activate|on | deactivate|off      (pi built-in tools)
 //   - extension activate|on | deactivate|off      (tools from OTHER extensions/MCP)
-//   - lua       activate|on | deactivate|off      (REPL switching — exclusive with python)
-//   - python    activate|on | deactivate|off      (REPL switching — exclusive with lua)
+//   - lua       activate|on | deactivate|off      (REPL mode switch — auto-exclusive with python)
+//   - python    activate|on | deactivate|off      (REPL mode switch — auto-exclusive with lua)
 // Mirrors builtin-toggle.ts: NO closure state — the mode is always derived
 // from getActiveTools + getAllTools (idempotent and /reload-proof).
 // COMMAND != TOOL `polyrepl` (consolidated since RF-99).
@@ -67,31 +67,32 @@ const USAGE =
   "usage: /polyrepl builtin|extension|lua|python activate|on|deactivate|off (alias: on=activate, off=deactivate)";
 
 const HELP = [
-  "polyrepl — pi coding agent tool manager + REPL switcher",
+  "polyrepl — pi coding agent tool manager + REPL language switcher",
   "",
   "Usage:",
   "  /polyrepl                                  Show this help + deactivate built-ins and extensions",
   "  /polyrepl builtin activate|on              Restore pi built-in tools",
-  "  /polyrepl builtin deactivate|off          Remove built-in tools (extensions + polyrepl tools remain)",
+  "  /polyrepl builtin deactivate|off           Remove built-in tools (extensions + polyrepl tool remain)",
   "  /polyrepl extension activate|on            Restore tools from other extensions/MCP",
-  "  /polyrepl extension deactivate|off        Remove tools from other extensions/MCP (polyrepl tools remain)",
-  "  /polyrepl lua activate|on                  Switch to the Lua REPL (deactivates pyrepl)",
-  "  /polyrepl lua deactivate|off               Switch off the Lua REPL",
-  "  /polyrepl python activate|on               Switch to the Python REPL (deactivates luarepl)",
-  "  /polyrepl python deactivate|off            Switch off the Python REPL",
+  "  /polyrepl extension deactivate|off         Remove tools from other extensions/MCP (polyrepl tool remains)",
+  "  /polyrepl lua activate|on                  Switch the single polyrepl tool to the Lua backend (python auto-off)",
+  "  /polyrepl lua deactivate|off               Switch AWAY from Lua (python auto-on — auto-exclusive)",
+  "  /polyrepl python activate|on               Switch the single polyrepl tool to the Python backend (lua auto-off)",
+  "  /polyrepl python deactivate|off            Switch AWAY from Python (lua auto-on — auto-exclusive)",
   "",
   "Default behaviour (no arguments):",
-  "  Deactivates built-ins + extensions — only the polyrepl tools (luarepl/pyrepl) stay active.",
+  "  Deactivates built-ins + extensions — only the consolidated polyrepl tool stays active.",
   "",
-  "REPL switching is auto-exclusive: activating one REPL removes the other from the active set.",
-  "The polyrepl tools (luarepl, pyrepl) are NEVER affected by the builtin/extension toggles.",
+  "REPL switching is auto-exclusive: exactly ONE language mode is ON at any time.",
+  "There is a single consolidated polyrepl tool; lua/python select which backend it routes to.",
+  "The polyrepl tool itself is NEVER deactivated by language toggles (no REPL lockout).",
 ].join("\n");
 
 /** Registers the /polyrepl command. */
 export function registerPolyreplCommand(api: ExtensionAPI): void {
   api.registerCommand("polyrepl", {
     description:
-      "Controls pi tools and switches between Lua and Python REPLs: '/polyrepl builtin|extension|lua|python activate|on|deactivate|off'. The polyrepl tools (luarepl, pyrepl) are preserved by builtin/extension toggles and are mutually exclusive via lua/python.",
+      "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends: '/polyrepl builtin|extension|lua|python activate|on|deactivate|off'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off).",
     handler: async (args, ctx) => {
       const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
       const notify = (msg: string, level?: string): void => {

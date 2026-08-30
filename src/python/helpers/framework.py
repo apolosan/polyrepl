@@ -61,6 +61,9 @@ def _load_helper(name: str):
     spec.loader.exec_module(mod)
     return mod
 
+# RF-203: loaded pack modules, exposed via the HelpersNamespace Facade below.
+_PACKS: Dict[str, object] = {}
+
 # Auto-register on import (RF-66/67 parity). Each helper is loaded by absolute
 # path; the try/except is a defensive net — failures here abort the import of
 # framework itself (which is what we want: a broken helper must not silently
@@ -84,6 +87,7 @@ for _pack, _names, _attrs in (
 ):
     try:
         _mod = _load_helper(_pack)
+        _PACKS[_pack] = _mod
         for _n in _names:
             if hasattr(_mod, _n):
                 register(_pack, _n, getattr(_mod, _n))
@@ -92,3 +96,67 @@ for _pack, _names, _attrs in (
         # try/except and degrades to helpers=None — we want visibility).
         import sys as _sys
         _sys.stderr.write(f"[framework] auto-register pack {_pack!r} failed: {_e!r}\n")
+
+
+def search(keyword: str) -> List[str]:
+    """Case-insensitive search over pack names, function names and docstring
+    first lines. Returns matching 'pack.name' identifiers (RF-203)."""
+    kw = keyword.lower()
+    hits: List[str] = []
+    for pack in sorted(_REGISTRY):
+        for fn_name in sorted(_REGISTRY[pack]):
+            fn = _REGISTRY[pack][fn_name]
+            doc = (fn.__doc__ or "").strip().splitlines()[0] if fn.__doc__ else ""
+            fq = f"{pack}.{fn_name}"
+            if kw in fq.lower() or kw in doc.lower():
+                hits.append(fq)
+    return hits
+
+
+class HelpersNamespace:
+    """RF-203: attribute Facade over the EAGERLY-loaded helper packs.
+
+    `helpers.fs.read_file(...)` works from the FIRST turn: each pack attribute
+    is the real module loaded by the auto-register loop above, so attribute
+    access never defers an ImportError to first use (lazy loading was the
+    rejected alternative — it would reintroduce the exact first-turn failure
+    this fixes). Discovery mirrors the documented contract:
+    helpers.list(), helpers.help('<pack>.<fn>'), helpers.search('<kw>').
+    """
+
+    def __init__(self, packs) -> None:
+        object.__setattr__(self, "_packs", dict(packs))
+
+    def __getattr__(self, name: str):
+        # Only invoked when normal lookup fails — i.e. for pack names.
+        packs = object.__getattribute__(self, "_packs")
+        try:
+            return packs[name]
+        except KeyError:
+            raise AttributeError(
+                f"helpers has no pack {name!r} — available: {', '.join(sorted(packs))}"
+            ) from None
+
+    def __dir__(self) -> List[str]:
+        return sorted(list(self._packs) + ["list", "help", "search", "catalog"])
+
+    def list(self, pack: str = None) -> List[str]:
+        """List registered helpers as 'pack.name' strings (or one pack's names)."""
+        return list_helpers(pack)
+
+    def help(self, name: str) -> str:
+        """Docstring for '<pack>.<fn>' (e.g. helpers.help('fs.read_file'))."""
+        return globals()["help"](name)
+
+    def catalog(self) -> str:
+        """Full human-readable catalog of every registered helper."""
+        return catalog()
+
+    def search(self, keyword: str) -> List[str]:
+        """Case-insensitive search over names + docstrings (RF-203)."""
+        return search(keyword)
+
+
+# RF-203: the object the kernel preamble binds to `helpers` (backend-python.ts
+# helpersLoadChunk). Packs as attributes + discovery methods in one surface.
+helpers = HelpersNamespace(_PACKS)

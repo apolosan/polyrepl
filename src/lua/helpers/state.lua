@@ -169,9 +169,9 @@ helpers.def("state", "event_stream_day", "Count events.log entries for today (YY
 end)
 
 -- RF-100: intelligent mnemonic key helpers (suggest_key, validate_key, set_smart, keys_detailed)
--- Convention: keys 12-48 chars, snake_case, at least 2 segments, descriptive.
+-- Convention: keys >= 12 chars (no upper cap), snake_case, at least 2 segments, descriptive.
 local MNEMONIC_MIN = 12
-local MNEMONIC_MAX = 48
+-- RF-201: (removed by RF-201) cap removed; keys accept any length >= MNEMONIC_MIN (12).
 local STOPWORDS = {
   a=true, an=true, ["and"]=true, ["or"]=true, of=true, ["for"]=true, ["in"]=true, on=true, with=true, as=true, at=true, by=true, from=true, that=true, ["this"]=true, it=true, its=true, is=true, are=true, be=true, reflects=true, active=true, into=true, via=true, per=true, to=true, tool=true, the=true, reflect=true,
 }
@@ -188,9 +188,7 @@ helpers.def("state", "validate_key", "Validate AGENT_STATE key mnemonic quality 
   if len < MNEMONIC_MIN then
     return { valid = false, reason = "too_short_mnemonic: length " .. len .. " < " .. MNEMONIC_MIN, suggestion = "use state.suggest_key({title='...', prefix='fix', rf='RF-XX'}) to generate 12-48 char snake_case key, e.g. 'fix_rf93_pyrepl_preview_header'" }
   end
-  if len > MNEMONIC_MAX then
-    return { valid = false, reason = "too_long: length " .. len .. " > " .. MNEMONIC_MAX, suggestion = "shorten to 2-4 descriptor words, keep 12-48 chars, e.g. 'fix_rf93_pyrepl_preview_header'" }
-  end
+  -- RF-201: upper-length cap removed; only MNEMONIC_MIN applies.
   if not key:match("^[a-z][a-z0-9_]*$") then
     return { valid = false, reason = "not_snake_case: must be ^[a-z][a-z0-9_]*$", suggestion = "convert to lower snake_case, e.g. 'fix_rf93_pyrepl_preview_header'" }
   end
@@ -276,7 +274,7 @@ helpers.def("state", "suggest_key", "Generate mnemonic snake_case key from title
       end
     end
   end
-  if #key > MNEMONIC_MAX then key = key:sub(1, MNEMONIC_MAX):gsub("_+$", "") end
+  -- RF-201: no upper cap; only pad to MNEMONIC_MIN.
   -- final validate: if still not valid, fallback to prefix_rf + hash-like? just ensure snake_case
   if not key:match("^[a-z][a-z0-9_]*$") then key = "fix_" .. key end
   return key
@@ -302,7 +300,7 @@ helpers.def("state", "set_smart", "Smart set with mnemonic validation (RF-100). 
     local len = #key
     if key == "AGENT_VERSION" then return { valid=true } end
     if len < MNEMONIC_MIN then return { valid=false, reason="too_short_mnemonic", suggestion="use state.suggest_key({title='...', prefix='fix', rf='RF-XX'}) to generate 12-48 char snake_case key, e.g. 'fix_rf93_pyrepl_preview_header' (suggestion)" } end
-    if len > MNEMONIC_MAX then return { valid=false, reason="too_long", suggestion="shorten" } end
+    -- RF-201: cap removed; no upper-length check.
     if not key:match("^[a-z][a-z0-9_]*$") then return { valid=false, reason="not_snake_case", suggestion="convert to lower snake_case (suggestion)" } end
     if key:find("__",1,true) or key:sub(1,1)=="_" or key:sub(-1)=="_" then return { valid=false, reason="invalid_underscore", suggestion="avoid underscores (suggestion)" } end
     local seg=0
@@ -339,7 +337,7 @@ helpers.def("state", "keys_detailed", "List AGENT_STATE keys with mnemonic valid
         local len=#key
         if key=="AGENT_VERSION" then return {valid=true, reason="system_key"} end
         if len < MNEMONIC_MIN then return {valid=false, reason="too_short_mnemonic"} end
-        if len > MNEMONIC_MAX then return {valid=false, reason="too_long"} end
+        -- RF-201: cap removed; no upper-length check.
         if not key:match("^[a-z][a-z0-9_]*$") then return {valid=false, reason="not_snake_case"} end
         if key:find("__",1,true) or key:sub(1,1)=="_" or key:sub(-1)=="_" then return {valid=false, reason="invalid_underscore"} end
         local seg=0

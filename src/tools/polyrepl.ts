@@ -19,6 +19,10 @@
 // was sometimes still invoking `pyrepl` (or vice-versa) because two tools
 // shared an identical contract.
 //
+// RF-184: execute() is READ-ONLY w.r.t. the hint — it never overwrites an
+// existing .agent/polyrepl-state.json (first-run bootstrap excepted). Only
+// `/polyrepl <lang> on|off` (repl-toggle.ts) writes the mode.
+//
 // The chosen language is threaded into result.details.polyreplLanguage so
 // renderResult can use it for the collapsed preview header without any
 // detection or envelope re-parsing.
@@ -106,12 +110,12 @@ export const polyreplTool = {
     "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
     "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
     "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
-    "polyrepl routes by STATE: explicit `language` arg > persisted hint (set by `/polyrepl <lang> on|off`) > DEFAULT_REPL (python). There is no content-based detection — sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
+    "polyrepl routes by STATE: explicit `language` arg (one-shot, never persisted) > persisted hint (set ONLY by `/polyrepl <lang> on|off`) > DEFAULT_REPL (python). There is no content-based detection — sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error. Do NOT pass `language` routinely; omit it so the user's persisted mode decides.",
   ],
   parameters: Type.Object({
     code: Type.String({ description: "Script to execute on the active REPL backend." }),
     language: Type.Optional(Type.Union([Type.Literal("lua"), Type.Literal("python")], {
-      description: "Explicit backend selector. When omitted, the persisted hint decides.",
+      description: "Explicit ONE-SHOT backend selector for THIS call only — never changes the persisted mode (only `/polyrepl <lang> on` does). When omitted, the persisted hint decides.",
     })),
     timeout_ms: Type.Optional(
       Type.Integer({
@@ -143,7 +147,13 @@ export const polyreplTool = {
     //   2. persisted hint             (set by /polyrepl <lang> on)
     //   3. DEFAULT_REPL                (python, per RF-140)
     const language: PolyreplLanguage = explicit ?? (hinted ?? DEFAULT_REPL);
-    rememberLanguage(language, projectRoot);
+    // RF-184: the /polyrepl toggle is the SOLE writer of the persisted hint.
+    // An explicit per-call `language` is a ONE-SHOT override — it MUST NOT
+    // rewrite the hint (regression: one explicit language="lua" call used to
+    // poison .agent/polyrepl-state.json so EVERY later call routed to Lua
+    // despite `/polyrepl python on`). The only write here is the first-run
+    // bootstrap when no hint file exists yet.
+    if (hinted === null) rememberLanguage(language, projectRoot);
     const delegate = language === "lua" ? luareplTool : pyreplTool;
     // Forward to the underlying tool; AbortSignal passes through.
     const delegateResult = (await delegate.execute(
