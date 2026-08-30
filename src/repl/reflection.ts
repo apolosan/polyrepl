@@ -107,6 +107,17 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python")
     "- Cover these axes IN THE EXACT CANONICAL ORDER, only where relevant to the evidence: what, who, when, where, why, how, how_much, simplify, prohibition, reinforcement.",
     "- Each axis appears at most once per turn (no duplicates of [what], [why], etc.); if an axis has no evidence to report, OMIT it rather than repeat it.",
     '- Format: one finding per line, numbered and axis-tagged: "N. [axis] text". The reinforcement line carries "[score: ±N]".',
+    // RF-205: every axis EXCEPT [reinforcement] MUST be rendered as a spontaneous,
+    // legitimate question oriented toward problem-solving — root-cause analysis,
+    // evidence evaluation, gap identification, and regression detection. Questions
+    // end with "?". The question must be self-grounded: cite the actual artifact
+    // (file:line, error text, count, etc.) so the model can act on it.
+    '- RF-205 (question format): for every axis EXCEPT [reinforcement], write the finding as a QUESTION (interrogative form ending in "?"). Orient the question toward problem-solving — root-cause analysis, evidence evaluation, gap identification, or regression detection. Cite concrete artifacts from the turn evidence (file paths, error messages, line counts, byte sizes). Do NOT use declarative phrasing on non-reinforcement axes.',
+    // RF-206: [reinforcement] is the ONLY declarative sub-section; it carries
+    // the [score: ±N] and a brief grounded statement. The declarative form is
+    // mandatory so the [reinforcement] optimization target (RF-160, AGENTS.md
+    // §10) stays machine-parseable.
+    '- RF-206 (declarative exception): [reinforcement] is the ONLY declarative sub-section — all other axes are interrogative. [reinforcement] carries a brief grounded statement PLUS "[score: ±N]" (integer -10..+10). Declarative phrasing is allowed ONLY on the [reinforcement] line.',
     "- [reinforcement] is MANDATORY: it MUST be the LAST finding and MUST carry [score: ±N] (integer -10..+10). Never omit it.",
     "- [prohibition] focus: question whether any action in the SCRIPT violates a principle of an invoked skill or of the global AGENTS.md directive; when no skill or directive principle applies, examine context violations (state, memory, files) or deviations from the user's most recent request instead.",
     "- At most 12 findings. American English only. No preamble, no closing remarks.",

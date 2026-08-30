@@ -26,6 +26,10 @@ import {
   type PreviousContext,
 } from "../repl/context.js";
 import {
+  buildContextRegisterSnippet,
+  deriveContextFromScript,
+} from "../repl/context-store.js";
+import {
   generateSubtasks,
   type Subtask,
   type SubtaskState,
@@ -207,6 +211,32 @@ export const luareplTool = {
       ...(contextResult.notice ? { notice: contextResult.notice } : {})
     });
     const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
+    // RF-207/208/209: register the execution context in AGENT_STATE under a
+    // mnemonic key derived from the action's intent. Match-based update:
+    // a similar existing entry is updated in place (no duplicate). The body
+    // is the executed script (compacted — preview + hash survive; full text
+    // never enters AGENT_STATE). Errors here NEVER break the turn.
+    try {
+      const derived = deriveContextFromScript(params.code, {
+        language: "lua",
+        durationMs,
+      });
+      const regSnippet = buildContextRegisterSnippet(
+        {
+          kind: derived.kind,
+          intent: derived.intent,
+          body: params.code,
+          ...(derived.meta ? { meta: derived.meta } : {}),
+        },
+        { capturedAt: new Date().toISOString() },
+      );
+      await session.execute(regSnippet, { timeoutMs: 5000 });
+    } catch (err) {
+      appendEvent(journalPath, {
+        event: "context_register_failed",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     // RF-160..RF-166: SUBTASKS decomposition pipeline + multi-agent dispatch.
     // The decomposition is anchored to the rolling session [CONTEXT]
     // (context_general) so branches EXTEND the context thread and individuals

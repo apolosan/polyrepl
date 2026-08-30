@@ -173,3 +173,161 @@ def describe(key: str, description: str) -> bool:
 def mnemonic_guidance() -> str:
     """Return convention guidance for mnemonic keys (RF-100 + RF-201)."""
     return "Convention RF-100/201: keys >= 12 chars (no upper cap), lower snake_case, at least 2 segments (e.g. 'fix_rf93_pyrepl_preview_header', 'analysis_session_polyrepl_scope', 'feat_rlm_chunking_overlap'). RF-201 removed the legacy 48-char upper cap so keys may carry maximum descriptive expressiveness. Use state.suggest_key(title, prefix, rf) to generate, state.validate_key(key) to check, state.set_smart(key, value, description) to write validated keys with description, state.keys_detailed() to audit, state.describe(key, description) to attach comprehensive docs. Avoid short keys like 'fix', 'tmp', 'fix_rf93' (too_short_mnemonic); prefer 3+ descriptor words; descriptions have no length cap so attach the full rationale."
+
+# RF-207/208/209: mnemonic context registration helpers
+import hashlib as _hashlib
+
+_CONTEXT_PREVIEW_HEAD = 200
+_CONTEXT_PREVIEW_TAIL = 100
+_CONTEXT_SYSTEM_KEYS = {
+    "AGENT_VERSION",
+    "context",
+    "__key_descriptions",
+    "__polyrepl_last_used_language__",
+    "__polyrepl_tool_active__",
+}
+
+
+def _context_hash_body(body: str) -> str:
+    """SHA-256 hex digest (32 chars) of the body for cross-reference + integrity."""
+    return _hashlib.sha256((body or "").encode("utf-8")).hexdigest()[:32]
+
+
+def _context_topic_tokens(text: str) -> set:
+    import re as _re
+    return {w for w in _re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 3}
+
+
+def _context_topic_overlap(a_text: str, b_text: str) -> float:
+    A = _context_topic_tokens(a_text)
+    B = _context_topic_tokens(b_text)
+    if not A or not B:
+        return 0.0
+    inter = len(A & B)
+    union = len(A) + len(B) - inter
+    return (inter / union) if union else 0.0
+
+
+def _context_compact(payload: dict, rf: str = None) -> dict:
+    """Compact a full payload to its storable form (RF-209)."""
+    body = str(payload.get("body", "") or "")
+    meta_in = dict(payload.get("meta") or {})
+    if rf:
+        meta_in.setdefault("rf", rf)
+    preview = body[:_CONTEXT_PREVIEW_HEAD]
+    preview_tail = body[-_CONTEXT_PREVIEW_TAIL:] if len(body) > _CONTEXT_PREVIEW_HEAD else ""
+    compact = {
+        "kind": payload.get("kind") or "other",
+        "captured_at": payload.get("captured_at") or _now_iso(),
+        "body_hash": _context_hash_body(body),
+        "preview": preview,
+        "preview_tail": preview_tail,
+        "body_length": len(body),
+        "intent": payload.get("intent", "") or "",
+    }
+    if meta_in:
+        compact["meta"] = meta_in
+    return compact
+
+
+def _now_iso() -> str:
+    """ISO-8601 UTC timestamp (no external deps)."""
+    import datetime as _dt
+    return _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def context_register(payload, options=None):
+    """Register a context under a mnemonic key (RF-207/208). Match-based update by topic overlap.
+
+    payload: dict with {kind, intent, body, meta?, rf?, captured_at?}
+    options: dict with {rf?, minOverlap?} (optional)
+
+    Returns (result_dict, None) where result_dict = {key, action, compact}.
+    On failure returns (None, err_string)."""
+    if not isinstance(payload, dict):
+        return None, "payload must be a dict"
+    intent = payload.get("intent")
+    if not isinstance(intent, str) or not intent:
+        return None, "intent is required (string, non-empty)"
+    opts = options or {}
+    rf = opts.get("rf") or payload.get("rf")
+    compact = _context_compact(payload, rf=rf)
+    # Topic-match search (RF-208)
+    state = _store
+    best_key = None
+    best_score = 0.0
+    for k, v in list(state.items()):
+        if k in _CONTEXT_SYSTEM_KEYS:
+            continue
+        if not (isinstance(v, dict) and v.get("body_hash") and v.get("intent")):
+            continue
+        if rf and (not v.get("meta") or v["meta"].get("rf") != rf):
+            continue
+        score = _context_topic_overlap(intent, v["intent"])
+        if score >= 0.4 and score > best_score:
+            best_key, best_score = k, score
+    if best_key:
+        state[best_key] = compact
+        return {"key": best_key, "action": "updated", "compact": compact}, None
+    # Derive a new mnemonic key via suggest_key (same contract as Lua helper).
+    base = suggest_key(title=payload["intent"], rf=rf)
+    final = base
+    suffix = 2
+    while final in _CONTEXT_SYSTEM_KEYS or final in _store:
+        final = base + "_" + str(suffix)
+        suffix += 1
+    state[final] = compact
+    return {"key": final, "action": "created", "compact": compact}, None
+
+
+def context_recover(options=None):
+    """Iterate every registered context (RF-209). Returns list of {key, body_hash, intent, kind, captured_at, meta}."""
+    opts = options or {}
+    topic = opts.get("topic")
+    out = []
+    for k, v in _store.items():
+        if k in _CONTEXT_SYSTEM_KEYS:
+            continue
+        if not (isinstance(v, dict) and v.get("body_hash") and v.get("intent")):
+            continue
+        if topic and _context_topic_overlap(topic, v["intent"]) < 0.4:
+            continue
+        out.append({
+            "key": k,
+            "body_hash": v["body_hash"],
+            "intent": v["intent"],
+            "kind": v["kind"],
+            "captured_at": v["captured_at"],
+            "meta": v.get("meta"),
+        })
+    out.sort(key=lambda x: x["key"])
+    return out
+
+
+def context_keys():
+    """List every context key in AGENT_STATE (sorted, no system keys)."""
+    return [k for k in sorted(_store.keys()) if k not in _CONTEXT_SYSTEM_KEYS and isinstance(_store[k], dict) and _store[k].get("body_hash")]
+
+
+def context_decompress(key, full_body=None):
+    """Decompress a compact context entry. When full_body is provided AND its hash matches, returns the full payload. Without full_body, returns preview-as-body."""
+    compact = _store.get(key)
+    if not isinstance(compact, dict) or not compact.get("body_hash"):
+        return None, "not a context entry: " + str(key)
+    if full_body is not None:
+        if _context_hash_body(full_body) != compact["body_hash"]:
+            return None, "hash mismatch: expected " + compact["body_hash"]
+        body = full_body
+    else:
+        body = compact["preview"]
+        if compact.get("preview_tail"):
+            gap = compact["body_length"] - len(compact["preview"]) - len(compact["preview_tail"])
+            body = compact["preview"] + " ... [+ " + str(gap) + " chars] ... " + compact["preview_tail"]
+    return {
+        "kind": compact["kind"],
+        "captured_at": compact["captured_at"],
+        "intent": compact["intent"],
+        "body": body,
+        "meta": compact.get("meta"),
+    }, None
+

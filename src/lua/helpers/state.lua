@@ -364,3 +364,188 @@ end)
 helpers.def("state", "mnemonic_guidance", "Return convention guidance for mnemonic keys (RF-100).", {}, function()
   return "Convention RF-100: keys 12-48 chars, lower snake_case, at least 2 segments (e.g. 'fix_rf93_pyrepl_preview_header', 'analysis_session_polyrepl_scope', 'feat_rlm_chunking_overlap'). Use state.suggest_key({title, prefix, rf}) to generate, state.validate_key({key}) to check, state.set_smart({path, value}) to write validated keys, state.keys_detailed() to audit, state.describe({key, description}) to attach docs. Avoid short keys like 'fix', 'tmp', 'fix_rf93' (too_short_mnemonic); prefer 3 descriptor words."
 end)
+
+
+-- RF-207/208/209: mnemonic context registration helpers (state.context_register, etc.)
+local CONTEXT_PREVIEW_HEAD = 200
+local CONTEXT_PREVIEW_TAIL = 100
+local CONTEXT_SYSTEM_KEYS = {
+  AGENT_VERSION = true,
+  context = true,
+  ["__key_descriptions"] = true,
+  ["__polyrepl_last_used_language__"] = true,
+  ["__polyrepl_tool_active__"] = true,
+}
+
+-- Pure Lua SHA-256 (reuses the helper pattern from crypto.sha256 when available).
+local function _sha256_hex(s)
+  local crypto = _G.crypto
+  if crypto and type(crypto.sha256) == "function" then
+    local h, err = crypto.sha256(s)
+    if h and not err then return h end
+  end
+  -- Fallback: djb2-like 64-bit-ish rolling hash encoded as 32 hex chars.
+  -- Not cryptographic, but deterministic and good enough for body-hash matching
+  -- when the crypto helper is not available in this Lua process.
+  local function mulmod(a, b)
+    -- Modular multiplication in two halves (avoids Lua 5.4 64-bit integer overflow).
+    local hi = math.floor(a / 2^16)
+    local lo = a % 2^16
+    return ((hi * b) % 2^48 + (lo * b) % 2^48) % 2^48
+  end
+  local hash = 0x811c9dc5 -- FNV offset basis
+  for i = 1, #s do
+    hash = (mulmod(hash, 0x01000193) ~ string.byte(s, i)) % 2^48
+  end
+  local tail = 0xcbf29ce484222325
+  for i = #s, 1, -1 do
+    tail = (mulmod(tail, 0x100000001b3) ~ string.byte(s, i)) % 2^48
+  end
+  return string.format("%012x%012x%08x", hash, tail, #s)
+end
+
+local function _topic_tokens(text)
+  local t = {}
+  for w in tostring(text or ""):lower():gmatch("[a-z0-9]+") do
+    if #w >= 3 then t[w] = true end
+  end
+  return t
+end
+
+local function _topic_overlap(a_text, b_text)
+  local A, B = _topic_tokens(a_text), _topic_tokens(b_text)
+  local nA, nB = 0, 0
+  for _ in pairs(A) do nA = nA + 1 end
+  for _ in pairs(B) do nB = nB + 1 end
+  if nA == 0 or nB == 0 then return 0 end
+  local inter = 0
+  for w in pairs(A) do if B[w] then inter = inter + 1 end end
+  local union = nA + nB - inter
+  return union == 0 and 0 or inter / union
+end
+
+local function _compact_payload(p)
+  local body = tostring(p.body or "")
+  local preview = body:sub(1, CONTEXT_PREVIEW_HEAD)
+  local preview_tail = (#body > CONTEXT_PREVIEW_HEAD) and body:sub(-CONTEXT_PREVIEW_TAIL) or ""
+  local meta = p.meta and HELPERS_IMPL.json_decode(HELPERS_IMPL.json_encode(p.meta)) or nil
+  if p.rf ~= nil and p.rf ~= "" then
+    meta = meta or {}
+    meta.rf = p.rf
+  end
+  local compact = {
+    kind = p.kind or "other",
+    captured_at = p.captured_at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    body_hash = _sha256_hex(body):sub(1, 32),
+    preview = preview,
+    preview_tail = preview_tail,
+    body_length = #body,
+    intent = p.intent or "",
+  }
+  if meta then compact.meta = meta end
+  return compact
+end
+
+helpers.def("state", "context_register", "Register a context under a mnemonic key (RF-207/208). Match-based update by topic overlap. Returns {key, action}.", {
+  { name = "payload", type = "table", required = true, desc = "{kind, intent, body, meta?, rf?, captured_at?}" },
+  { name = "options", type = "table", required = false, desc = "{rf?, minOverlap?}" },
+}, function(a)
+  local p = a.payload or a
+  if type(p) ~= "table" then return nil, "payload must be a table" end
+  if not p.intent or type(p.intent) ~= "string" or #p.intent == 0 then
+    return nil, "intent is required (string, non-empty)"
+  end
+  local compact = _compact_payload(p)
+  local rf = (a.options and a.options.rf) or p.rf
+  -- Topic-match search (RF-208)
+  local best_key, best_score = nil, 0
+  for k, v in pairs(_G.AGENT_STATE or {}) do
+    if not CONTEXT_SYSTEM_KEYS[k] and type(v) == "table" and v.body_hash and v.intent then
+      if not rf or (v.meta and v.meta.rf == rf) then
+        local score = _topic_overlap(p.intent, v.intent)
+        if score >= 0.4 and score > best_score then
+          best_key, best_score = k, score
+        end
+      end
+    end
+  end
+  if best_key then
+    _G.AGENT_STATE[best_key] = compact
+    return { key = best_key, action = "updated" }
+  end
+  -- Derive a mnemonic key (reuse suggest_key)
+  local key = state.suggest_key({ title = p.intent, rf = rf })
+  local final = key
+  local suffix = 2
+  while CONTEXT_SYSTEM_KEYS[final] or (_G.AGENT_STATE and _G.AGENT_STATE[final]) do
+    final = key .. "_" .. tostring(suffix)
+    suffix = suffix + 1
+  end
+  _G.AGENT_STATE = _G.AGENT_STATE or {}
+  _G.AGENT_STATE[final] = compact
+  return { key = final, action = "created" }
+end)
+
+helpers.def("state", "context_recover", "Iterate all registered contexts (RF-209). Returns array of {key, body_hash, intent, kind, captured_at, meta}.", {
+  { name = "options", type = "table", required = false, desc = "{minOverlap?, topic?}" },
+}, function(a)
+  local out = {}
+  local topic = a.options and a.options.topic
+  for k, v in pairs(_G.AGENT_STATE or {}) do
+    if not CONTEXT_SYSTEM_KEYS[k] and type(v) == "table" and v.body_hash and v.intent then
+      if not topic or _topic_overlap(topic, v.intent) >= 0.4 then
+        out[#out + 1] = {
+          key = k,
+          body_hash = v.body_hash,
+          intent = v.intent,
+          kind = v.kind,
+          captured_at = v.captured_at,
+          meta = v.meta,
+        }
+      end
+    end
+  end
+  table.sort(out, function(x, y) return x.key < y.key end)
+  return out
+end)
+
+helpers.def("state", "context_keys", "List every context key in AGENT_STATE (sorted, no system keys). Returns string array.", {}, function()
+  local out = {}
+  for k, v in pairs(_G.AGENT_STATE or {}) do
+    if not CONTEXT_SYSTEM_KEYS[k] and type(v) == "table" and v.body_hash then
+      out[#out + 1] = k
+    end
+  end
+  table.sort(out)
+  return out
+end)
+
+helpers.def("state", "context_decompress", "Decompress a compact context entry. When full_body is provided AND its hash matches, returns the full payload. Without full_body, returns preview-as-body (graceful degradation).", {
+  { name = "key", type = "string", required = true },
+  { name = "full_body", type = "string", required = false, desc = "optional full body to reconstruct" },
+}, function(a)
+  local compact = _G.AGENT_STATE and _G.AGENT_STATE[a.key]
+  if type(compact) ~= "table" or not compact.body_hash then
+    return nil, "not a context entry: " .. tostring(a.key)
+  end
+  local body
+  if a.full_body ~= nil then
+    if _sha256_hex(a.full_body):sub(1, 32) ~= compact.body_hash then
+      return nil, "hash mismatch: expected " .. compact.body_hash
+    end
+    body = a.full_body
+  else
+    body = compact.preview
+    if compact.preview_tail and #compact.preview_tail > 0 then
+      local gap = compact.body_length - #compact.preview - #compact.preview_tail
+      body = compact.preview .. " ... [+ " .. gap .. " chars] ... " .. compact.preview_tail
+    end
+  end
+  return {
+    kind = compact.kind,
+    captured_at = compact.captured_at,
+    intent = compact.intent,
+    body = body,
+    meta = compact.meta,
+  }
+end)
