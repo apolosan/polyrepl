@@ -6,7 +6,7 @@
 // to the complement — the shared tool itself is NEVER deactivated by a language
 // toggle (that would lock out the agent's only action surface, Restriction 1).
 import type { BuiltinToggleApi } from "./builtin-toggle.js";
-import { rememberLanguage, recallLanguage } from "./polyrepl.js";
+import { rememberLanguage, recallLanguage, rememberToolActive, recallToolActive } from "./polyrepl.js";
 
 export type ReplLanguage = "lua" | "python";
 
@@ -119,4 +119,54 @@ export function handleReplSubcommand(
   return action === "on" || action === "activate"
     ? activateRepl(api, lang)
     : deactivateRepl(api, lang);
+}
+
+// ============================================================================
+// RF-189: 5th subdomain of /polyrepl — toggle the polyrepl TOOL itself
+// (not the language) in/out of the active set. Aliases: on↔activate, off↔deactivate.
+// Idempotent. L3 lockout-prevention: when state is "off", src/index.ts:before_agent_start
+// MUST auto-activate builtins + extensions via applyToolActivationGuard.
+// ============================================================================
+
+export function handleToolActivationSubcommand(
+  parts: string[],
+  api: BuiltinToggleApi,
+  projectRoot?: string,
+): ReplToggleResult | null {
+  const action = parts[0];
+  if (action !== "on" && action !== "off" && action !== "activate" && action !== "deactivate") {
+    return null;
+  }
+  const wantActive = action === "on" || action === "activate";
+  const before = api.getActiveTools();
+  const hadTool = before.includes("polyrepl");
+  const persistedActive = recallToolActive(projectRoot);
+  const isActiveNow = hadTool && persistedActive;
+
+  // Idempotency: if state already matches, no-op + notify.
+  if (wantActive && isActiveNow) {
+    return {
+      changed: false,
+      message: "polyrepl tool: already active — no change (idempotent).",
+    };
+  }
+  if (!wantActive && !isActiveNow) {
+    return {
+      changed: false,
+      message: "polyrepl tool: already inactive — no change (idempotent).",
+    };
+  }
+
+  // Apply change.
+  rememberToolActive(wantActive, projectRoot);
+  const next = wantActive
+    ? [...before, "polyrepl"]
+    : before.filter((t) => t !== "polyrepl");
+  api.setActiveTools(next);
+  return {
+    changed: true,
+    message: wantActive
+      ? `polyrepl tool: ACTIVE (re-added to active set; ${next.length} tools active).`
+      : `polyrepl tool: INACTIVE (removed from active set; L3 guard will auto-activate builtins+extensions in before_agent_start). ${next.length} tools active.`,
+  };
 }

@@ -40,6 +40,11 @@ import { luareplTool } from "./luarepl.js";
 import { pyreplTool } from "./pyrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
+// RF-188: static ESM imports — `require()` is undefined in ESM strict mode
+// (the project is `"type": "module"`), so the old lazy require() pattern was
+// a silent no-op under Node (the runtime that hosts the polyrepl extension).
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 // RF-67: one-shot [HELPERS] catalog gate (single shared flag for the
 // consolidated tool — no longer per-backend).
@@ -59,30 +64,81 @@ export type PolyreplLanguage = "lua" | "python";
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
 export function rememberLanguage(language: PolyreplLanguage, projectRoot?: string): void {
   try {
-    // Lazy import: keep this synchronous-looking helper side-effect-free at module init.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fs = require("node:fs") as typeof import("node:fs");
-    const path = require("node:path") as typeof import("node:path");
     const root = projectRoot ?? process.cwd();
     const dir = path.join(root, ".agent");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "polyrepl-state.json"),
       JSON.stringify({ [LAST_USED_KEY]: language }));
-  } catch {
-    // best-effort; do not throw across the tool surface
+  } catch (e) {
+    // RF-188: persistence errors MUST be visible (no silent swallow).
+    // Log and continue — the next recall() will fall back to DEFAULT_REPL.
+    console.warn(`polyrepl: failed to persist language hint "${language}"`, e);
   }
 }
 export function recallLanguage(projectRoot?: string): PolyreplLanguage | null {
   try {
-    const fs = require("node:fs") as typeof import("node:fs");
-    const path = require("node:path") as typeof import("node:path");
     const root = projectRoot ?? process.cwd();
     const p = path.join(root, ".agent", "polyrepl-state.json");
     if (!fs.existsSync(p)) return null;
     const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
     return data[LAST_USED_KEY] === "lua" ? "lua" : data[LAST_USED_KEY] === "python" ? "python" : null;
-  } catch {
+  } catch (e) {
+    // RF-188: read errors MUST be visible (no silent swallow).
+    // Log and return null so the caller falls back to DEFAULT_REPL.
+    console.warn("polyrepl: failed to read language hint", e);
     return null;
+  }
+}
+
+// ============================================================================
+// RF-189: tool activation toggle (5th subdomain of /polyrepl)
+// ============================================================================
+
+/** RF-189: persisted "is the polyrepl tool currently active?" flag. */
+const TOOL_ACTIVE_KEY = "__polyrepl_tool_active__";
+
+/**
+ * RF-189: persist the polyrepl tool active flag.
+ * Writes to `.agent/polyrepl-state.json`, preserving other keys (e.g. the
+ * language hint from `rememberLanguage`). Visible errors (RF-188 contract).
+ */
+export function rememberToolActive(active: boolean, projectRoot?: string): void {
+  try {
+    const root = projectRoot ?? process.cwd();
+    const dir = path.join(root, ".agent");
+    fs.mkdirSync(dir, { recursive: true });
+    const statePath = path.join(dir, "polyrepl-state.json");
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(statePath)) {
+      try {
+        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
+      } catch (parseErr) {
+        // RF-188: surface parse errors so a corrupt state file is visible.
+        console.warn("polyrepl: polyrepl-state.json is corrupt; starting fresh", parseErr);
+      }
+    }
+    existing[TOOL_ACTIVE_KEY] = active;
+    fs.writeFileSync(statePath, JSON.stringify(existing));
+  } catch (e) {
+    console.warn(`polyrepl: failed to persist tool active state "${active}"`, e);
+  }
+}
+
+/**
+ * RF-189: read the persisted tool active flag. Defaults to `true` (active)
+ * when the file is missing, unreadable, or the key is absent — the L3
+ * guard MUST NOT fire by default; activation must be a deliberate toggle.
+ */
+export function recallToolActive(projectRoot?: string): boolean {
+  try {
+    const root = projectRoot ?? process.cwd();
+    const p = path.join(root, ".agent", "polyrepl-state.json");
+    if (!fs.existsSync(p)) return true;
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    return data[TOOL_ACTIVE_KEY] !== false;
+  } catch (e) {
+    console.warn("polyrepl: failed to read tool active state", e);
+    return true;
   }
 }
 

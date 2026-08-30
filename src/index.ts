@@ -10,15 +10,44 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  activateBuiltins,
   deactivateBuiltins,
+  handleExtensionSubcommand,
   registerPolyreplCommand,
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
 import {
   polyreplTool,
+  recallToolActive,
   setHelpersSectionVisible as setPolyreplHelpersVisible,
 } from "./tools/polyrepl.js";
 import { ensureDefaultRepl } from "./tools/repl-toggle.js";
+
+
+// ============================================================================
+// RF-189: L3 lockout-prevention guard. When the polyrepl tool is OFF, this guard
+// auto-activates builtins + extensions so the agent never lands in a zero-tools
+// state. Called from `before_agent_start` after the regular `deactivateBuiltins`.
+// ============================================================================
+
+/**
+ * Minimal API surface that the L3 guard needs: read/write the active tools list
+ * and discover what tools exist. Compatible with the full `ExtensionAPI` (pi
+ * host) AND with the narrower `BuiltinToggleApi` used in unit tests.
+ */
+export interface ToolToggleApi {
+  getActiveTools(): string[];
+  getAllTools(): Array<{ name: string; sourceInfo?: { source?: string } }>;
+  setActiveTools(names: string[]): void;
+}
+
+export function applyToolActivationGuard(api: ToolToggleApi, projectRoot?: string): void {
+  const toolActive = recallToolActive(projectRoot);
+  if (toolActive) return; // polyrepl is ON — RF-12 invariant applies (builtins off)
+  // polyrepl is OFF — auto-activate builtins + extensions so the agent keeps usable action surface.
+  activateBuiltins(api as unknown as Parameters<typeof activateBuiltins>[0]);
+  handleExtensionSubcommand(["extension", "activate"], api as unknown as Parameters<typeof handleExtensionSubcommand>[1]);
+}
 
 export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-99: the single registered tool — see ./tools/polyrepl.ts.
@@ -38,6 +67,9 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // before EVERY agent turn we guarantee the product state.
   pi.on("before_agent_start", async () => {
     deactivateBuiltins(pi);
+    // RF-189 L3: if the polyrepl tool is OFF, re-activate builtins + extensions
+    // so the agent never lands in zero-tools state.
+    applyToolActivationGuard(pi);
   });
 
   // RF-67: /compact and auto-compaction reset the model context — re-arm the

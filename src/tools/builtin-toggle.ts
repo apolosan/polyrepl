@@ -9,7 +9,7 @@
 // COMMAND != TOOL `polyrepl` (consolidated since RF-99).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
-import { handleReplSubcommand } from "./repl-toggle.js";
+import { handleReplSubcommand, handleToolActivationSubcommand } from "./repl-toggle.js";
 
 export interface BuiltinToggleApi {
   getActiveTools(): string[];
@@ -21,6 +21,12 @@ export interface ToggleResult {
   changed: boolean;
   message: string;
 }
+
+// Re-exports so tests and consumers can import the polyrepl subdomain handlers
+// from the central `builtin-toggle` module (the single source of truth for
+// `/polyrepl ...` command routing, per RF-189).
+export { handleToolActivationSubcommand } from "./repl-toggle.js";
+export { handleExtensionSubcommand } from "./extension-toggle.js";
 
 function builtinNames(api: BuiltinToggleApi): Set<string> {
   return new Set(
@@ -106,6 +112,17 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         const msgs = [builtinResult.message];
         if (extResult) msgs.push(extResult.message);
         notify(msgs.join("\n"), "info");
+        return;
+      }
+      // RF-189: bare on|off|activate|deactivate subdomain (tool activation toggle)
+      if (parts[0] === "on" || parts[0] === "off" || parts[0] === "activate" || parts[0] === "deactivate") {
+        try {
+          const r = handleToolActivationSubcommand(parts, api);
+          if (!r) throw Object.assign(new Error(USAGE), { usage: true });
+          notify(r.message, r.changed ? "info" : "warning");
+        } catch (e) {
+          notify((e as Error).message, "warning");
+        }
         return;
       }
       // RF-100..RF-105: lua|python subdomain (REPL switching)
