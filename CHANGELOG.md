@@ -4,6 +4,24 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Se
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-08-30
+
+### Added (MINOR)
+- **`polyrepl` tool `timeout_ms` parameter (RF-180..RF-183)**: cap raised from 120_000 ms to 1_800_000 ms (30 min); default 120_000 ms; min 100 ms. Optional, backward-compatible parameter with promptGuidelines documenting the range and when to raise it (npm install, cargo build, multi-step pipelines).
+- **Python helper packs expansion (RF-97)**: added `data` (read/write CSV, JSON, select/where/group_by/sort/aggregate/head/tail/unique/count_by), `stats` (mean/median/stdev/variance/percentile/quantile/summary/zscore/normalize/correl/histogram), `validate` (JSON-schema subset over 11 keywords), `dates` (ISO parse/format/diff/shift/unix conversions), `llm` (estimate_tokens/chunk/pack/truncate/head_tail_summary/find_import_block), `pi` (project_config/global_config/list_packages/session_info/apply_env_overrides), `mcp` (servers/tools/call via JSON-RPC 2.0 over stdio), `lcg` (langgraph optional). Stdlib-only; no pandas/numpy/scipy.
+- **`polyrepl` sub-LLM task orchestrator (`SUBTASKS` envelope section)**: new `src/repl/orchestrator.ts` plus planner dispatching parallel/sequential runs; envelope gains a `[SUBTASKS]` marker describing the plan and active `subagent dispatch` lanes plus `queued` runs.
+- **`polyrepl=` canonical env key (RF-96)**: package version surfaced from `package.json` at module-init time (cached); `LUAREPL_VERSION` / `PYREPL_VERSION` retained as aliases for backward compatibility.
+
+### Fixed (PATCH)
+- **RF-99.override routing**: `polyrepl.execute` priority chain is now `explicit ?? (hinted ?? DEFAULT_REPL)`. The persisted hint is the sole source of truth; Lua-syntax input to a Python-active REPL correctly surfaces as a Python SyntaxError (no silent content sniffing).
+- **RF-170 + RF-172..RF-174 reflection normalization**: `[REFLECTION]` axis order canonicalized to 5W2H sequence (what, why, where, when, who, how, how_much, simplify, prohibition, reinforcement last); deterministic normalizer `normalizeReflectionAnalysis` deduplicates, reorders, joins wrapped continuations, and guarantees a scored `[reinforcement]` line.
+- **`polyrepl` per-turn dispose + `[DUMP]` simplification (RF-DISPOSE, RF-POLY-01/02)**: per-turn resource disposal and TUI collapsed-preview cleanup; removed redundant MCP docs noise.
+
+### Notes
+- **Pre-1.0 phase**: API is still 0.y.z; breaking changes would bump MINOR rather than MAJOR (SemVer rule 7). Treat 1.0.0 as the point where the public API is declared stable (rule 8).
+
+## [0.6.0] - 2026-08-29
+
 ### Changed (BREAKING — was 0.5.0)
 - **Project rename**: `luarepl` → `polyrepl` (npm package, directory, command, docs).
   The Lua REPL TOOL keeps the name `luarepl`; the Python REPL TOOL is `pyrepl`.

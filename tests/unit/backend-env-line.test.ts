@@ -32,8 +32,8 @@ describe("RF-96: backend envLine key is the canonical 'polyrepl'", () => {
     expect(line).not.toMatch(/\bpyrepl=/);
   });
 
-  it("RF-96: envLine version comes from package.json (0.6.0 today; tested via getter)", () => {
+  it("RF-96: envLine version comes from package.json (0.7.0 today; tested via getter)", () => {
     const v = getPolyreplVersion();
-    expect(v).toBe("0.6.0");
+    expect(v).toBe("0.7.0");
   });
 });
