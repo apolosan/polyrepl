@@ -1,13 +1,16 @@
 // RF-99: consolidated `polyrepl` tool — one tool that handles BOTH Lua and Python.
 //
-// Routing rule (RF-99.override, canonical since 2026-08-29): the active backend
-// is decided EXCLUSIVELY by the persisted language hint written by
-// `/polyrepl <lang> on|off` (repl-toggle.ts → rememberLanguage → .agent/
-// polyrepl-state.json → recallLanguage). An explicit `language` parameter on
-// a call overrides the hint. The fallback when no hint exists is DEFAULT_REPL
-// ("python"). There is NO content-based detection — sending Lua syntax to a
-// Python-active REPL is the agent's mistake and returns a syntax error from
-// the Python kernel, by design.
+// Routing rule (RF-184 strict revision, 2026-08-31): the active backend is
+// decided EXCLUSIVELY by the persisted language hint in .agent/
+// polyrepl-state.json, written ONLY by `/polyrepl <lang> on|off`
+// (repl-toggle.ts → activateRepl → rememberLanguage → recallLanguage).
+// The per-call `language` parameter was REMOVED from the schema. Legacy
+// callers that still pass it get a silent ignore — agents and sub-agents
+// MUST NOT execute Lua when the persisted hint is Python, and MUST NOT
+// execute Python when the hint is Lua. The fallback when no hint exists
+// is DEFAULT_REPL ("python", RF-140). There is NO content-based detection:
+// sending Lua syntax to a Python-active REPL is the agent's mistake and
+// returns a syntax error from the Python kernel, by design.
 //
 // The tool forwards execute() to the underlying luareplTool / pyreplTool so
 // envelope semantics, RLM wiring, journal events, and AGENT_STATE persistence
@@ -19,9 +22,10 @@
 // was sometimes still invoking `pyrepl` (or vice-versa) because two tools
 // shared an identical contract.
 //
-// RF-184: execute() is READ-ONLY w.r.t. the hint — it never overwrites an
-// existing .agent/polyrepl-state.json (first-run bootstrap excepted). Only
-// `/polyrepl <lang> on|off` (repl-toggle.ts) writes the mode.
+// The slash command path is IMMEDIATE: `activateRepl` updates both the
+// in-memory cache (liveLanguageByRoot) AND .agent/polyrepl-state.json in
+// the same call, so the very next `polyrepl` invocation routes correctly
+// without a session restart (RF-LIVE-SWITCH-v2, RF-CWD-WRITER).
 //
 // The chosen language is threaded into result.details.polyreplLanguage so
 // renderResult can use it for the collapsed preview header without any
@@ -62,22 +66,43 @@ export type PolyreplLanguage = "lua" | "python";
 
 /** Persisted "last-used" language so a session's next call picks up where it left off. */
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
+
+// RF-CACHE: in-memory cache layer, keyed by project root.
+// The cache mirrors file semantics: each projectRoot has its own cached
+// language. The cache is updated BEFORE the disk write so callers see a
+// consistent view even if persistence fails (write-through + cache-first
+// recall semantics). Per-cwd keying means the cache does NOT leak across
+// projects within the same process.
+const liveLanguageByRoot: Map<string, PolyreplLanguage> = new Map();
+
+/** RF-CACHE: test isolation helper — clears the entire cache. */
+export function resetLiveLanguageForTests(): void {
+  liveLanguageByRoot.clear();
+}
+
 export function rememberLanguage(language: PolyreplLanguage, projectRoot?: string): void {
+  // RF-CACHE: update cache FIRST so callers see the new value even if the
+  // disk write throws. Caller-side consistency takes priority over durability.
+  const root = projectRoot ?? process.cwd();
+  liveLanguageByRoot.set(root, language);
   try {
-    const root = projectRoot ?? process.cwd();
     const dir = path.join(root, ".agent");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "polyrepl-state.json"),
       JSON.stringify({ [LAST_USED_KEY]: language }));
   } catch (e) {
     // RF-188: persistence errors MUST be visible (no silent swallow).
-    // Log and continue — the next recall() will fall back to DEFAULT_REPL.
+    // Log and continue — the cache is already set, so routing still works.
     console.warn(`polyrepl: failed to persist language hint "${language}"`, e);
   }
 }
 export function recallLanguage(projectRoot?: string): PolyreplLanguage | null {
+  // RF-CACHE: cache takes precedence over file. Per-cwd keying means cache
+  // for project A does not satisfy a recall for project B.
+  const root = projectRoot ?? process.cwd();
+  const cached = liveLanguageByRoot.get(root);
+  if (cached !== undefined) return cached;
   try {
-    const root = projectRoot ?? process.cwd();
     const p = path.join(root, ".agent", "polyrepl-state.json");
     if (!fs.existsSync(p)) return null;
     const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
@@ -166,13 +191,11 @@ export const polyreplTool = {
     "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
     "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
     "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
-    "polyrepl routes by STATE: explicit `language` arg (one-shot, never persisted) > persisted hint (set ONLY by `/polyrepl <lang> on|off`) > DEFAULT_REPL (python). There is no content-based detection — sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error. Do NOT pass `language` routinely; omit it so the user's persisted mode decides.",
+    "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL (\"python\") is the no-hint fallback (RF-140). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision, 2026-08-31); legacy callers passing `language` are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
   ],
   parameters: Type.Object({
     code: Type.String({ description: "Script to execute on the active REPL backend." }),
-    language: Type.Optional(Type.Union([Type.Literal("lua"), Type.Literal("python")], {
-      description: "Explicit ONE-SHOT backend selector for THIS call only — never changes the persisted mode (only `/polyrepl <lang> on` does). When omitted, the persisted hint decides.",
-    })),
+
     timeout_ms: Type.Optional(
       Type.Integer({
         minimum: 100,
@@ -186,29 +209,31 @@ export const polyreplTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { code: string; language?: "lua" | "python"; timeout_ms?: number },
+    params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
     ctx?: { cwd?: string },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     const projectRoot = ctx?.cwd ?? process.cwd();
-    const explicit = params.language;
     const hinted = recallLanguage(projectRoot);
-    // RF-99.override (cycle 2026-08-29, third iteration): STATE is the
-    // sole source of truth for which backend receives a polyrepl call.
-    // There is NO content-based detection: sending Lua syntax to a
-    // Python-active REPL is the agent's mistake and the Python REPL
-    // returns a syntax error (which is correct). The priority chain is:
-    //   1. explicit `params.language`  (per-call override, optional)
-    //   2. persisted hint             (set by /polyrepl <lang> on)
-    //   3. DEFAULT_REPL                (python, per RF-140)
-    const language: PolyreplLanguage = explicit ?? (hinted ?? DEFAULT_REPL);
-    // RF-184: the /polyrepl toggle is the SOLE writer of the persisted hint.
-    // An explicit per-call `language` is a ONE-SHOT override — it MUST NOT
-    // rewrite the hint (regression: one explicit language="lua" call used to
-    // poison .agent/polyrepl-state.json so EVERY later call routed to Lua
-    // despite `/polyrepl python on`). The only write here is the first-run
-    // bootstrap when no hint file exists yet.
+    // RF-184 (strict revision, 2026-08-31): the persisted hint in
+    // .agent/polyrepl-state.json is the SOLE source of truth for which
+    // backend receives a polyrepl call. The per-call `language` parameter
+    // was REMOVED from the schema; legacy callers that still pass it
+    // are silently ignored. There is NO content-based detection: sending
+    // Lua syntax to a Python-active REPL is the agent's mistake and the
+    // Python REPL returns a syntax error (which is correct). The
+    // priority chain is:
+    //   1. persisted hint  (set by /polyrepl <lang> on)
+    //   2. DEFAULT_REPL    (python, per RF-140)
+    const language: PolyreplLanguage = hinted ?? DEFAULT_REPL;
+    // RF-184 (strict revision, 2026-08-31): the /polyrepl toggle is the
+    // SOLE writer of the persisted hint. The per-call `language` parameter
+    // was REMOVED from the schema. The only write here is the first-run
+    // bootstrap when no hint file exists yet, and even then the value
+    // written is the resolved routing language (hinted ?? DEFAULT_REPL),
+    // NEVER a caller's per-call arg. A legacy caller passing `language`
+    // gets a silent ignore: routing is decided exclusively by the hint.
     if (hinted === null) rememberLanguage(language, projectRoot);
     const delegate = language === "lua" ? luareplTool : pyreplTool;
     // Forward to the underlying tool; AbortSignal passes through.

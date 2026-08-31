@@ -128,7 +128,14 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-100..RF-105: lua|python subdomain (REPL switching)
       if (parts[0] === "lua" || parts[0] === "python") {
         try {
-          const r = handleReplSubcommand(parts, api);
+          // RF-CWD-WRITER: extract ctx.cwd from pi's runtime and forward it
+          // to the writer so the persisted hint lands in the same project
+          // root that polyreplTool.execute will read from. Falls back to
+          // process.cwd() when ctx.cwd is absent (backward compat with any
+          // future caller that does not supply a cwd).
+          const projectRoot =
+            (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+          const r = handleReplSubcommand(parts, api, projectRoot);
           if (!r) throw Object.assign(new Error(USAGE), { usage: true });
           notify(r.message, r.changed ? "info" : "warning");
         } catch (e) {

@@ -87,9 +87,9 @@ describe("RF-DISPOSE: polyrepl gateway disposes", () => {
   afterEach(() => { resetPy(); resetLua(); try { fs.rmSync(dir, {recursive:true, force:true}); }catch{} });
 
   it("RF-DISPOSE-05: polyrepl python path disposes (via delegate)", async () => {
-    const r1: any = await polyreplTool.execute("a", { code: "import os; print(os.getpid())", language: "python" }, undefined, undefined, { cwd: dir });
+    const r1: any = await polyreplTool.execute("a", { code: "import os; print(os.getpid())" }, undefined, undefined, { cwd: dir });
     const t1 = r1.content[0].text;
-    const r2: any = await polyreplTool.execute("b", { code: "import os; print(os.getpid())", language: "python" }, undefined, undefined, { cwd: dir });
+    const r2: any = await polyreplTool.execute("b", { code: "import os; print(os.getpid())" }, undefined, undefined, { cwd: dir });
     const t2 = r2.content[0].text;
     const p1 = [...t1.matchAll(/(\d{3,7})/g)].map(m=>m[1]).find(v=> parseInt(v)>100);
     const p2 = [...t2.matchAll(/(\d{3,7})/g)].map(m=>m[1]).find(v=> parseInt(v)>100);

@@ -89,11 +89,16 @@ describe("/polyrepl — lua subdomain (RF-100, RF-101, RF-102)", () => {
 
   it("RF-102 (RF-99): 'lua activate' is a no-op when polyrepl is already active", async () => {
     // RF-99: when polyrepl is already in the active set, "lua activate" must be a
-    // pure no-op — no setActiveTools call (which would risk kicking other tools
-    // out of the active set) and a changed=false notify.
+    // pure no-op on the active-tools SET (polyrepl stays, no other tool removed)
+    // and a changed=false notify. RF-LIVE-SWITCH: setActiveTools IS still called
+    // once with the SAME list as a cache-flush signal so any internal pi state
+    // (e.g. model toolset view) is invalidated and live routing picks up the
+    // new hint on the next execute().
     const pi = makeFakePi({ active: ["read", "bash", "polyrepl"] });
     await run(pi, "lua activate");
-    expect(pi.setActiveTools.mock.calls.length).toBe(0); // no setActiveTools call
+    expect(pi.setActiveTools.mock.calls.length, "cache-flush must call setActiveTools once").toBe(1);
+    const reApplied = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(reApplied, "active set must be unchanged (cache-flush only)").toEqual(["read", "bash", "polyrepl"]);
   });
 });
 
@@ -129,9 +134,15 @@ describe("/polyrepl — python subdomain (RF-103, RF-104, RF-105)", () => {
   });
 
   it("RF-105 (RF-99): 'python activate' is a no-op when polyrepl is already active", async () => {
+    // RF-99: same as RF-102 but for python — pure no-op on the active-tools SET.
+    // RF-LIVE-SWITCH: setActiveTools IS still called once with the SAME list as
+    // a cache-flush signal so the new persisted hint is reflected on the next
+    // execute() call without requiring pi to restart.
     const pi = makeFakePi({ active: ["read", "bash", "polyrepl"] });
     await run(pi, "python activate");
-    expect(pi.setActiveTools.mock.calls.length).toBe(0);
+    expect(pi.setActiveTools.mock.calls.length, "cache-flush must call setActiveTools once").toBe(1);
+    const reApplied = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
+    expect(reApplied, "active set must be unchanged (cache-flush only)").toEqual(["read", "bash", "polyrepl"]);
   });
 });
 

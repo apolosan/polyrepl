@@ -70,15 +70,17 @@ describe("RF-184: execute() never overwrites an existing persisted hint", () => 
     vi.restoreAllMocks();
   });
 
-  it("RF-184.1: explicit language='lua' overrides THIS call but leaves hint=python intact", async () => {
+  it("RF-184.1: hint=python + legacy language:'lua' arg is silently ignored; routes to python; hint stays", async () => {
     seedHint(tmpDir, "python");
     const { polyreplTool } = await import("../../src/tools/polyrepl.js");
     const { luareplTool } = await import("../../src/tools/luarepl.js");
-    await polyreplTool.execute("c1", { code: "print(1)", language: "lua" }, undefined, undefined, { cwd: tmpDir });
-    expect(luareplTool.execute, "explicit one-shot override must still route to lua").toHaveBeenCalledTimes(1);
+    const { pyreplTool } = await import("../../src/tools/pyrepl.js");
+    await polyreplTool.execute("c1", { code: "print(1)", language: "lua" } as never, undefined, undefined, { cwd: tmpDir });
+    expect(pyreplTool.execute, "hint=python wins; the python backend MUST be called").toHaveBeenCalledTimes(1);
+    expect(luareplTool.execute, "language:'lua' is a silent ignore under RF-184 strict; lua backend MUST NOT be called").not.toHaveBeenCalled();
     expect(
       recallLanguage(tmpDir),
-      "a one-shot explicit override MUST NOT rewrite the persisted hint (toggle is the sole writer)",
+      "the persisted hint MUST remain 'python' (toggle is the sole writer)",
     ).toBe("python");
   });
 

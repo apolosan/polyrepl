@@ -10,7 +10,10 @@
 // Python-active REPL is the agent's mistake (the Python kernel returns a
 // syntax error, by design).
 //
-// The contract under test: explicit > hint > DEFAULT_REPL. Nothing else.
+// The contract under test: hint > DEFAULT_REPL. The per-call `language`
+// override was REMOVED in the RF-184 strict revision (2026-08-31); legacy
+// callers passing `language` are silently ignored (see
+// tests/unit/polyrepl-strict-hint-authority.test.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -82,30 +85,7 @@ describe("RF-99.override: persisted hint takes precedence over strong signals", 
     expect(luaSpy, "lua backend should have been invoked when hint=lua").toHaveBeenCalledTimes(1);
     expect(pySpy, "python backend should NOT have been invoked when hint=lua").not.toHaveBeenCalled();
   });
-  it("RF-99.override.3: explicit `language: 'lua'` STILL wins over hint=python", async () => {
-    fs.mkdirSync(path.join(tmpDir, ".agent"), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, ".agent", "polyrepl-state.json"),
-      JSON.stringify({ __polyrepl_last_used_language__: "python" }),
-    );
-    const { luareplTool } = await import("../../src/tools/luarepl.js");
-    const { pyreplTool } = await import("../../src/tools/pyrepl.js");
-    const luaSpy = vi.spyOn(luareplTool, "execute");
-    const pySpy = vi.spyOn(pyreplTool, "execute");
-    luaSpy.mockResolvedValue({ content: [{ type: "text", text: "lua" }], details: {} } as never);
-    pySpy.mockResolvedValue({ content: [{ type: "text", text: "py" }], details: {} } as never);
-    const { polyreplTool } = await import("../../src/tools/polyrepl.js");
-    const ctx = { cwd: tmpDir };
-    await polyreplTool.execute(
-      "call-3",
-      { code: "local x = 1", language: "lua" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    expect(luaSpy, "explicit language=lua must win over hint").toHaveBeenCalledTimes(1);
-    expect(pySpy, "explicit language=lua must NOT route to python").not.toHaveBeenCalled();
-  });
+
   it("RF-99.override.4: with NO hint, polyrepl defaults to python (DEFAULT_REPL) — no content-based detection", async () => {
     // No .agent/polyrepl-state.json file -> hint is null.
     const { luareplTool } = await import("../../src/tools/luarepl.js");

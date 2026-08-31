@@ -40,29 +40,42 @@ export interface ReplToggleResult {
  * ensures `polyrepl` is in the active set. The message reports the complement
  * as auto-off so the mutual exclusion is visible to the user.
  */
-export function activateRepl(api: BuiltinToggleApi, lang: ReplLanguage): ReplToggleResult {
+export function activateRepl(
+  api: BuiltinToggleApi,
+  lang: ReplLanguage,
+  projectRoot?: string,
+): ReplToggleResult {
   const target = REPL_TOOL_NAME[lang];
   const other = COMPLEMENT_REPL[lang];
   const before = api.getActiveTools();
   const hadTarget = before.includes(target);
-  if (hadTarget) {
-    // Tool already active, but the user may have switched modes. Persist the
-    // hint unconditionally so the next polyrepl call honors the new default.
-    rememberLanguage(lang);
-    return {
-      changed: false,
-      message: `polyrepl ${lang}: ${target} already active — hint updated (${other} auto-off, mutually exclusive).`,
-      activeRepl: lang,
-    };
-  }
-  const next = [...before, target];
+  // RF-LIVE-SWITCH: ALWAYS call api.setActiveTools, even when the tool is
+  // already in the active set, so any internal cache pi uses to render the
+  // active toolset to the model is invalidated. User-reported bug (2026-08):
+  // "/polyrepl python off only updates .agent/polyrepl-state.json; the live
+  // session keeps using Python until I exit pi and re-enter." Without this
+  // call when hadTarget=true, the model's view of the toolset could remain
+  // stale until pi restart. When hadTarget=true we re-apply the SAME list
+  // (no-op for active-tools bookkeeping, but a deliberate cache-flush signal).
+  const next = hadTarget ? before : [...before, target];
   api.setActiveTools(next);
-  rememberLanguage(lang);
-  return {
-    changed: true,
-    message: `polyrepl ${lang}: ${target} ACTIVE (${other} auto-off, mutually exclusive). ${next.length} tools active.`,
-    activeRepl: lang,
-  };
+  // RF-CWD-WRITER: when called from the slash-command path, the caller
+  // supplies `ctx.cwd` so the persisted hint lands in the same project root
+  // that polyreplTool.execute will read from. When undefined (e.g. legacy
+  // callers, ensureDefaultRepl), falls back to process.cwd() (backward
+  // compatible with the prior behavior).
+  rememberLanguage(lang, projectRoot);
+  return hadTarget
+    ? {
+        changed: false,
+        message: `polyrepl ${lang}: ${target} already active — hint updated + activeTools re-applied (${other} auto-off, mutually exclusive; cache-flush ensures live routing reflects the new hint immediately).`,
+        activeRepl: lang,
+      }
+    : {
+        changed: true,
+        message: `polyrepl ${lang}: ${target} ACTIVE (${other} auto-off, mutually exclusive). ${next.length} tools active.`,
+        activeRepl: lang,
+      };
 }
 
 /**
@@ -72,9 +85,13 @@ export function activateRepl(api: BuiltinToggleApi, lang: ReplLanguage): ReplTog
  * with the consolidated tool, that would deactivate BOTH backends at once and
  * lock out the agent's only action surface.
  */
-export function deactivateRepl(api: BuiltinToggleApi, lang: ReplLanguage): ReplToggleResult {
+export function deactivateRepl(
+  api: BuiltinToggleApi,
+  lang: ReplLanguage,
+  projectRoot?: string,
+): ReplToggleResult {
   const next = COMPLEMENT_REPL[lang];
-  const r = activateRepl(api, next);
+  const r = activateRepl(api, next, projectRoot);
   return {
     ...r,
     message: `polyrepl ${lang}: OFF -> ${next} ON (auto-exclusive; the polyrepl tool stays active). ${r.message}`,
@@ -108,6 +125,7 @@ const REPL_USAGE =
 export function handleReplSubcommand(
   parts: string[],
   api: BuiltinToggleApi,
+  projectRoot?: string,
 ): ReplToggleResult | null {
   const lang: ReplLanguage | null =
     parts[0] === "lua" ? "lua" : parts[0] === "python" ? "python" : null;
@@ -116,9 +134,13 @@ export function handleReplSubcommand(
   if (action !== "on" && action !== "off" && action !== "activate" && action !== "deactivate") {
     throw Object.assign(new Error(REPL_USAGE), { usage: true });
   }
+  // Defensive: if a non-string projectRoot is passed, fall back to undefined
+  // (rememberLanguage will then use process.cwd()). Mirrors the existing
+  // pattern in handleToolActivationSubcommand (RF-189).
+  const safeRoot: string | undefined = typeof projectRoot === "string" ? projectRoot : undefined;
   return action === "on" || action === "activate"
-    ? activateRepl(api, lang)
-    : deactivateRepl(api, lang);
+    ? activateRepl(api, lang, safeRoot)
+    : deactivateRepl(api, lang, safeRoot);
 }
 
 // ============================================================================

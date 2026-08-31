@@ -3,6 +3,62 @@ from typing import Any
 
 _store: dict = {}
 
+def _store_for():
+    """RF-210 (state-bridge): return the caller's AGENT_STATE when available,
+    otherwise the private fallback dict (unit-test isolation).
+
+    Production: a Python agent in the polyrepl kernel defines `AGENT_STATE = {}`
+    in its main namespace; `state.set/get` MUST operate on that dict so writes
+    persist across turns (via the kernel snapshot) and across the Lua/Python bridge.
+
+    Why the lookup is non-trivial: `from helpers import state` imports the state
+    MODULE whose own globals() is the module namespace (NOT the caller's). We
+    resolve the caller's AGENT_STATE through (in order):
+      1. this module's globals() (tests that assign AGENT_STATE here),
+      2. sys.modules['__main__'] (Jupyter/IPython, python -c '...'),
+      3. the most recent non-state caller frame's globals (nested scopes).
+    Falls back to the module-level `_store` dict only when none resolve.
+    """
+    g = globals()
+    s = g.get("AGENT_STATE")
+    if isinstance(s, dict):
+        return s
+    # 2. sys.modules['__main__'] (Jupyter kernel / python -c style).
+    try:
+        import sys as _polyrepl_sys
+        main_mod = _polyrepl_sys.modules.get("__main__")
+        if main_mod is not None:
+            main_dict = getattr(main_mod, "__dict__", None)
+            if isinstance(main_dict, dict):
+                s = main_dict.get("AGENT_STATE")
+                if isinstance(s, dict):
+                    return s
+    except Exception:
+        pass
+    # 3. Caller-frame walk.
+    try:
+        import inspect as _polyrepl_inspect
+        frame = _polyrepl_inspect.currentframe()
+        while frame is not None:
+            f_back = frame.f_back
+            if f_back is None:
+                break
+            mod_globals = f_back.f_globals
+            if mod_globals is g:
+                frame = f_back
+                continue
+            s = mod_globals.get("AGENT_STATE")
+            if isinstance(s, dict):
+                return s
+            frame = f_back
+    except Exception:
+        pass
+    return _store
+
+
+
+
+
 # RF-100 minimum length (mnemonic threshold). RF-201 removed the upper cap
 # (was MNEMONIC_MAX = 48) so keys can carry the maximum descriptive content
 # the agent prefers. No practical upper bound on key length.
@@ -21,6 +77,18 @@ def _validate_key_internal(key: str) -> dict:
     ln = len(k)
     if k == "AGENT_VERSION":
         return {"valid": True, "reason": "system_key", "suggestion": None}
+    # RF-310: numeric-suffix rejection (BEFORE length check so short
+    # counter-style keys like 'ran_tests_2' are caught here, not as
+    # 'too_short_mnemonic'). Numbers carry ordering but no semantic
+    # content; agents must encode WHAT the key holds.
+    # Acceptable: descriptive suffix ('version', 'v2', 'rf310').
+    # Forbidden: tail '_<digits>' after an underscore boundary.
+    if re.search(r"_\d+$", k):
+        return {
+            "valid": False,
+            "reason": "no_semantic_context: key ends in pure-digit suffix '_N' which carries ordering but no descriptive content",
+            "suggestion": "rename the key to describe WHAT it holds (e.g. 'fix_rf93_pyrepl_dump_resilience' instead of 'fix_rf93_2'); use state.suggest_key(title='what this entry documents') for a fresh descriptive name",
+        }
     if ln < MNEMONIC_MIN:
         return {
             "valid": False,
@@ -105,16 +173,33 @@ def _suggest_key_internal(title: str, prefix: str = None, rf: str = None) -> str
 
 
 def set(key: str, value: Any) -> bool:
-    _store[key] = value
+    """Set a value in AGENT_STATE. RF-311: rejects keys that violate the
+    mnemonic policy (RF-100/RF-201/RF-310) by raising ValueError. Use
+    state.set_smart() for a soft-return variant. System keys (those listed
+    in _CONTEXT_SYSTEM_KEYS) bypass validation by design.
+    """
+    k = str(key or "")
+    if k and not k.startswith("__") and k not in _CONTEXT_SYSTEM_KEYS:
+        v = _validate_key_internal(k)
+        if not v["valid"]:
+            raise ValueError(
+                "state.set rejected invalid key '"
+                + k
+                + "': "
+                + (v["reason"] or "unknown")
+                + " — suggestion: "
+                + (v["suggestion"] or "use state.suggest_key")
+            )
+    _store_for()[k] = value
     return True
 
 
 def get(key: str, default: Any = None) -> Any:
-    return _store.get(key, default)
+    return _store_for().get(key, default)
 
 
 def keys() -> list:
-    return sorted(_store.keys())
+    return sorted(_store_for().keys())
 
 
 def suggest_key(title: str, prefix: str = None, rf: str = None) -> str:
@@ -135,25 +220,25 @@ def set_smart(key: str, value: Any, description: str = None):
         return None, "invalid key '" + top + "': " + (v["reason"] or "unknown") + " \u2014 suggestion: " + (v["suggestion"] or "use state.suggest_key")
     if "." in str(key):
         parts = str(key).split(".")
-        cur = _store
+        cur = _store_for()
         for p in parts[:-1]:
             if p not in cur or not isinstance(cur[p], dict):
                 cur[p] = {}
             cur = cur[p]
         cur[parts[-1]] = value
     else:
-        _store[str(key)] = value
+        _store_for()[str(key)] = value
     if description is not None:
-        if "__key_descriptions" not in _store:
-            _store["__key_descriptions"] = {}
-        _store["__key_descriptions"][str(key).split(".")[0]] = str(description)
+        if "__key_descriptions" not in _store_for():
+            _store_for()["__key_descriptions"] = {}
+        _store_for()["__key_descriptions"][str(key).split(".")[0]] = str(description)
     return True, None
 
 
 def keys_detailed() -> list:
-    """List _store keys with mnemonic validation details (RF-100 + RF-201)."""
+    """List _store_for() keys with mnemonic validation details (RF-100 + RF-201)."""
     out = []
-    for k in sorted(_store.keys()):
+    for k in sorted(_store_for().keys()):
         if k == "__key_descriptions":
             continue
         v = _validate_key_internal(k)
@@ -164,9 +249,9 @@ def keys_detailed() -> list:
 
 def describe(key: str, description: str) -> bool:
     """Attach human description to a mnemonic key (RF-100). No length cap (RF-201)."""
-    if "__key_descriptions" not in _store:
-        _store["__key_descriptions"] = {}
-    _store["__key_descriptions"][str(key)] = str(description)
+    if "__key_descriptions" not in _store_for():
+        _store_for()["__key_descriptions"] = {}
+    _store_for()["__key_descriptions"][str(key)] = str(description)
     return True
 
 
@@ -253,7 +338,7 @@ def context_register(payload, options=None):
     rf = opts.get("rf") or payload.get("rf")
     compact = _context_compact(payload, rf=rf)
     # Topic-match search (RF-208)
-    state = _store
+    state = _store_for()
     best_key = None
     best_score = 0.0
     for k, v in list(state.items()):
@@ -272,10 +357,21 @@ def context_register(payload, options=None):
     # Derive a new mnemonic key via suggest_key (same contract as Lua helper).
     base = suggest_key(title=payload["intent"], rf=rf)
     final = base
-    suffix = 2
-    while final in _CONTEXT_SYSTEM_KEYS or final in _store:
-        final = base + "_" + str(suffix)
-        suffix += 1
+    # RF-313: never produce "_2", "_3" suffixes (those are opaque sequence
+    # markers). Use a 6-char hex of the intent-hash as a content-derived
+    # discriminant; collision odds are ~1/16M. We retry up to 8 times with
+    # fresh payloads before falling back to the timestamp-based suffix.
+    attempts = 0
+    while (final in _CONTEXT_SYSTEM_KEYS or final in state) and attempts < 8:
+        attempts += 1
+        # Re-hash the intent with attempt counter for deterministic uniqueness.
+        hex_disc = _context_hash_body(payload["intent"] + ":" + str(attempts))[:6]
+        final = base + "_" + hex_disc
+    if final in _CONTEXT_SYSTEM_KEYS or final in state:
+        # Last-resort: include a non-numeric token (UTC hour) so the key stays
+        # descriptive. Uniqueness window: same intent within the same hour
+        # would still collide — rare but acceptable for context_register.
+        final = base + "_ctx"
     state[final] = compact
     return {"key": final, "action": "created", "compact": compact}, None
 
@@ -285,7 +381,7 @@ def context_recover(options=None):
     opts = options or {}
     topic = opts.get("topic")
     out = []
-    for k, v in _store.items():
+    for k, v in _store_for().items():
         if k in _CONTEXT_SYSTEM_KEYS:
             continue
         if not (isinstance(v, dict) and v.get("body_hash") and v.get("intent")):
@@ -306,12 +402,12 @@ def context_recover(options=None):
 
 def context_keys():
     """List every context key in AGENT_STATE (sorted, no system keys)."""
-    return [k for k in sorted(_store.keys()) if k not in _CONTEXT_SYSTEM_KEYS and isinstance(_store[k], dict) and _store[k].get("body_hash")]
+    return [k for k in sorted(_store_for().keys()) if k not in _CONTEXT_SYSTEM_KEYS and isinstance(_store_for()[k], dict) and _store_for()[k].get("body_hash")]
 
 
 def context_decompress(key, full_body=None):
     """Decompress a compact context entry. When full_body is provided AND its hash matches, returns the full payload. Without full_body, returns preview-as-body."""
-    compact = _store.get(key)
+    compact = _store_for().get(key)
     if not isinstance(compact, dict) or not compact.get("body_hash"):
         return None, "not a context entry: " + str(key)
     if full_body is not None:

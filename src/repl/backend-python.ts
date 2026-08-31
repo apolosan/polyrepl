@@ -215,6 +215,14 @@ export class PythonBackend implements InterpreterBackend {
       "    # RF-203: bind the attribute namespace Facade (helpers.fs.read_file works",
       "    # from the FIRST turn) — never the bare registry module (catalog/register only).",
       "    helpers = _framework.helpers",
+      "    # RF-211: explicit injection of every loaded pack as a direct global",
+      "    # in the kernel user namespace (ip.user_ns). Framework auto-injects at",
+      "    # import time as a defensive fallback; this call guarantees the first",
+      "    # cell can use fs.read_file / state.set / sh.run without `from helpers`.",
+      "    try:",
+      "        _framework.inject_into_namespace(globals())",
+      "    except Exception:",
+      "        pass",
       "except Exception:",
       "    helpers = None  # helpers unavailable — [HELPERS] section reports degradation",
     ].join("\n");
@@ -267,25 +275,30 @@ export class PythonBackend implements InterpreterBackend {
     ].join("\n");
   }
 
+  // RF-310..RF-313 (Bulkhead): the dump side-effect and the key-reporting
+  // path are isolated. Key enumeration + RET writes run UNCONDITIONALLY at
+  // top level; only the dump call(s) sit inside the try. On dump failure
+  // _n degrades to -1 (Lua mirror: backend-lua.ts:156 uses
+  // (LUAREPL_DUMP and LUAREPL_DUMP(path)) or -1). The :OK>> terminator is
+  // always reached so the host's pendingReturns accumulator is populated
+  // and persistSnapshot can still derive stateKeys from the keys RET.
   dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string {
     const jsonLines = opts?.jsonPath
       ? ["    PYREPL_JSON_DUMP(" + pyQ(opts.jsonPath) + ")"]
       : [];
     return [
+      "_ks = sorted(str(k) for k in AGENT_STATE.keys())",
+      "_n = -1",
       "try:",
       "    _n = PYREPL_DUMP(" + pyQ(snapshotPath) + ")",
       ...jsonLines,
-      "    import sys as _sys",
-      "    _ks = sorted(str(k) for k in AGENT_STATE.keys())",
-      '    sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(len(_ks)).encode()).decode() + "\\n")',
-      '    sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify((",".join(_ks)).encode()).decode() + "\\n")',
-      '    sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(_n).encode()).decode() + "\\n")',
-      '    sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
-      "    sys.stdout.flush()",
-      "except Exception as _e:",
-      "    import sys as _sys",
-      '    sys.stdout.write("<<PYREPL:' + nonce + ':ERR:" + _b.hexlify(str(_e).encode()).decode() + ">>\\n")',
-      "    sys.stdout.flush()",
+      "except Exception:",
+      "    _n = -1",
+      'sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(len(_ks)).encode()).decode() + "\\n")',
+      'sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify((",".join(_ks)).encode()).decode() + "\\n")',
+      'sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(str(_n).encode()).decode() + "\\n")',
+      'sys.stdout.write("<<PYREPL:' + nonce + ':OK>>\\n")',
+      "sys.stdout.flush()",
     ].join("\n");
   }
 

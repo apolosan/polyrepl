@@ -98,6 +98,52 @@ for _pack, _names, _attrs in (
         _sys.stderr.write(f"[framework] auto-register pack {_pack!r} failed: {_e!r}\n")
 
 
+
+
+# RF-211 (helpers-injected): explicit helper injection.
+def inject_into_namespace(target=None):
+    """Inject each loaded helper pack as a direct global in `target`.
+    Defaults to the IPython/Jupyter user namespace when available, otherwise
+    the caller's frame globals(). Idempotent — repeated calls overwrite the
+    same name with the same module reference (no duplicate state).
+
+    Returns the list of injected pack names (sorted)."""
+    if target is None:
+        try:
+            # IPython/Jupyter kernel exposes get_ipython() at runtime.
+            _ip = get_ipython()
+            if _ip is not None and hasattr(_ip, "user_ns"):
+                target = _ip.user_ns
+        except Exception:
+            pass
+    if target is None:
+        import inspect as _inspect
+        _frame = _inspect.currentframe()
+        if _frame is not None and _frame.f_back is not None:
+            target = _frame.f_back.f_globals
+        else:
+            target = globals()
+    injected = []
+    for _name, _mod in _PACKS.items():
+        target[_name] = _mod
+        injected.append(_name)
+    injected.sort()
+    return injected
+
+
+# RF-211: auto-inject on import. When this module is loaded inside the
+# polyrepl Python kernel (IPython/Jupyter), `get_ipython()` returns the
+# active shell and we copy every loaded pack into `user_ns` so the user
+# can reference `fs.read_file(...)`, `state.set(...)`, etc. without an
+# explicit `from helpers import …` at the top of every cell. Outside
+# IPython (e.g. `python3 -c '…'` unit-test processes), the try/except
+# below keeps the import side-effect-free.
+try:
+    _ip = get_ipython()
+    if _ip is not None and hasattr(_ip, "user_ns"):
+        inject_into_namespace(_ip.user_ns)
+except Exception:
+    pass
 def search(keyword: str) -> List[str]:
     """Case-insensitive search over pack names, function names and docstring
     first lines. Returns matching 'pack.name' identifiers (RF-203)."""

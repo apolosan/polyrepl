@@ -78,10 +78,17 @@ export function buildEnvelope(input: EnvelopeInput): string {
 }
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
 export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
-  const keys =
-    input.stateKeys.length > 0 ? `${input.stateKeys.join(", ")} ` : "";
+  // RF-320: cap the displayed key list at MAX_DISPLAY_KEYS so a large AGENT_STATE
+  // does not pollute the [PYREPL] / [LUAREPL] envelope output. The total
+  // count is preserved unchanged; a trailing "..." confirms visually that more
+  // keys exist. The host still sees the full count for downstream consumers.
+  const MAX_DISPLAY_KEYS = 50;
+  const keysAll = input.stateKeys;
+  const displayKeys = keysAll.length > MAX_DISPLAY_KEYS ? keysAll.slice(0, MAX_DISPLAY_KEYS) : keysAll;
+  const ellipsis = keysAll.length > MAX_DISPLAY_KEYS ? "..." : "";
+  const keysStr = displayKeys.length > 0 ? `${displayKeys.join(", ")}${ellipsis ? ", " + ellipsis : ""} ` : "";
   const stateBody =
-    `AGENT_STATE keys: ${keys}(${input.stateKeys.length} entries, AGENT_VERSION=${input.agentVersion})`;
+    `AGENT_STATE keys: ${keysStr}(${keysAll.length} entries, AGENT_VERSION=${input.agentVersion})`;
   const envBody =
     "lua" in input.env
       ? `lua=${input.env.lua} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
