@@ -586,3 +586,215 @@ describe("buildCollapsedPreview — SUBTASKS summary (RF-164)", () => {
     expect(collapsed).toMatch(/3 task/);
   });
 });
+
+
+// RF-330-b / RF-348: envelope section labels (the `## [LABEL]` headers) are
+// rendered in the active UI locale. The PARSER uses canonical English
+// (`section.label` stays English for parse-envelope safety), but the
+// RENDERER emits the localized translation via t("env.section.LABEL") —
+// so a pt-br user sees `## [AMBIENTE]` instead of `## [ENV]`. Wire-format
+// stability for parsing is preserved by keeping `section.label` canonical.
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach } from "vitest";
+import {
+  rememberLocale,
+  resetLiveLocaleForTests,
+  setLiveLocaleForTests,
+} from "../../src/i18n/index.js";
+
+let tmpDir: string;
+let originalCwd: string;
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-env-i18n-"));
+  originalCwd = process.cwd();
+  process.chdir(tmpDir);
+  // Pin the cache to en-us so we don't inherit pt-br from a stale disk
+  // state at the project root (which the developer's actual session may have).
+  resetLiveLocaleForTests();
+  setLiveLocaleForTests("en-us");
+});
+afterEach(() => {
+  process.chdir(originalCwd);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  resetLiveLocaleForTests();
+});
+
+describe("RF-330-b: envelope section labels are localized at render time", () => {
+  it("RF-330-b: en-us render keeps canonical English labels (regression guard)", () => {
+    const env = buildEnvelope({
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "x",
+      output: "y\n",
+      dump: baseDump,
+    });
+    // Canonical English labels MUST still appear (no regression).
+    for (const label of ["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]) {
+      expect(env, `missing canonical [${label}]`).toContain(`## [${label}]`);
+    }
+  });
+
+  it("RF-330-b: pt-br render emits localized label headers (e.g. AMBIENTE)", () => {
+    rememberLocale("pt-br");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: ["a"],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+      });
+      // pt-br translations of the six canonical sections
+      expect(env).toContain("## [AMBIENTE]");
+      expect(env).toContain("## [ESTADO]");
+      expect(env).toContain("## [ENTRADA]");
+      expect(env).toContain("## [SAÍDA]");
+      expect(env).toContain("## [FIM]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-330-b: parser-facing section.label stays canonical English in pt-br", () => {
+    rememberLocale("pt-br");
+    try {
+      const sections = buildEnvelopeSections({
+        env: baseEnv,
+        stateKeys: ["a"],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+      });
+      // The canonical labels in `section.label` MUST stay English so the parser
+      // keeps working. Only the rendered `## [HEADER]` line is localized.
+      expect(sections.map((s) => s.label)).toEqual([
+        "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END",
+      ]);
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-330-b: pt-br HELPERS section emits AJUDANTES header", () => {
+    rememberLocale("pt-br");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: [],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+        helpers: "sh.run - run shell command",
+      });
+      expect(env).toContain("## [AJUDANTES]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-330-b: pt-br REFLECTION section emits REFLEXÃO header (parser matches canonical body)", () => {
+    rememberLocale("pt-br");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: [],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+        reflection: "action: ok",
+      });
+      expect(env).toContain("## [REFLEXÃO]");
+      // The hardcoded RF-77 notice body stays English (wire-format-ish).
+      expect(env).toContain("[notice]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-330-b: locale switch from en-us to pt-br re-renders headers correctly", () => {
+    const base = {
+      env: baseEnv,
+      stateKeys: ["a"],
+      agentVersion: 1,
+      input: "x",
+      output: "y\n",
+      dump: baseDump,
+    };
+    // Start in en-us (global beforeEach set the cache for the current cwd = tmpDir)
+    const en = buildEnvelope(base);
+    expect(en).toContain("## [ENV]");
+    expect(en).not.toContain("## [AMBIENTE]");
+    // Switch to pt-br (rememberLocale writes to <tmpDir>/.agent/polyrepl-state.json
+    // — the cwd is the isolated tmpDir, so the project's real state file is safe).
+    rememberLocale("pt-br", tmpDir);
+    try {
+      const pt = buildEnvelope(base);
+      expect(pt).toContain("## [AMBIENTE]");
+      expect(pt).not.toContain("## [ENV]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+});
+
+
+// RF-330-b / RF-348: parser resilience. Even when the rendered envelope
+// uses the localized pt-br labels (`## [AMBIENTE]`, `## [ESTADO]`, etc.),
+// the parser (parseEnvelopeSections + sectionBody, used internally by
+// buildCollapsedPreview) MUST still recognize them as canonical English
+// sections so that the collapsed preview doesn't show empty fields.
+describe("RF-330-b: parser still recognizes localized labels (canonical reverse-map)", () => {
+  it("RF-330-b: pt-br envelope is parsed back into canonical English sections", () => {
+    rememberLocale("pt-br");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: ["a"],
+        agentVersion: 1,
+        input: "print('x')",
+        output: "x\n",
+        dump: baseDump,
+        reflection: "action: ok",
+        context: "ctx",
+      });
+      const preview = buildCollapsedPreview(env, "python");
+      // Collapsed preview should still surface env + state summary + counts +
+      // expand hint, even though the source envelope is in pt-br.
+      expect(preview).toContain("lua=Lua 5.5");
+      expect(preview).toMatch(/AGENT_VERSION=\d+/);
+      expect(preview).toContain("ctrl+o to expand");
+      // INPUT/OUTPUT line counts should still be parsed (they come from the
+      // section bodies, which are language-independent).
+      expect(preview).toMatch(/INPUT: \d+ ln/);
+      expect(preview).toMatch(/OUTPUT: \d+ ln/);
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-330-b: collapsed preview header names active REPL correctly even with localized sections", () => {
+    rememberLocale("pt-br");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: ["a"],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+      });
+      const preview = buildCollapsedPreview(env, "python");
+      const lines = preview.split("\n").filter((l) => l.trim().length > 0);
+      expect(lines[0]).toBe("## [PYREPL]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+});

@@ -9,6 +9,8 @@
 // Previous versions wrapped [OUTPUT] in a Lua long comment (--[[ ... ]]).
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
+import { t, CATALOGS as _CATALOGS_LABELS } from "../i18n/index.js";
+
 export interface EnvelopeInput {
   env: { lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string };
   stateKeys: string[];
@@ -57,6 +59,50 @@ const FENCE_LUA = "\x60\x60\x60lua";
 const FENCE_PYTHON = "\x60\x60\x60python";
 const FENCE_TEXT = "\x60\x60\x60text";
 const FENCE_CLOSE = "\x60\x60\x60";
+
+/**
+ * RF-330-b / RF-348: every envelope section has a canonical English label
+ * (the parser always uses canonical) AND a per-locale translation (the
+ * renderer uses the translation). The parser must therefore recognize any
+ * localized form and resolve it back to canonical.
+ *
+ * This constant is the canonical list of envelope labels. The reverse-map
+ * (built once at module load via buildCanonicalLabelMap()) maps every known
+ * localized variant — across every entry of CATALOGS — back to its canonical
+ * English key. Used by parseEnvelopeSections + sectionBody so the parser
+ * works regardless of which UI locale the envelope was rendered under.
+ */
+export const ENVELOPE_CANONICAL_LABELS = [
+  "ENV", "HELPERS", "SUBTASKS", "STATE", "INPUT", "OUTPUT",
+  "REFLECTION", "CONTEXT", "DUMP", "END",
+] as const;
+
+/**
+ * Lazy-built reverse-map: localized label -> canonical English label.
+ * Built by scanning every locale catalog once. O(n) build, O(1) lookup.
+ */
+let _canonicalLabelMap: Map<string, string> | null = null;
+function buildCanonicalLabelMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  // Object.keys() widens to string; cast through unknown to recover the
+  // locale-keyed record without losing type narrowing on the inner value.
+  const catalogs = _CATALOGS_LABELS as unknown as Record<string, Record<string, string>>;
+  for (const canonical of ENVELOPE_CANONICAL_LABELS) {
+    for (const locale of Object.keys(catalogs)) {
+      const localized = catalogs[locale]?.[`env.section.${canonical}`];
+      if (typeof localized === "string") {
+        map.set(localized, canonical);
+      }
+    }
+  }
+  // Always register the canonical labels too — they self-map. This keeps
+  // the parser stable even when the catalogs array is empty (e.g. before
+  // _setCatalogsForParser has been called).
+  for (const canonical of ENVELOPE_CANONICAL_LABELS) {
+    map.set(canonical, canonical);
+  }
+  return map;
+}
 
 /**
  * RF-77: hardcoded reflective-guidance notice terminating the [REFLECTION]
@@ -130,9 +176,18 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   );
   return sections;
 }
-/** Render one section to its Markdown fragment (header + fenced body when present). */
+/**
+ * RF-330-b / RF-348: localized label for the rendered `## [HEADER]` line.
+ * The parser (parseEnvelopeSections + sectionBody) still uses the CANONICAL
+ * English `section.label` for robustness; only the rendered header switches
+ * to the active UI locale via t(`env.section.${label}`).
+ */
 function renderSection(section: EnvelopeSection): string {
-  const header = `## [${section.label}]`;
+  // Use the localized label at render time, falling back to the canonical
+  // label when the locale catalog has no entry (the en-us catalog has all
+  // canonical labels, so this fallback only kicks in for unknown labels).
+  const displayLabel = t(`env.section.${section.label}`);
+  const header = `## [${displayLabel}]`;
   if (!section.body) return header;
   const fence =
     section.lang === "lua" ? FENCE_LUA : section.lang === "python" ? FENCE_PYTHON : FENCE_TEXT;
@@ -206,8 +261,13 @@ function orderTasksForEnvelope(
  * AGENT_STATE (key count + AGENT_VERSION), [INPUT]/[OUTPUT] line counts,
  * [DUMP] status, and an expand hint. Display-only helper — the full envelope
  * stays in content/details and in the model context (never altered here).
+ *
+ * RF-330-b / RF-348: the regex now matches accented characters (pt-br labels
+ * like `[AMBIENTE]`, `[SAÍDA]`, `[REFLEXÃO]`) and resolves them to canonical
+ * English via the reverse-map. This keeps parseEnvelopeSections / sectionBody
+ * stable across all UI locales.
  */
-const SECTION_MARKER = /^##\s*(\[[A-Z]+\])/;
+const SECTION_MARKER = /^##\s*(\[[A-ZÀ-ÖØ-Ý]+\])/;
 const FENCE = "```";
 interface ParsedSection {
   label: string;
@@ -216,10 +276,18 @@ interface ParsedSection {
 function parseEnvelopeSections(envelope: string): ParsedSection[] {
   const sections: ParsedSection[] = [];
   let cur: ParsedSection | undefined;
+  // Lazy-init the reverse-map on first parser call.
+  if (_canonicalLabelMap === null) _canonicalLabelMap = buildCanonicalLabelMap();
   for (const line of envelope.split("\n")) {
     const m = line.match(SECTION_MARKER);
     if (m) {
-      cur = { label: m[1]!, body: [] };
+      // `rawLabel` is the bracket-wrapped localized label, e.g. "[AMBIENTE]".
+      // Strip the brackets so we can look it up in the reverse-map, whose
+      // keys are bare canonical-or-localized labels without brackets.
+      const rawLabel = m[1]!;
+      const bareLabel = rawLabel.replace(/^\[/, "").replace(/\]$/, "");
+      const canonical = _canonicalLabelMap.get(bareLabel) ?? bareLabel;
+      cur = { label: canonical, body: [] };
       sections.push(cur);
     } else if (cur) {
       cur.body.push(line);
@@ -229,8 +297,14 @@ function parseEnvelopeSections(envelope: string): ParsedSection[] {
 }
 /** Body lines of a section, excluding fence lines and blank padding. */
 
+/**
+ * Body lines of a section, excluding fence lines and blank padding.
+ *
+ * RF-330-b: `section.label` is the canonical English form WITHOUT the bracket
+ * wrapper (e.g. "ENV"), so we compare against the bare label here.
+ */
 function sectionBody(sections: ParsedSection[], label: string): string[] {
-  const sec = sections.find((s) => s.label === `[${label}]`);
+  const sec = sections.find((s) => s.label === label);
   if (!sec) return [];
   return sec.body.filter((l) => l.trim().length > 0 && !l.startsWith(FENCE));
 }
@@ -253,7 +327,8 @@ export function buildCollapsedPreview(
   const contextLines = sectionBody(sections, "CONTEXT").length;
   const header = language === "python" ? "## [PYREPL]" : "## [LUAREPL]";
   // RF-164: SUBTASKS count surfaced in the collapsed preview when the section is present.
-  const subtaskSection = sections.find((s) => s.label === "[SUBTASKS]");
+  // RF-330-b: section.label is the bare canonical English form (no brackets).
+  const subtaskSection = sections.find((s) => s.label === "SUBTASKS");
   // body is an array of lines (per parseEnvelopeSections); join to match the body string.
   const subtaskBody = Array.isArray(subtaskSection?.body)
     ? subtaskSection!.body.join("\n")

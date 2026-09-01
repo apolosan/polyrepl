@@ -12,6 +12,25 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Se
 - **RF-204 — language-aware sub-LLM prompts**: the reflection analyst and the context narrator (specific + general-merge) prompts now say "Python REPL" on Python turns instead of the hardcoded "Lua REPL"; `buildGeneralPrompt` gained a `language` parameter threaded by `generateContext`.
 
 
+## [0.8.3] - 2026-09-01
+
+### Added (MINOR → 0.8.0, PATCH → 0.8.3)
+- **i18n menu + notifications helpers (F1..F4)**: `/polyrepl language pt-br|en-us` subdomain; localized menu and command labels; `[PYREPL]/[LUAREPL]` tags on REPL toggles; warning-level suppression for idempotent no-op toggles; `cmd.description`/`tool.description`/`tool.guideline.*` localization.
+- **Envelope section label localization (RF-330-b / RF-348)**: `## [ENV]` / `## [HELPERS]` / `## [STATE]` / `## [INPUT]` / `## [OUTPUT]` / `## [REFLECTION]` / `## [CONTEXT]` / `## [DUMP]` / `## [END]` headers now render in the active UI locale (`[AMBIENTE]/[AJUDANTES]/[ESTADO]/[ENTRADA]/[SAÍDA]/[REFLEXÃO]/[CONTEXTO]/[DUMP]/[FIM]` in pt-br) while the parser keeps canonical English labels in `section.label` for wire-format stability. Implemented via a reverse-map built from `CATALOGS` plus a widened `SECTION_MARKER` regex (`[A-ZÀ-ÖØ-Ý]+`) to match accented characters.
+
+### Fixed (PATCH)
+- **RF-330 (UX) — bare `/polyrepl` renders ONE notification, not two**: the menu and the deactivation side-effects are now merged into a single `ctx.ui.notify()` call (pi's TUI replaces the previous notification when a new one fires, so two consecutive calls meant the menu was lost to the side-effects toast).
+- **RNF-08 (test isolation) — locale cache reset per test**: vitest global setup file (`tests/setup/reset-i18n.ts`) clears the `liveLocaleByRoot` map and forces `en-us` for the project cwd before each test, preventing stale pt-br on `.agent/polyrepl-state.json` from polluting tests that assert English patterns. Added `setLiveLocaleForTests(locale, projectRoot?)` helper.
+- **RF-330-b (parser) — `section.label` stays canonical English**: the envelope parser (`parseEnvelopeSections` + `sectionBody`) keeps `section.label` as canonical so the canonical reverse-map resolves `[AMBIENTE]`/`[SAÍDA]`/`[REFLEXÃO]` (etc.) back to `ENV`/`OUTPUT`/`REFLECTION` for parser-stable lookups. `buildCollapsedPreview` was updated to use the bare canonical label for `subtaskSection`.
+
+## [0.7.2] - 2026-09-01
+
+### Changed (PATCH → 0.7.2)
+- Pre-1.0 phase: 0.7.2 is a transitive PATCH release on the 0.7.0 line that introduced the canonical `polyrepl=` env key (RF-96) and per-turn dispose (RF-DISPOSE). No public-API breaking change.
+
+## [0.7.0] - 2026-08-30
+
+
 ## [0.7.0] - 2026-08-30
 
 ### Added (MINOR)

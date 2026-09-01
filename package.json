@@ -1,9 +1,18 @@
 {
   "name": "polyrepl",
-  "version": "0.7.2",
+  "version": "0.8.3",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Lua + Python) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; Python is the default.",
-  "keywords": ["pi-package", "pi-extension", "lua", "python", "repl", "rlm", "polyglot", "jupyter"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "lua",
+    "python",
+    "repl",
+    "rlm",
+    "polyglot",
+    "jupyter"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +21,11 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "test": "vitest run",
@@ -36,6 +49,8 @@
     "vitest": "^2.1.9"
   },
   "pi": {
-    "extensions": ["./dist/index.js"]
+    "extensions": [
+      "./dist/index.js"
+    ]
   }
 }

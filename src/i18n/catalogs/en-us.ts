@@ -28,6 +28,20 @@ export const enUs: Record<string, string> = {
   "menu.cmd.toolOnOff": "on | off | activate | deactivate",
   "menu.cmd.toolOnOff.detail": "Toggle the polyrepl tool itself in/out of the active set (L3 lockout guard keeps builtins/extensions available).",
 
+  // Envelope section labels (RF-330-b / RF-348) — localized at RENDER time.
+  // The parser uses canonical English (`section.label`); the rendered `## [LABEL]`
+  // header uses the localized translation. Wired in `src/repl/envelope.ts`.
+  "env.section.ENV": "ENV",
+  "env.section.HELPERS": "HELPERS",
+  "env.section.SUBTASKS": "SUBTASKS",
+  "env.section.STATE": "STATE",
+  "env.section.INPUT": "INPUT",
+  "env.section.OUTPUT": "OUTPUT",
+  "env.section.REFLECTION": "REFLECTION",
+  "env.section.CONTEXT": "CONTEXT",
+  "env.section.DUMP": "DUMP",
+  "env.section.END": "END",
+
   // Language subdomain (RF-322/323/327)
   "language.listHeader": "Available UI locales",
   "language.activeMarker": "active",

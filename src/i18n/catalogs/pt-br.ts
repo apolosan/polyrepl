@@ -29,6 +29,21 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.toolOnOff": "on | off | ativar | desativar",
   "menu.cmd.toolOnOff.detail": "Ativar ou desativar a ferramenta polyrepl no conjunto ativo (a guarda L3 mantém nativos/extensões disponíveis).",
 
+  // Rótulos das seções do envelope (RF-330-b / RF-348) — localizados no
+  // momento da renderização. O parser usa a forma canônica em inglês
+  // (`section.label`); o cabeçalho renderizado `## [RÓTULO]` usa a tradução.
+  // Conectado em `src/repl/envelope.ts`.
+  "env.section.ENV": "AMBIENTE",
+  "env.section.HELPERS": "AJUDANTES",
+  "env.section.SUBTASKS": "SUBTAREFAS",
+  "env.section.STATE": "ESTADO",
+  "env.section.INPUT": "ENTRADA",
+  "env.section.OUTPUT": "SAÍDA",
+  "env.section.REFLECTION": "REFLEXÃO",
+  "env.section.CONTEXT": "CONTEXTO",
+  "env.section.DUMP": "DUMP",  // termo técnico mantido em inglês
+  "env.section.END": "FIM",
+
   // Language subdomain (RF-322/323/327)
   "language.listHeader": "Idiomas disponíveis da interface",
   "language.activeMarker": "ativo",
