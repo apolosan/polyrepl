@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { annotateTruncation, buildToolText } from "../../src/tools/format.js";
+import { rememberLocale, resetLiveLocaleForTests } from "../../src/i18n/index.js";
 
 // RF-04: print-gating — truncamento 50KB/2000 linhas com anotação de contagens
 // e caminho do arquivo completo.
@@ -48,4 +49,63 @@ describe("annotateTruncation direto", () => {
   it("retorna null quando não truncado", () => {
     expect(annotateTruncation({ truncated: false, content: "x" }, undefined)).toBeNull();
   });
+
+
+// ===========================================================================
+// RF-DUMP-ERROR-LOCALE: [DUMP][ERROR] vs [DUMP][ERRO] per active locale.
+// Bug: src/tools/format.ts:51 hardcoded `[ERROR] ${result.error}` literal;
+// the dump.body.errorHeader catalog key was added but never consumed.
+// Fix: import t() from i18n and replace literal with t("dump.body.errorHeader").
+// ===========================================================================
+describe("buildToolText — [DUMP][ERROR] marker per active locale (RF-DUMP-ERROR-LOCALE)", () => {
+  it("RF-DUMP-ERROR-LOCALE: en-us locale emits [DUMP][ERROR] prefix on error blocks", () => {
+    rememberLocale("en-us");
+    try {
+      const text = buildToolText(
+        { ok: false, error: "turn:1: attempt to index nil", output: "" },
+        null,
+      );
+      expect(text).toContain("[DUMP][ERROR]");
+      // Existing substring assertion still holds ([ERROR] is part of [DUMP][ERROR])
+      expect(text).toContain("[ERROR]");
+      expect(text).not.toContain("[DUMP][ERRO]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-DUMP-ERROR-LOCALE: pt-br locale emits [DUMP][ERRO] prefix on error blocks", () => {
+    rememberLocale("pt-br");
+    try {
+      const text = buildToolText(
+        { ok: false, error: "turn:1: erro de runtime", output: "" },
+        null,
+      );
+      expect(text).toContain("[DUMP][ERRO]");
+      expect(text).not.toContain("[DUMP][ERROR]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-DUMP-ERROR-LOCALE: switching locale updates the marker on the very next error buildToolText call", () => {
+    rememberLocale("en-us");
+    const enText = buildToolText(
+      { ok: false, error: "first error", output: "" },
+      null,
+    );
+    expect(enText).toContain("[DUMP][ERROR]");
+
+    rememberLocale("pt-br");
+    const ptText = buildToolText(
+      { ok: false, error: "segundo erro", output: "" },
+      null,
+    );
+    expect(ptText).toContain("[DUMP][ERRO]");
+    expect(ptText).not.toContain("[DUMP][ERROR]");
+
+    resetLiveLocaleForTests();
+  });
+});
+
 });

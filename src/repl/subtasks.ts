@@ -83,7 +83,15 @@ export interface SubtaskResult {
   contextAnchored?: boolean;
 }
 
-const NOTICE_NO_LLM = i18nT("notice.noLlm.subtasks");
+/**
+ * RF-SYNTHETIC-NOTICE-LOCALE: resolve the synthetic fallback notice
+ * lazily (per call) so it always reflects the active UI locale.
+ * Previously a module-load const; that masked locale switches, similar
+ * to the REFLECTION_NOTICE bug fixed in envelope.ts.
+ */
+function getNoticeNoLlm(): string {
+  return i18nT("notice.noLlm.subtasks");
+}
 
 /** Injected sub-LLM call (Strategy seam; the per-turn rlm.llmQuery in production). */
 export type SubtaskLlmQuery = (prompt: string) => Promise<string>;
@@ -309,7 +317,7 @@ export async function generateSubtasks(
   const prev = (req.previousContext ?? "").trim();
   const contextAnchored = prev.length > 0;
   if (!llmQuery) {
-    const fb = fallbackSubtaskState(NOTICE_NO_LLM);
+    const fb = fallbackSubtaskState(getNoticeNoLlm());
     return { state: fb.state, llmUsed: false, notice: fb.notice, contextAnchored };
   }
   let raw: string;
@@ -339,7 +347,7 @@ export async function generateSubtasks(
     return {
       state: { subtasks: ordered, updated_at: now().toISOString() },
       llmUsed: true,
-      notice: "(subtasks: no trunk returned by sub-LLM — synthetic trunk injected)",
+      notice: getNoticeNoLlm(),
       trunkInjected: true,
       contextAnchored,
     };

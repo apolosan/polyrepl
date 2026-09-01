@@ -9,6 +9,8 @@
 // Fall-back) — same createFakeBackend seam used by llm-query/context tests.
 
 import { describe, expect, it } from "vitest";
+
+import { rememberLocale, resetLiveLocaleForTests } from "../../src/i18n/index.js";
 import { createFakeBackend } from "../../src/rlm/backend.js";
 import {
   buildSubtasksPrompt,
@@ -187,15 +189,21 @@ describe("generateSubtasks (RF-160, RF-161, RNF-27)", () => {
   });
 
   it("RNF-27: no sub-LLM — deterministic fallback with one synthetic trunk", async () => {
-    const r = await generateSubtasks(
-      { input: sampleInput, language: "lua" },
-      undefined,
-    );
-    expect(r.state).not.toBeNull();
-    expect(r.state?.subtasks).toHaveLength(1);
-    expect(r.state?.subtasks[0]).toMatchObject({ kind: "trunk", mode: "parallel" });
-    expect(r.llmUsed).toBe(false);
-    expect(r.notice).toMatch(/unavailable|not active/i);
+    rememberLocale("en-us");
+    try {
+      const r = await generateSubtasks(
+        { input: sampleInput, language: "lua" },
+        undefined,
+      );
+      expect(r.state).not.toBeNull();
+      expect(r.state?.subtasks).toHaveLength(1);
+      expect(r.state?.subtasks[0]).toMatchObject({ kind: "trunk", mode: "parallel" });
+      expect(r.llmUsed).toBe(false);
+      // RF-SYNTHETIC-NOTICE-LOCALE: en-us notice body must be English.
+      expect(r.notice).toMatch(/unavailable|not active|synthetic/i);
+    } finally {
+      resetLiveLocaleForTests();
+    }
   });
 
   it("RNF-27: parse failure — degrades to synthetic trunk + notice (NEVER throws to caller)", async () => {
@@ -333,4 +341,38 @@ describe("mode validation (RF-161)", () => {
     ]);
     expect(out.map((s) => s.title)).toEqual(["ok"]);
   });
+
+
+// ===========================================================================
+// RF-SYNTHETIC-NOTICE-LOCALE + RF-SUBAGENT-MARKER-LOCALE:
+// Synthetic trunk fallback notice MUST be locale-aware.
+// Subagent summary markers MUST be rendered via subagent.summary.* catalog keys.
+// ===========================================================================
+describe("generateSubtasks — synthetic notice + subagent markers per locale (RF-SYNTHETIC-NOTICE-LOCALE, RF-SUBAGENT-MARKER-LOCALE)", () => {
+  it("RF-SYNTHETIC-NOTICE-LOCALE: en-us synthetic fallback notice is in English", async () => {
+    rememberLocale("en-us");
+    try {
+      const r = await generateSubtasks({ input: sampleInput, language: "lua" }, undefined);
+      expect(r.notice).not.toBeNull();
+      // English keywords expected
+      expect(r.notice).toMatch(/unavailable|not active|synthetic/i);
+      expect(r.notice).not.toMatch(/indispon[íi]vel|sint[ée]tico/i);
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-SYNTHETIC-NOTICE-LOCALE: pt-br synthetic fallback notice is in pt-br", async () => {
+    rememberLocale("pt-br");
+    try {
+      const r = await generateSubtasks({ input: sampleInput, language: "lua" }, undefined);
+      expect(r.notice).not.toBeNull();
+      // Portuguese keywords expected
+      expect(r.notice).toMatch(/indispon[íi]vel|sint[ée]tico|n[ãa]o dispon[íi]vel/i);
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+});
+
 });

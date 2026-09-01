@@ -166,7 +166,8 @@ export const ptBr: Record<string, string> = {
 "prompt.heading.output": "SAÍDA",
 
 // REFLECTION_NOTICE content
-"reflection.notice.en": "[REFLECTION_NOTICE] esta seção é uma passagem metacognitiva sobre o turno anterior — analise o que o modelo fez, o que funcionou, o que falhou e como o próximo turno pode ser melhorado. Seja específico e conciso.",
-"reflection.notice.pt": "[aviso] As perguntas anteriores são orientação reflexiva e esclarecimentos. Responda ou ignore-as a seu critério, ESPECIALMENTE quando necessário para evitar regressão ou um dano real (por exemplo, violação de restrição crítica, perda de dados ou ação destrutiva), e também quando não estiver tão certo sobre o que está fazendo. Continue sua tarefa a menos que uma das perguntas revele um bloqueio real.",
+"reflection.notice": "[aviso] As perguntas anteriores são orientação reflexiva e esclarecimentos. Responda ou ignore-as a seu critério, ESPECIALMENTE quando necessário para evitar regressão ou um dano real (por exemplo, violação de restrição crítica, perda de dados ou ação destrutiva), e também quando não estiver tão certo sobre o que está fazendo. Continue sua tarefa a menos que uma das perguntas revele um bloqueio real.",
+  "reflection.notice.en": "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.",
+  "reflection.notice.pt": "[aviso] As perguntas anteriores são orientação reflexiva e esclarecimentos. Responda ou ignore-as a seu critério, ESPECIALMENTE quando necessário para evitar regressão ou um dano real (por exemplo, violação de restrição crítica, perda de dados ou ação destrutiva), e também quando não estiver tão certo sobre o que está fazendo. Continue sua tarefa a menos que uma das perguntas revele um bloqueio real.",
 
 };

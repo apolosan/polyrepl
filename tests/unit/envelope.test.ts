@@ -4,7 +4,7 @@
 // ```text to keep output portable and to avoid the unsound Lua long-comment
 // escape that the previous implementation relied on.
 import { describe, expect, it } from "vitest";
-import { buildEnvelope, buildEnvelopeSections , buildCollapsedPreview } from "../../src/repl/envelope.js";
+import { buildEnvelope, buildEnvelopeSections , buildCollapsedPreview, getReflectionNotice } from "../../src/repl/envelope.js";
 
 const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", polyrepl: "0.1.0" };
 const baseDump = { ok: true as const, path: "/tmp/snap.lua", bytes: 1668, keyCount: 7 };
@@ -711,8 +711,11 @@ describe("RF-330-b: envelope section labels are localized at render time", () =>
         reflection: "action: ok",
       });
       expect(env).toContain("## [REFLEXÃO]");
-      // The hardcoded RF-77 notice body stays English (wire-format-ish).
-      expect(env).toContain("[notice]");
+      // RF-77 + RF-IO-14-LOCALE: pt-br locale renders the localized notice prefix.
+      expect(env).toContain("[aviso]");
+      // No English marker leak
+      expect(env).not.toContain("[REFLECTION_NOTICE]");
+      expect(env).not.toContain("[NOTICE_DE_REFLEXÃO]");
     } finally {
       resetLiveLocaleForTests();
     }
@@ -797,4 +800,107 @@ describe("RF-330-b: parser still recognizes localized labels (canonical reverse-
       resetLiveLocaleForTests();
     }
   });
+
+
+// ===========================================================================
+// RF-IO-14-LOCALE/MARKER/SWITCH: REFLECTION_NOTICE per active locale.
+// The bug: getReflectionNotice() used t("reflection.notice.en") regardless of
+// active locale and cached the value, so pt-br mode always saw English text.
+// The fix: renderer uses t("reflection.notice") (auto-resolves to active locale),
+// no module-load cache, and the catalogs use a single "reflection.notice" key.
+// ===========================================================================
+describe("buildEnvelope — REFLECTION_NOTICE per active locale (RF-IO-14-LOCALE)", () => {
+  it("RF-IO-14-LOCALE: en-us locale resolves reflection.notice with [notice] prefix", () => {
+    rememberLocale("en-us");
+    try {
+      const notice = getReflectionNotice();
+      expect(notice.startsWith("[notice]")).toBe(true);
+      // Body must be in English
+      expect(notice).toContain("reflective guidance");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-IO-14-MARKER: pt-br locale resolves reflection.notice with [aviso] prefix", () => {
+    rememberLocale("pt-br");
+    try {
+      const notice = getReflectionNotice();
+      expect(notice.startsWith("[aviso]")).toBe(true);
+      // Body must be in pt-br (Portuguese)
+      expect(notice).toContain("orientação reflexiva");
+      expect(notice).not.toContain("reflective guidance");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-IO-14-SWITCH: switching from en-us to pt-br updates the notice on the very next call (no stale cache)", () => {
+    rememberLocale("en-us");
+    const en = getReflectionNotice();
+    expect(en.startsWith("[notice]")).toBe(true);
+
+    rememberLocale("pt-br");
+    const pt = getReflectionNotice();
+    expect(pt.startsWith("[aviso]")).toBe(true);
+    expect(pt).not.toBe(en);
+
+    resetLiveLocaleForTests();
+  });
+
+  it("RF-IO-14-SWITCH: switching from pt-br to en-us restores the English notice", () => {
+    rememberLocale("pt-br");
+    const pt = getReflectionNotice();
+    expect(pt.startsWith("[aviso]")).toBe(true);
+
+    rememberLocale("en-us");
+    const en = getReflectionNotice();
+    expect(en.startsWith("[notice]")).toBe(true);
+    expect(en).not.toBe(pt);
+
+    resetLiveLocaleForTests();
+  });
+
+  it("RF-IO-14-LOCALE: buildEnvelope in pt-br emits localized REFLEXÃO header AND [aviso] notice prefix", () => {
+    rememberLocale("pt-br");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: [],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+        reflection: "action: ok",
+      });
+      expect(env).toContain("## [REFLEXÃO]");
+      expect(env).toContain("[aviso]");
+      // No English marker leak
+      expect(env).not.toContain("[REFLECTION_NOTICE]");
+      expect(env).not.toContain("[NOTICE_DE_REFLEXÃO]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+
+  it("RF-IO-14-LOCALE: buildEnvelope in en-us emits English [REFLECTION] header AND [notice] marker", () => {
+    rememberLocale("en-us");
+    try {
+      const env = buildEnvelope({
+        env: baseEnv,
+        stateKeys: [],
+        agentVersion: 1,
+        input: "x",
+        output: "y\n",
+        dump: baseDump,
+        reflection: "action: ok",
+      });
+      expect(env).toContain("## [REFLECTION]");
+      expect(env).toContain("[notice]");
+    } finally {
+      resetLiveLocaleForTests();
+    }
+  });
+});
+
 });

@@ -105,29 +105,23 @@ function buildCanonicalLabelMap(): Map<string, string> {
 }
 
 /**
- * RF-77: hardcoded reflective-guidance notice terminating the [REFLECTION]
- * section. Appended by the builder AFTER the analysis body (sub-LLM generated
- * or degradation notice alike) — never LLM-generated, never user-supplied.
- */
-/**
- * RF-77 + RF-IO-14: REFLECTION_NOTICE is now locale-aware. Use the function
- * {@link getReflectionNotice} (or call `t("reflection.notice.en")` directly) so
- * the notice text flips between English and Brazilian Portuguese based on the
- * active UI locale. The deprecated {@link REFLECTION_NOTICE} constant is kept
- * as a re-export for backward compatibility — it returns the English version
- * via `t("reflection.notice.en")` so legacy callers still see a sensible value.
+ * RF-77 + RF-IO-14 + RF-IO-14-LOCALE/MARKER/SWITCH: REFLECTION_NOTICE is
+ * locale-aware via `t("reflection.notice")`, which auto-resolves to the
+ * active UI locale (en-us -> `[notice] The previous questions...`,
+ * pt-br -> `[aviso] As perguntas anteriores...`). NO module-load cache and
+ * NO `globalThis.__RF_NOTICE_CACHE__` — those masked locale switches after
+ * the first call. Call this function (or `t("reflection.notice")` directly)
+ * every time you need the current notice text.
+ *
+ * The legacy `REFLECTION_NOTICE` constant has been removed; callers must
+ * invoke `getReflectionNotice()` to get the current notice (see `buildEnvelope`
+ * usage at line ~189).
  */
 export function getReflectionNotice(): string {
-  // Use the active locale to resolve the notice; falls back to en-us if locale is pt-br.
-  // The catalog keys reflection.notice.en / reflection.notice.pt carry the localized text.
-  const cached = (globalThis as { __RF_NOTICE_CACHE__?: string }).__RF_NOTICE_CACHE__;
-  if (cached) return cached;
-  const out = t("reflection.notice.en");
-  (globalThis as { __RF_NOTICE_CACHE__?: string }).__RF_NOTICE_CACHE__ = out;
-  return out;
+  // No cache: must reflect the active locale on every call.
+  // No fallback to a hardcoded `.en` suffix: the active locale is authoritative.
+  return t("reflection.notice");
 }
-
-export const REFLECTION_NOTICE = getReflectionNotice();
 
 /**
  * Build a Markdown-flavoured envelope as a sequence of sections.
@@ -186,7 +180,7 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     // the Lua REPL" complaint was this lie; routing was already correct).
     { label: "INPUT", body: input.input, lang: "lua" in input.env ? "lua" : "python" },
     { label: "OUTPUT", body: input.output, lang: "text" },
-    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${REFLECTION_NOTICE}`, lang: "text" as const }] : []),
+    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice()}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
     ...(input.dump ? [{ label: "DUMP" as const, body: dumpBody, lang: "text" as const }] : []),
     { label: "END", body: "", lang: undefined },

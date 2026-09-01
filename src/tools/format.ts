@@ -1,6 +1,7 @@
 // RF-04: formatting of model-facing text — printed output, return values,
 // truncation annotation (50KB / 2000 lines) and error block.
 
+import { t } from "../i18n/index.js";
 export interface TurnOk {
   ok: true;
   output: string;
@@ -48,7 +49,7 @@ export function buildToolText(
 ): string {
   if (!result.ok) {
     const parts = [result.output];
-    parts.push(`[ERROR] ${result.error}`);
+    parts.push(`${t("dump.body.errorHeader")} ${result.error}`);
     const joined = parts.filter((p) => p.length > 0).join("\n");
     return annotateTruncation(truncation, fullPath)
       ? `${joined}\n${annotateTruncation(truncation, fullPath)}`

@@ -2,6 +2,11 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer 2.0.0](https://semver.org/).
 
+## [0.9.1] - 2026-09-01
+
+### Changed
+- Version bump 0.8.3 → 0.9.1 (pre-1.0 phase per SemVer rule 7). Note: ceiling rule would normally reset PATCH on MINOR bump (target would be 0.9.0); this release intentionally targets 0.9.1 per release plan. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the test fixtures, requirements matrix (RF-96 in `tests/REQUIREMENTS.md`), and the envelope-display-limit test fixture.
+
 ## [Unreleased]
 
 
