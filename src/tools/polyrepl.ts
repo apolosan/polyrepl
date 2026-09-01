@@ -44,6 +44,8 @@ import { luareplTool } from "./luarepl.js";
 import { pyreplTool } from "./pyrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
+// RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
+import { t } from "../i18n/index.js";
 // RF-188: static ESM imports — `require()` is undefined in ESM strict mode
 // (the project is `"type": "module"`), so the old lazy require() pattern was
 // a silent no-op under Node (the runtime that hosts the polyrepl extension).
@@ -171,28 +173,24 @@ export function recallToolActive(projectRoot?: string): boolean {
 export const polyreplTool = {
   name: "polyrepl",
   label: "Polyrepl",
-  description:
-    [
-      "Polyglot REPL execution: pass `code` and (optionally) `language` (lua | python).",
-      "When `language` is omitted, the tool routes to the backend selected by the persisted hint (set by `/polyrepl lua on` or `/polyrepl python on`); the fallback when no hint exists is Python.",
-      "Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools.",
-      "Prefer the bundled helpers over raw stdlib — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — they return (value, err), never throw.",
-      "Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
-      "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no agent round-trip.",
-      "AGENT_STATE persists across turns inside the kernel; print only what you need to see.",
-    ].join(" "),
-  // RF-99: explicit guidelines — pi's contract requires each guideline to cite
-  // the tool name (per docs/packages.md). The consolidation message is the most
-  // important one (use polyrepl for EVERY action, replacing granular tools).
-  promptGuidelines: [
-    "Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools.",
-    "Use polyrepl state rules: keep data in the kernel's session variables (Python: AGENT_STATE, Lua: AGENT_STATE) which persist across turns; print only what you need to see.",
-    "Use polyrepl for inspection discipline: check metadata first (Python: type(x), len(x); Lua: type(t), #t, sliced previews) — never dump raw data.",
-    "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
-    "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
-    "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
-    "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL (\"python\") is the no-hint fallback (RF-140). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision, 2026-08-31); legacy callers passing `language` are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
-  ],
+  // RF-325: locale-reactive getter — pi re-reads the tool definition whenever it
+  // builds the system prompt, so a locale switch takes effect on the next turn.
+  get description(): string {
+    return t("tool.description");
+  },
+  // RF-325: locale-reactive getter — returns the localized guidelines array on
+  // every access. Keys tool.guideline.1..N must exist in every catalog.
+  get promptGuidelines(): string[] {
+    return [
+      t("tool.guideline.1"),
+      t("tool.guideline.2"),
+      t("tool.guideline.3"),
+      t("tool.guideline.4"),
+      t("tool.guideline.5"),
+      t("tool.guideline.6"),
+      t("tool.guideline.7"),
+    ];
+  },
   parameters: Type.Object({
     code: Type.String({ description: "Script to execute on the active REPL backend." }),
 

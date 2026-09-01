@@ -1,15 +1,27 @@
-// RF-10/RF-11/RF-12/RF-100..RF-105/RNF-07: meta-command /polyrepl.
+// RF-10/RF-11/RF-12/RF-100..RF-105/RF-110..RF-112/RF-120..RF-122/RF-130/RF-189
+// /RF-322/RF-323/RF-324/RF-327/RF-330/RF-335: meta-command /polyrepl.
+//
 // Subdomains:
-//   - builtin   activate|on | deactivate|off      (pi built-in tools)
-//   - extension activate|on | deactivate|off      (tools from OTHER extensions/MCP)
-//   - lua       activate|on | deactivate|off      (REPL mode switch — auto-exclusive with python)
-//   - python    activate|on | deactivate|off      (REPL mode switch — auto-exclusive with lua)
-// Mirrors builtin-toggle.ts: NO closure state — the mode is always derived
-// from getActiveTools + getAllTools (idempotent and /reload-proof).
-// COMMAND != TOOL `polyrepl` (consolidated since RF-99).
+//   - builtin    activate|on | deactivate|off     (pi built-in tools)
+//   - extension  activate|on | deactivate|off     (tools from OTHER extensions/MCP)
+//   - lua        activate|on | deactivate|off     (REPL mode switch — auto-exclusive with python)
+//   - python     activate|on | deactivate|off     (REPL mode switch — auto-exclusive with lua)
+//   - language   [<id>]                           (list or switch UI locale — RF-322/323)
+//   - on|off|activate|deactivate                  (the polyrepl TOOL itself — RF-189)
+//
+// RF-324/RF-330: every user-facing string is routed through t() (the i18n
+// resolver in src/i18n/index.ts) so the command output honors the active
+// locale on every turn. RF-330: bare `/polyrepl` renders a localized MENU
+// (title, version, live status, full subdomain list, locale switch hint).
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from "../i18n/index.js";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
-import { handleReplSubcommand, handleToolActivationSubcommand } from "./repl-toggle.js";
+import {
+  handleReplSubcommand,
+  handleToolActivationSubcommand,
+} from "./repl-toggle.js";
+import { recallLanguage } from "./polyrepl.js";
+import { POLYREPL_VERSION } from "../version.js";
 
 export interface BuiltinToggleApi {
   getActiveTools(): string[];
@@ -20,11 +32,10 @@ export interface BuiltinToggleApi {
 export interface ToggleResult {
   changed: boolean;
   message: string;
+  /** RF-327: notify level override — undefined defers to the handler default. */
+  level?: "info" | "warning";
 }
 
-// Re-exports so tests and consumers can import the polyrepl subdomain handlers
-// from the central `builtin-toggle` module (the single source of truth for
-// `/polyrepl ...` command routing, per RF-189).
 export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
 
@@ -43,13 +54,13 @@ export function deactivateBuiltins(api: BuiltinToggleApi): ToggleResult {
   const active = api.getActiveTools();
   const next = active.filter((n) => !builtins.has(n));
   if (next.length === active.length) {
-    return { changed: false, message: "polyrepl builtin: already deactivated — nothing to do." };
+    return { changed: false, message: t("builtin.alreadyOff") };
   }
   api.setActiveTools(next);
   const removed = active.length - next.length;
   return {
     changed: true,
-    message: `polyrepl builtin: ${removed} built-in tool(s) DEACTIVATED; ${next.length} active (polyrepl tools + extensions/MCP).`,
+    message: t("builtin.deactivated", { count: removed, remaining: next.length }),
   };
 }
 
@@ -59,96 +70,175 @@ export function activateBuiltins(api: BuiltinToggleApi): ToggleResult {
   const active = new Set(api.getActiveTools());
   const missing = [...builtins].filter((n) => !active.has(n));
   if (missing.length === 0) {
-    return { changed: false, message: "polyrepl builtin: nothing to restore — all already active." };
+    return { changed: false, message: t("builtin.nothingToRestore") };
   }
   const next = [...active, ...missing];
   api.setActiveTools(next);
   return {
     changed: true,
-    message: `polyrepl builtin: ${missing.length} built-in tool(s) RESTORED; ${next.length} active in total.`,
+    message: t("builtin.restored", { count: missing.length, remaining: next.length }),
   };
 }
 
-const USAGE =
-  "usage: /polyrepl builtin|extension|lua|python activate|on|deactivate|off (alias: on=activate, off=deactivate)";
+// RF-322: bare `language` (no id) — list every available locale, mark the active one,
+// localized. Performs NO state write.
+export function handleLanguageList(): ToggleResult {
+  const active = recallLocale();
+  const locales = listLocales();
+  const lines: string[] = [t("language.listHeader"), ""];
+  for (const loc of locales) {
+    const marker = loc.id === active ? " * " : "   ";
+    const suffix = loc.id === active ? ` (${t("language.activeMarker")})` : "";
+    lines.push(`${marker}${loc.id}  ${loc.label}${suffix}`);
+  }
+  lines.push("", t("language.available"));
+  return { changed: false, message: lines.join("\n") };
+}
 
-const HELP = [
-  "polyrepl — pi coding agent tool manager + REPL language switcher",
-  "",
-  "Usage:",
-  "  /polyrepl                                  Show this help + deactivate built-ins and extensions",
-  "  /polyrepl builtin activate|on              Restore pi built-in tools",
-  "  /polyrepl builtin deactivate|off           Remove built-in tools (extensions + polyrepl tool remain)",
-  "  /polyrepl extension activate|on            Restore tools from other extensions/MCP",
-  "  /polyrepl extension deactivate|off         Remove tools from other extensions/MCP (polyrepl tool remains)",
-  "  /polyrepl lua activate|on                  Switch the single polyrepl tool to the Lua backend (python auto-off)",
-  "  /polyrepl lua deactivate|off               Switch AWAY from Lua (python auto-on — auto-exclusive)",
-  "  /polyrepl python activate|on               Switch the single polyrepl tool to the Python backend (lua auto-off)",
-  "  /polyrepl python deactivate|off            Switch AWAY from Python (lua auto-on — auto-exclusive)",
-  "",
-  "Default behaviour (no arguments):",
-  "  Deactivates built-ins + extensions — only the consolidated polyrepl tool stays active.",
-  "",
-  "REPL switching is auto-exclusive: exactly ONE language mode is ON at any time.",
-  "There is a single consolidated polyrepl tool; lua/python select which backend it routes to.",
-  "The polyrepl tool itself is NEVER deactivated by language toggles (no REPL lockout).",
-].join("\n");
+// RF-323/RF-327: handle `language <id>` — switch + persist + confirm in the NEW locale.
+// Errors come back as ToggleResult with changed=false so the caller can warn.
+export function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
+  const norm = normalizeLocaleId(rawId);
+  if (!norm) {
+    const ids = listLocales().map((l) => l.id).join(", ");
+    return {
+      changed: false,
+      level: "warning", // RF-327: invalid id is a usage error
+      message: `${t("language.invalid", { id: String(rawId ?? "") })} ${t("language.invalidAvailable", { ids })}`,
+    };
+  }
+  const current = recallLocale();
+  if (current === norm) {
+    const loc = listLocales().find((l) => l.id === norm)!;
+    return {
+      changed: false,
+      level: "info", // RF-323: idempotent no-op, NOT a warning
+      message: t("language.already", { id: norm, label: loc.label }),
+    };
+  }
+  rememberLocale(norm);
+  // Confirm in the NEW locale (so the message itself reflects the switch).
+  const loc = listLocales().find((l) => l.id === norm)!;
+  return {
+    changed: true,
+    level: "info",
+    message: t("language.switched", { id: norm, label: loc.label }, norm),
+  };
+}
+
+// RF-330: build the extension MENU. Structured text — title, version, live status
+// (REPL backend, polyrepl tool, builtin/extension counts, UI locale), and the full
+// subdomain command list including the new `language` command. Localized.
+export function buildMenu(api: BuiltinToggleApi): string {
+  // Capture the active set BEFORE applying the RF-130 side-effect so the
+  // status section reports the live state the user actually sees.
+  const active = api.getActiveTools();
+  const all = api.getAllTools();
+  const builtins = all.filter((tt) => tt.sourceInfo?.source === "builtin").map((tt) => tt.name);
+  const others = all.filter(
+    (tt) => tt.sourceInfo?.source !== "builtin" && tt.name !== "polyrepl",
+  ).map((tt) => tt.name);
+  const builtinActiveCount = active.filter((n) => builtins.includes(n)).length;
+  const otherActiveCount = active.filter((n) => others.includes(n)).length;
+  const replLang = recallLanguage() ?? "python";
+  const polyreplActive = active.includes("polyrepl");
+  const uiLocale = recallLocale();
+
+  const lines: string[] = [
+    `## ${t("menu.title")} (${t("menu.version")} ${POLYREPL_VERSION})`,
+    `_${t("menu.subtitle")}_`,
+    "",
+    `### ${t("menu.statusHeading")}`,
+    `  ${t("menu.status.activeRepl")}: ${replLang}`,
+    `  ${t("menu.status.tool")}: ${polyreplActive ? t("menu.status.yes") : t("menu.status.no")}`,
+    `  ${t("menu.status.builtins")}: ${builtinActiveCount}`,
+    `  ${t("menu.status.extensions")}: ${otherActiveCount}`,
+    `  ${t("menu.status.locale")}: ${uiLocale}`,
+    "",
+    `### ${t("menu.commandsHeading")}`,
+    `  /polyrepl ${t("menu.cmd.builtin")}    — ${t("menu.cmd.builtin.detail")}`,
+    `  /polyrepl ${t("menu.cmd.extension")}  — ${t("menu.cmd.extension.detail")}`,
+    `  /polyrepl ${t("menu.cmd.lua")}        — ${t("menu.cmd.lua.detail")}`,
+    `  /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
+    `  /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
+    `  /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
+    "",
+    t("usage.root"),
+  ];
+  return lines.join("\n");
+}
 
 /** Registers the /polyrepl command. */
 export function registerPolyreplCommand(api: ExtensionAPI): void {
   api.registerCommand("polyrepl", {
     description:
-      "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends: '/polyrepl builtin|extension|lua|python activate|on|deactivate|off'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off).",
+      "polyrepl command — description resolved lazily at registration time. " +
+      "Live localized copy available via t('cmd.description').",
     handler: async (args, ctx) => {
       const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
       const notify = (msg: string, level?: string): void => {
         (ctx as { ui?: { notify(m: string, l?: string): void } } | undefined)?.ui?.notify(msg, level);
       };
-      // No arguments: help + defaults (RF-130: deactivate built-ins + extensions)
+      // No arguments: render the MENU (RF-330) + apply the RF-130 deactivation
+      // side-effect (builtins + extensions off; polyrepl kept).
       if (parts.length === 0) {
-        notify(HELP, "info");
+        notify(buildMenu(api), "info");
         const builtinResult = deactivateBuiltins(api);
         const extResult = handleExtensionSubcommand(["extension", "deactivate"], api);
-        const msgs = [builtinResult.message];
-        if (extResult) msgs.push(extResult.message);
-        notify(msgs.join("\n"), "info");
+        const sideEffects = [builtinResult.message];
+        if (extResult) sideEffects.push(extResult.message);
+        notify(sideEffects.join("\n"), "info");
         return;
       }
-      // RF-189: bare on|off|activate|deactivate subdomain (tool activation toggle)
+      // RF-322/RF-323/RF-327: language subdomain — list or switch.
+      if (parts[0] === "language") {
+        try {
+          const r = parts[1] === undefined ? handleLanguageList() : handleLanguageSwitch(parts[1]);
+          // RF-327: invalid locale id (no changed) => warning; valid (changed OR
+          // already-active idempotent no-op) => info.
+          notify(r.message, r.changed ? "info" : (r.level ?? "warning"));
+        } catch (e) {
+          notify((e as Error).message, "warning");
+        }
+        return;
+      }
+      // RF-189: bare on|off|activate|deactivate subdomain (tool activation toggle).
       if (parts[0] === "on" || parts[0] === "off" || parts[0] === "activate" || parts[0] === "deactivate") {
         try {
           const r = handleToolActivationSubcommand(parts, api);
-          if (!r) throw Object.assign(new Error(USAGE), { usage: true });
-          notify(r.message, r.changed ? "info" : "warning");
+          if (!r) throw Object.assign(new Error(t("usage.unknown")), { usage: true });
+          notify(r.message, r.changed ? "info" : "info");
         } catch (e) {
           notify((e as Error).message, "warning");
         }
         return;
       }
-      // RF-100..RF-105: lua|python subdomain (REPL switching)
+      // RF-100..RF-105/RF-335: lua|python subdomain (REPL switching).
       if (parts[0] === "lua" || parts[0] === "python") {
         try {
-          // RF-CWD-WRITER: extract ctx.cwd from pi's runtime and forward it
-          // to the writer so the persisted hint lands in the same project
-          // root that polyreplTool.execute will read from. Falls back to
-          // process.cwd() when ctx.cwd is absent (backward compat with any
-          // future caller that does not supply a cwd).
           const projectRoot =
             (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
           const r = handleReplSubcommand(parts, api, projectRoot);
-          if (!r) throw Object.assign(new Error(USAGE), { usage: true });
-          notify(r.message, r.changed ? "info" : "warning");
+          if (!r) throw Object.assign(new Error(t("repl.usage")), { usage: true });
+          // RF-335: tag indicates the language ACTIVE after the operation.
+          //   on/activate <lang>  -> tag = <lang> (just activated)
+          //   off/deactivate <lang> -> tag = complement (just activated)
+          const action = parts[1];
+          const isOff = action === "off" || action === "deactivate";
+          const tagLang = isOff ? (parts[0] === "lua" ? "python" : "lua") : parts[0];
+          const tag = `[${tagLang === "lua" ? "LUAREPL" : "PYREPL"}]`;
+          notify(`${tag} ${r.message}`, "info");
         } catch (e) {
           notify((e as Error).message, "warning");
         }
         return;
       }
-      // RF-120..RF-122: extension subdomain (singular "extension" per user spec)
+      // RF-120..RF-122: extension subdomain (singular "extension" per user spec).
       if (parts[0] === "extension") {
         try {
           const extResult = handleExtensionSubcommand(parts, api) ?? {
             changed: false,
-            message: "usage: /polyrepl extension activate|on|deactivate|off",
+            message: t("usage.unknown"),
           };
           notify(extResult.message, extResult.changed ? "info" : "warning");
         } catch (e) {
@@ -156,7 +246,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         }
         return;
       }
-      // RF-110..RF-112: builtin subdomain (with on/off aliases)
+      // RF-110..RF-112: builtin subdomain (with on/off aliases).
       if (
         parts[0] !== "builtin" ||
         (parts[1] !== "activate" &&
@@ -164,7 +254,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           parts[1] !== "deactivate" &&
           parts[1] !== "off")
       ) {
-        notify(USAGE, "warning");
+        notify(t("usage.unknown"), "warning");
         return;
       }
       const result =
@@ -176,14 +266,10 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
   });
 }
 
-
-/**
- * RF-12: per-turn guard injected by the factory — applies `deactivate` on every
- * turn (product invariant: no agent turn runs with builtins active). The guard
- * is set once at session_start and fired on every `before_agent_start`. The
- * RF-99 consolidation keeps this in builtin-toggle.ts (where the toggle logic
- * lives), not on the individual tool module.
- */
+// =============================================================================
+// RF-12: per-turn guard injected by the factory — applies `deactivate` on every
+// turn. Set once at session_start and fired on every `before_agent_start`.
+// =============================================================================
 let builtinGuard: (() => void) | null = null;
 export function setBuiltinGuard(fn: () => void): void {
   builtinGuard = fn;

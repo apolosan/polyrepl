@@ -35,3 +35,8 @@ export function getPolyreplVersion(): string {
   _cached = "0.0.0";
   return _cached;
 }
+
+
+/** RF-96 + RF-330: the eagerly-evaluated constant form (used by importers that
+ * want a static reference, e.g. the bare `/polyrepl` menu title). */
+export const POLYREPL_VERSION: string = getPolyreplVersion();

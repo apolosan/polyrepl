@@ -1,11 +1,12 @@
-// RF-100..RF-105 + RF-140 (default REPL): /polyrepl lua|python subdomain +
-// session-start default. NO closure state — derived from getActiveTools+setActiveTools.
-// RF-185: lua/python are AUTO-EXCLUSIVE modes of the SINGLE consolidated
-// `polyrepl` tool: exactly one language is ON at any time, `/polyrepl <lang> on`
-// switches to <lang> (complement auto-off), and `/polyrepl <lang> off` switches
-// to the complement — the shared tool itself is NEVER deactivated by a language
-// toggle (that would lock out the agent's only action surface, Restriction 1).
+// RF-100..RF-105 + RF-140 (default REPL) + RF-189 (tool activation) +
+// RF-185 (auto-exclusive REPL modes) + RF-324 (i18n): /polyrepl lua|python
+// subdomain + session-start default + tool-activation toggle.
+//
+// NO closure state — derived from getActiveTools+setActiveTools. All user-facing
+// messages are routed through t() (i18n); the builtin-toggle handler prefixes
+// success/idempotent notifications with [LUAREPL]/[PYREPL] per RF-335.
 import type { BuiltinToggleApi } from "./builtin-toggle.js";
+import { t } from "../i18n/index.js";
 import { rememberLanguage, recallLanguage, rememberToolActive, recallToolActive } from "./polyrepl.js";
 
 export type ReplLanguage = "lua" | "python";
@@ -34,11 +35,11 @@ export interface ReplToggleResult {
 }
 
 /**
- * RF-99/RF-185: activate the chosen REPL language. `target` and `other` are the
- * SAME tool name ("polyrepl"); the toggle persists the language hint via
- * rememberLanguage() so subsequent polyrepl calls honor the user's choice, and
- * ensures `polyrepl` is in the active set. The message reports the complement
- * as auto-off so the mutual exclusion is visible to the user.
+ * RF-99/RF-185: activate the chosen REPL language. The toggle persists the
+ * language hint via rememberLanguage() and ensures `polyrepl` is in the active
+ * set. The message is rendered in the ACTIVE locale so the user reads about
+ * the switch in their own language; the builtin-toggle handler prefixes the
+ * tag [LUAREPL]/[PYREPL] (RF-335).
  */
 export function activateRepl(
   api: BuiltinToggleApi,
@@ -51,29 +52,19 @@ export function activateRepl(
   const hadTarget = before.includes(target);
   // RF-LIVE-SWITCH: ALWAYS call api.setActiveTools, even when the tool is
   // already in the active set, so any internal cache pi uses to render the
-  // active toolset to the model is invalidated. User-reported bug (2026-08):
-  // "/polyrepl python off only updates .agent/polyrepl-state.json; the live
-  // session keeps using Python until I exit pi and re-enter." Without this
-  // call when hadTarget=true, the model's view of the toolset could remain
-  // stale until pi restart. When hadTarget=true we re-apply the SAME list
-  // (no-op for active-tools bookkeeping, but a deliberate cache-flush signal).
+  // active toolset to the model is invalidated.
   const next = hadTarget ? before : [...before, target];
   api.setActiveTools(next);
-  // RF-CWD-WRITER: when called from the slash-command path, the caller
-  // supplies `ctx.cwd` so the persisted hint lands in the same project root
-  // that polyreplTool.execute will read from. When undefined (e.g. legacy
-  // callers, ensureDefaultRepl), falls back to process.cwd() (backward
-  // compatible with the prior behavior).
   rememberLanguage(lang, projectRoot);
   return hadTarget
     ? {
         changed: false,
-        message: `polyrepl ${lang}: ${target} already active — hint updated + activeTools re-applied (${other} auto-off, mutually exclusive; cache-flush ensures live routing reflects the new hint immediately).`,
+        message: t("repl.alreadyActive", { lang, tool: target, other, total: next.length }),
         activeRepl: lang,
       }
     : {
         changed: true,
-        message: `polyrepl ${lang}: ${target} ACTIVE (${other} auto-off, mutually exclusive). ${next.length} tools active.`,
+        message: t("repl.activated", { lang, tool: target, other, total: next.length }),
         activeRepl: lang,
       };
 }
@@ -94,7 +85,7 @@ export function deactivateRepl(
   const r = activateRepl(api, next, projectRoot);
   return {
     ...r,
-    message: `polyrepl ${lang}: OFF -> ${next} ON (auto-exclusive; the polyrepl tool stays active). ${r.message}`,
+    message: t("repl.switchedOff", { lang, other: next, detail: r.message }),
   };
 }
 
@@ -134,9 +125,6 @@ export function handleReplSubcommand(
   if (action !== "on" && action !== "off" && action !== "activate" && action !== "deactivate") {
     throw Object.assign(new Error(REPL_USAGE), { usage: true });
   }
-  // Defensive: if a non-string projectRoot is passed, fall back to undefined
-  // (rememberLanguage will then use process.cwd()). Mirrors the existing
-  // pattern in handleToolActivationSubcommand (RF-189).
   const safeRoot: string | undefined = typeof projectRoot === "string" ? projectRoot : undefined;
   return action === "on" || action === "activate"
     ? activateRepl(api, lang, safeRoot)
@@ -169,26 +157,25 @@ export function handleToolActivationSubcommand(
   if (wantActive && isActiveNow) {
     return {
       changed: false,
-      message: "polyrepl tool: already active — no change (idempotent).",
+      message: t("tool.alreadyActive"),
     };
   }
   if (!wantActive && !isActiveNow) {
     return {
       changed: false,
-      message: "polyrepl tool: already inactive — no change (idempotent).",
+      message: t("tool.alreadyInactive"),
     };
   }
 
-  // Apply change.
   rememberToolActive(wantActive, projectRoot);
   const next = wantActive
     ? [...before, "polyrepl"]
-    : before.filter((t) => t !== "polyrepl");
+    : before.filter((tt) => tt !== "polyrepl");
   api.setActiveTools(next);
   return {
     changed: true,
     message: wantActive
-      ? `polyrepl tool: ACTIVE (re-added to active set; ${next.length} tools active).`
-      : `polyrepl tool: INACTIVE (removed from active set; L3 guard will auto-activate builtins+extensions in before_agent_start). ${next.length} tools active.`,
+      ? t("tool.active", { total: next.length })
+      : t("tool.inactive", { total: next.length }),
   };
 }

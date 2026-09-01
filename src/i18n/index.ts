@@ -1,0 +1,122 @@
+// RF-321/RF-322/RF-323/RF-324/RF-325/RF-326/RF-328/RF-330/RF-335/RF-344/RF-345
+// + RNF-08: i18n module — keyed message catalogs (Strategy pattern), per-root
+// write-through cache (Memento pattern), locale registry, and the `t()`
+// resolver. Persisted in .agent/polyrepl-state.json under the reserved key
+// `__polyrepl_ui_locale__`, orthogonal to the REPL language hint and the
+// tool-active flag (RF-328).
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { enUs, LOCALES as EN_LOCALES, DEFAULT_LOCALE } from "./catalogs/en-us.js";
+import { ptBr } from "./catalogs/pt-br.js";
+
+export type LocaleId = "en-us" | "pt-br";
+
+/** RF-209/RF-328: reserved state key — never clobbered by context registration. */
+export const LOCALE_STATE_KEY = "__polyrepl_ui_locale__";
+
+export const CATALOGS: Record<LocaleId, Record<string, string>> = {
+  "en-us": enUs,
+  "pt-br": ptBr,
+};
+
+/** RF-322: locale registry (Registry pattern) — id + native label. */
+export const LIST_LOCALES: ReadonlyArray<{ id: LocaleId; label: string }> = EN_LOCALES;
+
+/** Mirror rememberLanguage: per-root in-memory cache, write-through to disk. */
+const liveLocaleByRoot: Map<string, LocaleId> = new Map();
+
+/** Test isolation helper — clears the entire cache. */
+export function resetLiveLocaleForTests(): void {
+  liveLocaleByRoot.clear();
+}
+
+/** RF-323: case-insensitive locale id resolution; null for unknown ids. */
+export function normalizeLocaleId(raw: string | undefined | null): LocaleId | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase();
+  if (s === "en-us" || s === "pt-br") return s;
+  return null;
+}
+
+/**
+ * RF-323/RNF-08: read the persisted locale. Cache takes precedence over the
+ * file (per-root keying — cache for project A does not satisfy recall for B).
+ * Visible warnings on corrupt JSON (RF-188 contract parity with rememberLanguage).
+ */
+export function recallLocale(projectRoot?: string): LocaleId {
+  const root = projectRoot ?? process.cwd();
+  const cached = liveLocaleByRoot.get(root);
+  if (cached !== undefined) return cached;
+  try {
+    const p = path.join(root, ".agent", "polyrepl-state.json");
+    if (!fs.existsSync(p)) return DEFAULT_LOCALE;
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    const v = data[LOCALE_STATE_KEY];
+    if (v === "en-us" || v === "pt-br") return v;
+    return DEFAULT_LOCALE;
+  } catch (e) {
+    console.warn("polyrepl: failed to read ui locale", e);
+    return DEFAULT_LOCALE;
+  }
+}
+
+/**
+ * RF-323/RNF-08: persist the UI locale. Writes to `.agent/polyrepl-state.json`
+ * preserving sibling keys (language hint, tool-active flag, etc.). Updates the
+ * in-memory cache FIRST so callers see the new value even if the disk write
+ * throws. Visible warnings on write failure (RF-188 parity).
+ */
+export function rememberLocale(locale: LocaleId, projectRoot?: string): void {
+  const root = projectRoot ?? process.cwd();
+  liveLocaleByRoot.set(root, locale);
+  try {
+    const dir = path.join(root, ".agent");
+    fs.mkdirSync(dir, { recursive: true });
+    const statePath = path.join(dir, "polyrepl-state.json");
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(statePath)) {
+      try {
+        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
+      } catch (parseErr) {
+        console.warn("polyrepl: polyrepl-state.json is corrupt; preserving what we can", parseErr);
+      }
+    }
+    existing[LOCALE_STATE_KEY] = locale;
+    fs.writeFileSync(statePath, JSON.stringify(existing));
+  } catch (e) {
+    console.warn(`polyrepl: failed to persist ui locale "${locale}"`, e);
+  }
+}
+
+/** RF-322: list available locales. The returned shape is stable (id + native label). */
+export function listLocales(): ReadonlyArray<{ id: LocaleId; label: string }> {
+  return LIST_LOCALES;
+}
+
+function interpolate(template: string, vars?: Record<string, string | number>): string {
+  if (!vars) return template;
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const v = vars[name];
+    return v === undefined ? `{${name}}` : String(v);
+  });
+}
+
+/**
+ * RF-321/RF-324: resolve a message key in the active locale. Fallback chain:
+ *   1. explicit `locale` arg (one-shot override, no persistence — RF-184 style)
+ *   2. active locale (recallLocale with default root)
+ *   3. en-us (the baseline)
+ *   4. visible `[key]` marker (never throws, never returns empty — debuggable)
+ */
+export function t(
+  key: string,
+  vars?: Record<string, string | number>,
+  locale?: LocaleId,
+): string {
+  const active = locale ?? recallLocale();
+  const fromActive = CATALOGS[active]?.[key];
+  if (typeof fromActive === "string") return interpolate(fromActive, vars);
+  const fromEn = CATALOGS["en-us"][key];
+  if (typeof fromEn === "string") return interpolate(fromEn, vars);
+  return `[${key}]`;
+}

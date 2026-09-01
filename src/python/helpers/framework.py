@@ -202,6 +202,21 @@ class HelpersNamespace:
         """Case-insensitive search over names + docstrings (RF-203)."""
         return search(keyword)
 
+    def load_pack(self, name: str):
+        """RF-343: public utility that loads (or reloads) a pack by absolute path
+        from the helpers directory via ``importlib.util.spec_from_file_location``.
+        Unknown pack raises ImportError naming the pack and the directory."""
+        import importlib.util as _ilu
+        import os as _os
+        _dir = _os.path.dirname(_os.path.abspath(__file__))
+        path = _os.path.join(_dir, f"{name}.py")
+        spec = _ilu.spec_from_file_location(f"_rf94_helper_{name}", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"RF-94: helper pack {name!r} not found in {_dir}")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
 
 # RF-203: the object the kernel preamble binds to `helpers` (backend-python.ts
 # helpersLoadChunk). Packs as attributes + discovery methods in one surface.

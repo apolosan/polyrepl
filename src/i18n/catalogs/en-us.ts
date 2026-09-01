@@ -1,0 +1,102 @@
+// RF-321/RF-326: en-US message catalog (the baseline locale; default).
+// Every key here MUST also exist in pt-br.ts with the same `{placeholder}` set
+// (RF-326 — tested by i18n-core.test.ts).
+export const enUs: Record<string, string> = {
+  // Menu (RF-330)
+  "menu.title": "polyrepl extension menu",
+  "menu.subtitle": "polyrepl is a single consolidated tool — one REPL, two languages, auto-exclusive switching (RF-99 / RF-187 / RF-335).",
+  "menu.version": "version",
+  "menu.statusHeading": "Status",
+  "menu.status.activeRepl": "Active REPL backend",
+  "menu.status.tool": "polyrepl tool",
+  "menu.status.builtins": "Built-in tools active",
+  "menu.status.extensions": "Other-extension tools active",
+  "menu.status.locale": "UI locale",
+  "menu.status.yes": "yes",
+  "menu.status.no": "no",
+  "menu.commandsHeading": "Commands",
+  "menu.cmd.builtin": "builtin activate|on | deactivate|off",
+  "menu.cmd.builtin.detail": "Restore or remove pi built-in tools (extensions + polyrepl tool remain).",
+  "menu.cmd.extension": "extension activate|on | deactivate|off",
+  "menu.cmd.extension.detail": "Restore or remove tools from other extensions/MCP (polyrepl tool remains).",
+  "menu.cmd.lua": "lua activate|on | deactivate|off",
+  "menu.cmd.lua.detail": "Switch the polyrepl tool backend to Lua (python auto-off, auto-exclusive).",
+  "menu.cmd.python": "python activate|on | deactivate|off",
+  "menu.cmd.python.detail": "Switch the polyrepl tool backend to Python (lua auto-off, auto-exclusive).",
+  "menu.cmd.language": "language [<id>]",
+  "menu.cmd.language.detail": "List available UI locales, or switch to <id> (pt-br | en-us).",
+  "menu.cmd.toolOnOff": "on | off | activate | deactivate",
+  "menu.cmd.toolOnOff.detail": "Toggle the polyrepl tool itself in/out of the active set (L3 lockout guard keeps builtins/extensions available).",
+
+  // Language subdomain (RF-322/323/327)
+  "language.listHeader": "Available UI locales",
+  "language.activeMarker": "active",
+  "language.available": "Switch with: /polyrepl language <id>",
+  "language.switched": "UI locale set to {id} ({label}).",
+  "language.already": "UI locale is already {id} ({label}) — no change.",
+  "language.invalid": "Unknown UI locale: {id}.",
+  "language.invalidAvailable": "Available locales: {ids}.",
+
+  // Builtin subdomain (RF-110/111)
+  "builtin.alreadyOff": "polyrepl builtin: already deactivated — nothing to do.",
+  "builtin.deactivated": "polyrepl builtin: {count} built-in tool(s) DEACTIVATED; {remaining} active (polyrepl tools + extensions/MCP).",
+  "builtin.nothingToRestore": "polyrepl builtin: nothing to restore — all already active.",
+  "builtin.restored": "polyrepl builtin: {count} built-in tool(s) RESTORED; {remaining} active in total.",
+
+  // Extension subdomain (RF-120/121)
+  "extension.alreadyOff": "polyrepl extension: nothing to deactivate — all already inactive.",
+  "extension.deactivated": "polyrepl extension: {count} tool(s) from other extensions DEACTIVATED; {remaining} active (polyrepl tools + built-ins).",
+  "extension.nothingToRestore": "polyrepl extension: nothing to restore — all already active.",
+  "extension.restored": "polyrepl extension: {count} tool(s) from other extensions RESTORED; {remaining} active in total.",
+
+  // REPL language toggle (RF-335) — messages are prefixed [LUAREPL]/[PYREPL] in the handler.
+  "repl.activated": "polyrepl {lang}: {tool} ACTIVE ({other} auto-off, mutually exclusive). {total} tools active.",
+  "repl.alreadyActive": "polyrepl {lang}: {tool} already active — hint updated + activeTools re-applied ({other} auto-off, mutually exclusive; cache-flush ensures live routing reflects the new hint immediately).",
+  "repl.switchedOff": "polyrepl {lang}: OFF -> {other} ON (auto-exclusive; the polyrepl tool stays active). {detail}",
+  "repl.usage": "usage: /polyrepl lua|python on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to the complement; the polyrepl tool is never deactivated)",
+
+  // Tool activation (RF-189)
+  "tool.alreadyActive": "polyrepl tool: already active — no change (idempotent).",
+  "tool.alreadyInactive": "polyrepl tool: already inactive — no change (idempotent).",
+  "tool.active": "polyrepl tool: ACTIVE (re-added to active set; {total} tools active).",
+  "tool.inactive": "polyrepl tool: INACTIVE (removed from active set; L3 guard will auto-activate builtins+extensions in before_agent_start). {total} tools active.",
+
+  // Command description (RF-324) — static at registration time; locale-reactive via getter on the wrapper object.
+  "cmd.description": "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends. Subcommands: '/polyrepl builtin|extension|lua|python|language activate|on|deactivate|off [locale]'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off).",
+
+  // Tool description (RF-325) — locale-reactive getter on polyreplTool.
+  "tool.description": "Polyglot REPL execution: pass `code` and (optionally) `timeout_ms`. The tool routes to the backend selected by the persisted hint (set by `/polyrepl lua on` or `/polyrepl python on`); the fallback when no hint exists is Python. Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools. Prefer the bundled helpers over raw stdlib — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — they return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>'). MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no agent round-trip. AGENT_STATE persists across turns inside the kernel; print only what you need to see.",
+  "tool.guideline.1": "Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools.",
+  "tool.guideline.2": "Use polyrepl state rules: keep data in the kernel's session variables (Python: AGENT_STATE, Lua: AGENT_STATE) which persist across turns; print only what you need to see.",
+  "tool.guideline.3": "Use polyrepl for inspection discipline: check metadata first (Python: type(x), len(x); Lua: type(t), #t, sliced previews) — never dump raw data.",
+  "tool.guideline.4": "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
+  "tool.guideline.5": "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
+  "tool.guideline.6": "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
+  "tool.guideline.7": "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL ('python') is the no-hint fallback (RF-140). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision); legacy callers passing 'language' are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
+
+  // Helpers preamble (RF-344)
+  "helpers.preamble.python.intro": "Prefer helpers over raw Python stdlib -- they save tokens, enforce safety guards, and catch errors early.",
+  "helpers.preamble.python.mapping": "open() -> fs.read_file | subprocess.run -> sh.run | print() -> fs.write_file | manual json.dumps -> json.encode",
+  "helpers.preamble.python.importNote": "helpers is PRE-LOADED in the kernel namespace as a global — use helpers.<pack>.<fn>() directly; NO import needed. `import helpers` is also safe and equivalent (the package exposes the same pack surface and discovery methods). Individual packs are also injected as direct globals (fs, sh, state, ...) so even bare fs.read_file(...) / state.set(...) works.",
+  "helpers.preamble.lua.intro": "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.",
+  "helpers.preamble.lua.mapping": "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
+  "helpers.preamble.principles": `Apply design principles when choosing helpers:
+  SOLID: SRP (one helper = one job), OCP (extend via composition, not mutation), LSP (helpers are predictable), DIP (depend on helpers, not raw stdlib), ISP (use only what you need).
+  DRY: reuse helpers instead of rewriting logic; duplication breeds inconsistency and bugs.
+  KISS: pick the simplest helper that fits -- clear logic over clever abstraction.
+  YAGNI: do not invent wrappers for hypothetical needs; build only what the current task demands.
+  SoC: helpers handle I/O and low-level logic; your script handles orchestration.
+  Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.`,
+
+  // Usage messages
+  "usage.root": "usage: /polyrepl builtin|extension|lua|python [activate|on|deactivate|off] | language [<id>]",
+  "usage.unknown": "usage: /polyrepl builtin|extension|lua|python activate|on|deactivate|off (alias: on=activate, off=deactivate)",
+  "usage.language": "usage: /polyrepl language [<id>]",
+};
+
+export type LocaleId = "en-us" | "pt-br";
+export const LOCALES: ReadonlyArray<{ id: LocaleId; label: string }> = [
+  { id: "en-us", label: "English (US)" },
+  { id: "pt-br", label: "Português (Brasil)" },
+];
+export const DEFAULT_LOCALE: LocaleId = "en-us";

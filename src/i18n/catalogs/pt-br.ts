@@ -1,0 +1,96 @@
+// RF-321/RF-326: pt-BR message catalog (Brazilian Portuguese translation).
+// KEY SET and `{placeholder}` SETS MUST match en-us.ts exactly (RF-326 —
+// verified by i18n-core.test.ts). Acronyms (SOLID/DRY/KISS/YAGNI/SoC) are
+// universal; explanatory prose is translated.
+export const ptBr: Record<string, string> = {
+  // Menu (RF-330)
+  "menu.title": "menu da extensão polyrepl",
+  "menu.subtitle": "polyrepl é uma ferramenta única e consolidada — um REPL, duas linguagens, comutação auto-exclusiva (RF-99 / RF-187 / RF-335).",
+  "menu.version": "versão",
+  "menu.statusHeading": "Estado",
+  "menu.status.activeRepl": "Backend REPL ativo",
+  "menu.status.tool": "ferramenta polyrepl",
+  "menu.status.builtins": "Ferramentas nativas ativas",
+  "menu.status.extensions": "Ferramentas de outras extensões ativas",
+  "menu.status.locale": "Idioma da interface",
+  "menu.status.yes": "sim",
+  "menu.status.no": "não",
+  "menu.commandsHeading": "Comandos",
+  "menu.cmd.builtin": "builtin ativar|on | desativar|off",
+  "menu.cmd.builtin.detail": "Restaurar ou remover as ferramentas nativas do pi (extensões + polyrepl permanecem).",
+  "menu.cmd.extension": "extension ativar|on | desativar|off",
+  "menu.cmd.extension.detail": "Restaurar ou remover ferramentas de outras extensões/MCP (polyrepl permanece).",
+  "menu.cmd.lua": "lua ativar|on | desativar|off",
+  "menu.cmd.lua.detail": "Mudar o backend da ferramenta polyrepl para Lua (python desativa automaticamente, auto-exclusivo).",
+  "menu.cmd.python": "python ativar|on | desativar|off",
+  "menu.cmd.python.detail": "Mudar o backend da ferramenta polyrepl para Python (lua desativa automaticamente, auto-exclusivo).",
+  "menu.cmd.language": "language [<id>]",
+  "menu.cmd.language.detail": "Listar idiomas disponíveis da interface ou mudar para <id> (pt-br | en-us).",
+  "menu.cmd.toolOnOff": "on | off | ativar | desativar",
+  "menu.cmd.toolOnOff.detail": "Ativar ou desativar a ferramenta polyrepl no conjunto ativo (a guarda L3 mantém nativos/extensões disponíveis).",
+
+  // Language subdomain (RF-322/323/327)
+  "language.listHeader": "Idiomas disponíveis da interface",
+  "language.activeMarker": "ativo",
+  "language.available": "Mude com: /polyrepl language <id>",
+  "language.switched": "Idioma da interface definido para {id} ({label}).",
+  "language.already": "Idioma da interface já é {id} ({label}) — sem alteração.",
+  "language.invalid": "Idioma desconhecido: {id}.",
+  "language.invalidAvailable": "Idiomas disponíveis: {ids}.",
+
+  // Builtin subdomain (RF-110/111)
+  "builtin.alreadyOff": "polyrepl builtin: já desativado — nada a fazer.",
+  "builtin.deactivated": "polyrepl builtin: {count} ferramenta(s) nativa(s) DESATIVADAS; {remaining} ativas (ferramentas polyrepl + extensões/MCP).",
+  "builtin.nothingToRestore": "polyrepl builtin: nada para restaurar — todas já ativas.",
+  "builtin.restored": "polyrepl builtin: {count} ferramenta(s) nativa(s) RESTAURADAS; {remaining} ativas no total.",
+
+  // Extension subdomain (RF-120/121)
+  "extension.alreadyOff": "polyrepl extension: nada para desativar — todas já inativas.",
+  "extension.deactivated": "polyrepl extension: {count} ferramenta(s) de outras extensões DESATIVADAS; {remaining} ativas (ferramentas polyrepl + nativas).",
+  "extension.nothingToRestore": "polyrepl extension: nada para restaurar — todas já ativas.",
+  "extension.restored": "polyrepl extension: {count} ferramenta(s) de outras extensões RESTAURADAS; {remaining} ativas no total.",
+
+  // REPL language toggle (RF-335) — prefixed with [LUAREPL]/[PYREPL] in the handler.
+  "repl.activated": "polyrepl {lang}: {tool} ATIVA ({other} desativa automaticamente, mutuamente exclusivo). {total} ferramentas ativas.",
+  "repl.alreadyActive": "polyrepl {lang}: {tool} já ativa — dica atualizada + activeTools reaplicadas ({other} desativa automaticamente, mutuamente exclusivo; a limpeza de cache garante que o roteamento ao vivo reflita a nova dica imediatamente).",
+  "repl.switchedOff": "polyrepl {lang}: DESLIGADA -> {other} LIGADA (auto-exclusivo; a ferramenta polyrepl permanece ativa). {detail}",
+  "repl.usage": "uso: /polyrepl lua|python on|off|ativar|desativar (auto-exclusivo: on = muda para <lang>; off = muda para o complemento; a ferramenta polyrepl nunca é desativada)",
+
+  // Tool activation (RF-189)
+  "tool.alreadyActive": "polyrepl tool: já ativa — sem alteração (idempotente).",
+  "tool.alreadyInactive": "polyrepl tool: já inativa — sem alteração (idempotente).",
+  "tool.active": "polyrepl tool: ATIVA (readicionada ao conjunto ativo; {total} ferramentas ativas).",
+  "tool.inactive": "polyrepl tool: INATIVA (removida do conjunto ativo; a guarda L3 reativará nativos+extensões no before_agent_start). {total} ferramentas ativas.",
+
+  // Command description (RF-324)
+  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro).",
+
+  // Tool description (RF-325)
+  "tool.description": "Execução REPL poliglota: passe `code` e (opcionalmente) `timeout_ms`. A ferramenta roteia para o backend selecionado pela dica persistida (definida por `/polyrepl lua on` ou `/polyrepl python on`); quando não há dica, o fallback é Python. Use polyrepl para TODA ação no sistema (ler/gravar/editar/pesquisar arquivos, execução, build, testes) — substitui ferramentas granulares E as antigas ferramentas luarepl/pyrepl. Prefira os helpers embutidos à stdlib pura — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — retornam (valor, erro), nunca lançam exceção. Descubra ANTES de programar: helpers.list(), helpers.help('<nome>'), helpers.search('<palavra>'). Ferramentas MCP são invocadas diretamente via helpers.mcp.call('<servidor>', '<ferramenta>', args) — sem ida e volta pelo agente. AGENT_STATE persiste entre turnos dentro do kernel; imprima apenas o necessário.",
+  "tool.guideline.1": "Use polyrepl para TODA ação no sistema (ler/gravar/editar/pesquisar arquivos, execução, build, testes) — substitui ferramentas granulares E as antigas ferramentas luarepl/pyrepl.",
+  "tool.guideline.2": "Use as regras de estado do polyrepl: mantenha os dados nas variáveis de sessão do kernel (Python: AGENT_STATE, Lua: AGENT_STATE) que persistem entre turnos; imprima apenas o necessário.",
+  "tool.guideline.3": "Use polyrepl para disciplina de inspeção: cheque metadados primeiro (Python: type(x), len(x); Lua: type(t), #t, prévias fatiadas) — nunca despeje dados brutos.",
+  "tool.guideline.4": "Dentro do polyrepl, PREFIRA os helpers embutidos à stdlib pura (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — os helpers retornam (valor, erro), nunca lançam exceção. Descubra ANTES de programar: helpers.list(), helpers.help('<nome>'), helpers.search('<palavra>').",
+  "tool.guideline.5": "Ferramentas MCP são invocadas diretamente via helpers.mcp.call('<servidor>', '<ferramenta>', args) — sem ida e volta pelo polyrepl.",
+  "tool.guideline.6": "polyrepl timeout_ms é parametrizável: mínimo 100 ms, padrão 120000 ms (2 min), máximo 1800000 ms (30 min). Aumente quando o script for mais longo que o padrão (ex.: npm install, cargo build, pipelines de várias etapas).",
+  "tool.guideline.7": "polyrepl roteia por ESTADO: a dica persistida em `.agent/polyrepl-state.json` (definida APENAS por `/polyrepl <lang> on|off`) é a ÚNICA fonte da verdade. DEFAULT_REPL ('python') é o fallback quando não há dica (RF-140). O parâmetro `language` por chamada foi REMOVIDO do schema (revisão estrita RF-184); chamadores legados que passem `language` são silenciosamente ignorados — agentes e sub-agentes NÃO devem executar Lua quando a dica é Python, e NÃO devem executar Python quando a dica é Lua. Não há detecção por conteúdo: enviar sintaxe Lua para um REPL Python é um erro do agente, e o kernel Python retorna erro de sintaxe.",
+
+  // Helpers preamble (RF-344)
+  "helpers.preamble.python.intro": "Prefira os ajudantes (helpers) à stdlib pura do Python -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",
+  "helpers.preamble.python.mapping": "open() -> fs.read_file | subprocess.run -> sh.run | print() -> fs.write_file | json.dumps manual -> json.encode",
+  "helpers.preamble.python.importNote": "helpers já está PRÉ-CARREGADO no namespace do kernel como global — use helpers.<pack>.<fn>() diretamente; NÃO precisa importar. `import helpers` também é seguro e equivalente (o pacote expõe a mesma superfície de packs e métodos de descoberta). Packs individuais também são injetados como globais diretos (fs, sh, state, ...) de modo que fs.read_file(...) / state.set(...) puros também funcionam.",
+  "helpers.preamble.lua.intro": "Prefira os helpers à stdlib pura do Lua -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",
+  "helpers.preamble.lua.mapping": "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | concat manual -> json.encode",
+  "helpers.preamble.principles": `Aplique os princípios de design ao escolher helpers:
+  SOLID: SRP (um helper = uma responsabilidade), OCP (estenda via composição, não mutação), LSP (helpers são previsíveis), DIP (dependa de helpers, não da stdlib pura), ISP (use apenas o que precisa).
+  DRY: reuse helpers em vez de reescrever lógica; duplicação gera inconsistência e bugs.
+  KISS: escolha o helper mais simples que serve -- lógica clara em vez de abstração esperta.
+  YAGNI: não invente wrappers para necessidades hipotéticas; construa apenas o que a tarefa atual exige.
+  SoC: helpers cuidam de I/O e lógica de baixo nível; seu script cuida da orquestração.
+  Fail Fast: helpers validam entradas cedo e falham com erros claros -- nunca engulam falhas em silêncio.`,
+
+  // Usage messages
+  "usage.root": "uso: /polyrepl builtin|extension|lua|python [ativar|on|desativar|off] | language [<id>]",
+  "usage.unknown": "uso: /polyrepl builtin|extension|lua|python ativar|on|desativar|off (alias: on=ativar, off=desativar)",
+  "usage.language": "uso: /polyrepl language [<id>]",
+};

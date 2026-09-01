@@ -5,6 +5,7 @@
 // InterpreterBackend seam — line protocol, message classification and
 // process-group kill semantics are backend-aware while Lua stays byte-identical.
 // USER DECISION (2026-08-26): no rep.lua/luarepl — active interpreter is direct.
+import { t } from "../i18n/index.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -599,26 +600,29 @@ function pythonEnv(): NodeJS.ProcessEnv {
   env.PYTHONNOUSERSITE = "1";
   return env;
 }
-/** RF-66h: motivation preamble for [HELPERS] catalog. */
-export function getHelpersPreamble(language: "lua" | "python" = "lua"): string {
-  const intro =
-    language === "python"
-      ? "Prefer helpers over raw Python stdlib -- they save tokens, enforce safety guards, and catch errors early."
-      : "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.";
-  const mapping =
-    language === "python"
-      ? "open() -> fs.read_file | subprocess.run -> sh.run | print() -> fs.write_file | manual json.dumps -> json.encode"
-      : "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode";
-  return [
-    intro,
-    "Apply design principles when choosing helpers:",
-    "  SOLID: SRP (one helper = one job), OCP (extend via composition, not mutation), LSP (helpers are predictable), DIP (depend on helpers, not raw stdlib), ISP (use only what you need).",
-    "  DRY: reuse helpers instead of rewriting logic; duplication breeds inconsistency and bugs.",
-    "  KISS: pick the simplest helper that fits -- clear logic over clever abstraction.",
-    "  YAGNI: do not invent wrappers for hypothetical needs; build only what the current task demands.",
-    "  SoC: helpers handle I/O and low-level logic; your script handles orchestration.",
-    "  Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.",
-    mapping,
-  ].join("\n");
+/** RF-66h/RF-344: motivation preamble for [HELPERS] catalog — i18n-aware.
+ *  Python branch: localized intro, mapping, AND import-contract guidance
+ *  (helpers pre-loaded; `import helpers` safe; packs as direct globals).
+ *  Lua branch: byte-identical to the pre-i18n text (regression guard). */
+export function getHelpersPreamble(language: "lua" | "python" = "lua", locale?: "en-us" | "pt-br"): string {
+  const intro = t(
+    language === "python" ? "helpers.preamble.python.intro" : "helpers.preamble.lua.intro",
+    undefined,
+    locale,
+  );
+  const mapping = t(
+    language === "python" ? "helpers.preamble.python.mapping" : "helpers.preamble.lua.mapping",
+    undefined,
+    locale,
+  );
+  const principles = t("helpers.preamble.principles", undefined, locale);
+  const lines = [intro, principles, mapping];
+  if (language === "python") {
+    // RF-344: only the Python branch teaches the import contract — the Lua
+    // helpers use a different mechanism and `import helpers` is N/A there.
+    lines.push(t("helpers.preamble.python.importNote", undefined, locale));
+  }
+  return lines.join("\n");
 }
+
 

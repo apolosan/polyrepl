@@ -1,11 +1,14 @@
-// RF-120/RF-121/RF-122/RNF-07: toggle tools from OTHER extensions/MCP via /polyrepl extension.
-// Mirrors builtin-toggle.ts: NO closure state — always derived from
-// getActiveTools+getAllTools (idempotent and /reload-proof).
+// RF-120/RF-121/RF-122/RF-324/RNF-07: toggle tools from OTHER extensions/MCP via
+// /polyrepl extension. NO closure state — always derived from
+// getActiveTools+getAllTools (idempotent and /reload-proof). All user-facing
+// messages are routed through t() (i18n) so the active locale wins.
+//
 // Classification (SDK v0.84.3 evidence):
 //   - built-ins: sourceInfo.source === "builtin"            (agent-session.js L2050)
 //   - extensions: any other source ("local", package...)   (loader.js L447)
-// Anti-lockout (RF-122): the polyrepl tools (luarepl, pyrepl) are never a target.
+// Anti-lockout (RF-122): the polyrepl tool is never a target.
 import type { BuiltinToggleApi, ToggleResult } from "./builtin-toggle.js";
+import { t } from "../i18n/index.js";
 
 /** Tools protected from the extension toggle — lockout would break self-control. */
 // RF-99: only the consolidated `polyrepl` tool is protected — the previous
@@ -16,8 +19,8 @@ function otherExtensionNames(api: BuiltinToggleApi): Set<string> {
   return new Set(
     api
       .getAllTools()
-      .filter((t) => t.sourceInfo?.source !== "builtin" && !PROTECTED.has(t.name))
-      .map((t) => t.name),
+      .filter((tool) => tool.sourceInfo?.source !== "builtin" && !PROTECTED.has(tool.name))
+      .map((tool) => tool.name),
   );
 }
 
@@ -27,13 +30,13 @@ export function deactivateExtensions(api: BuiltinToggleApi): ToggleResult {
   const active = api.getActiveTools();
   const next = active.filter((n) => !targets.has(n));
   if (next.length === active.length) {
-    return { changed: false, message: "polyrepl extension: nothing to deactivate — all already inactive." };
+    return { changed: false, message: t("extension.alreadyOff") };
   }
   api.setActiveTools(next);
   const removed = active.length - next.length;
   return {
     changed: true,
-    message: `polyrepl extension: ${removed} tool(s) from other extensions DEACTIVATED; ${next.length} active (polyrepl tools + built-ins).`,
+    message: t("extension.deactivated", { count: removed, remaining: next.length }),
   };
 }
 
@@ -43,13 +46,13 @@ export function activateExtensions(api: BuiltinToggleApi): ToggleResult {
   const active = new Set(api.getActiveTools());
   const missing = [...targets].filter((n) => !active.has(n));
   if (missing.length === 0) {
-    return { changed: false, message: "polyrepl extension: nothing to restore — all already active." };
+    return { changed: false, message: t("extension.nothingToRestore") };
   }
   const next = [...active, ...missing];
   api.setActiveTools(next);
   return {
     changed: true,
-    message: `polyrepl extension: ${missing.length} tool(s) from other extensions RESTORED; ${next.length} active in total.`,
+    message: t("extension.restored", { count: missing.length, remaining: next.length }),
   };
 }
 
