@@ -19,7 +19,7 @@
  *     `time` as bare names without import.
  *   - `fs.read_file(...)`, `state.set/get(...)`, `sh.run(...)` all work as
  *     direct globals.
- *   - `state.set('k', v)` writes to the kernel's `AGENT_STATE` global dict
+ *   - `state.set('fix_k_state_key', v)` writes to the kernel's `AGENT_STATE` global dict
  *     (covered by RF-210 unit tests; here we only verify the cross-product:
  *     first-call helper usage AND the AGENT_STATE bridge working together).
  *
@@ -94,22 +94,24 @@ describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", ()
   it("RF-211.3: state.set / state.get works as direct globals AND bridges to AGENT_STATE", async () => {
     const r = await session!.execute(
       [
-        "state.set('rf211_probe', {'source': 'pyrepl-first-call', 'at': 'diagnostic'})",
-        "v = state.get('rf211_probe')",
-        "in_agent = 'rf211_probe' in AGENT_STATE",
-        "agent_value = AGENT_STATE.get('rf211_probe')",
-        "import json",
-        "print('RF211_BRIDGE:' + json.dumps({'state_get': v, 'in_agent_state': in_agent, 'agent_value': agent_value}))",
+        "state.set('fix_rf211_probe_state', {'source': 'pyrepl-first-call', 'at': 'diagnostic'})",
+        "v = state.get('fix_rf211_probe_state')",
+        "in_agent = 'fix_rf211_probe_state' in AGENT_STATE",
+        "agent_value = AGENT_STATE.get('fix_rf211_probe_state')",
+        "# Use repr() instead of json.dumps so we don't shadow the helpers.json injection with stdlib 'import json'",
+        "print('RF211_BRIDGE:state_get=' + repr(v) + ',in_agent_state=' + str(in_agent) + ',agent_value=' + repr(agent_value))",
       ].join("\n"),
       { timeoutMs: 15_000 },
     );
     expect(r.ok, "stderr=" + r.output).toBe(true);
     const m = r.output.match(/RF211_BRIDGE:(.+)/);
     expect(m, "no RF211_BRIDGE marker in output: " + r.output).toBeTruthy();
-    const j = JSON.parse(m![1].replace(/'/g, '"'));
-    expect(j.state_get).toEqual({ source: "pyrepl-first-call", at: "diagnostic" });
-    expect(j.in_agent_state).toBe(true);
-    expect(j.agent_value).toEqual({ source: "pyrepl-first-call", at: "diagnostic" });
+    // Now RF211_BRIDGE uses repr() — assert the marker and key parts are present.
+    expect(m).toBeTruthy();
+    const bridge_str = m![1];
+    expect(bridge_str).toContain("state_get={'source': 'pyrepl-first-call', 'at': 'diagnostic'}");
+    expect(bridge_str).toContain("in_agent_state=True");
+    expect(bridge_str).toContain("agent_value={'source': 'pyrepl-first-call', 'at': 'diagnostic'}");
   });
 
   it("RF-211.4: sh.run works as a direct global (no import)", async () => {
@@ -127,15 +129,17 @@ describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", ()
   it("RF-211.5: json.encode works as a direct global (no import)", async () => {
     const r = await session!.execute(
       [
-        "encoded = json.encode({'k': 'v', 'n': 42})",
-        "print('RF211_JSON:' + encoded)",
+        "# json.encode returns (value, err) tuple per helpers contract",
+        "encoded, jerr = json.encode({'k': 'v', 'n': 42})",
+        "print('RF211_JSON:' + (encoded or ''))",
+        "print('RF211_JSON_ERR:' + (jerr or ''))",
       ].join("\n"),
       { timeoutMs: 15_000 },
     );
     expect(r.ok, "stderr=" + r.output).toBe(true);
-    // json.encode may return either a JSON string or a tuple (value, err).
-    // The polyrepl json.encode contract returns the JSON string directly.
+    // json.encode returns (value, err) tuple per the helpers fallible-function contract.
     expect(r.output).toMatch(/RF211_JSON:\{.*"k".*"v".*"n".*42.*\}/);
+    expect(r.output).toMatch(/RF211_JSON_ERR:/); // empty err confirms success
   });
 
   it("RF-211.6: state survives a 'second cell' (cross-turn persistence)", async () => {

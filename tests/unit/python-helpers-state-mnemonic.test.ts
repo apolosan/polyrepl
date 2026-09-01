@@ -77,15 +77,26 @@ print(state.get("fix") is None)
 import sys; sys.path.insert(0, "${ROOT}/src/python")
 from helpers import state
 state._store.clear()
-state.set("a", 1)
-state.set("fix_rf93_pyrepl_preview_header", 1)
+# Contract being tested (RF-100 + RF-201):
+#   - set_smart("a", 1) returns (None, "<mnemonic error>") and does NOT store "a"
+#   - set_smart("<long valid name>", 1) returns (True, None) and stores the key
+#   - keys_detailed() returns validation info for STORED keys only
+ok_short, err_short = state.set_smart("a", 1)
+ok_long, err_long = state.set_smart("fix_rf93_pyrepl_preview_header", 1)
 details = state.keys_detailed()
 d = {x["key"]: x for x in details}
-print(d["a"]["valid"] == False)
-print(d["fix_rf93_pyrepl_preview_header"]["valid"] == True)
-print(len(details) >= 2)
+# 1) The invalid short key "a" was REJECTED (ok_short is None; "a" absent from store)
+print(ok_short is None)                                            # True
+print("a" not in d)                                                 # True
+print(err_short is not None and "too_short" in err_short)           # True
+# 2) The valid long key was STORED with valid=True
+print(ok_long is True)                                             # True
+print(d["fix_rf93_pyrepl_preview_header"]["valid"] is True)         # True
+print(d["fix_rf93_pyrepl_preview_header"]["length"] == 30)           # True
+# 3) keys_detailed() includes the stored long key (it may include system keys too)
+print(any(x["key"] == "fix_rf93_pyrepl_preview_header" for x in details))  # True
 `);
     expect(r.status).toBe(0);
-    expect(r.stdout.trim()).toBe("True\nTrue\nTrue");
+    expect(r.stdout.trim()).toBe("True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue");
   });
 });

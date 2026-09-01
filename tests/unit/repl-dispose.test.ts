@@ -95,5 +95,5 @@ describe("RF-DISPOSE: polyrepl gateway disposes", () => {
     const p2 = [...t2.matchAll(/(\d{3,7})/g)].map(m=>m[1]).find(v=> parseInt(v)>100);
     expect(p1).toBeDefined(); expect(p2).toBeDefined();
     expect(p1).not.toEqual(p2);
-  }, 30000);
+  }, 90000); // RF-DISPOSE-05: bumped from 30s — takes 12.7s isolated, ~25-30s under suite contention
 });

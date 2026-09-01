@@ -108,4 +108,65 @@ export const ptBr: Record<string, string> = {
   "usage.root": "uso: /polyrepl builtin|extension|lua|python [ativar|on|desativar|off] | language [<id>]",
   "usage.unknown": "uso: /polyrepl builtin|extension|lua|python ativar|on|desativar|off (alias: on=ativar, off=desativar)",
   "usage.language": "uso: /polyrepl language [<id>]",
+
+// === feat_full_i18n_coverage_plan — Cycle 1 keys ===
+// Synthetic runner
+"runner.kind.trunk": "tronco",
+"runner.kind.branch": "ramo",
+"runner.kind.individual": "individual",
+"runner.mode.parallel": "paralelo",
+"runner.mode.sequential": "sequencial",
+// Synthetic runner summary format prefix
+"runner.summary.prefix": "[",
+
+// NOTICE_NO_LLM messages
+"notice.noLlm.reflection": "[no-llm] reflexão indisponível — sintético",
+"notice.noLlm.context": "[no-llm] contexto indisponível — sintético",
+"notice.noLlm.subtasks": "[no-llm] subtarefas indisponíveis — sintético",
+
+// Error notice inline labels
+"notice.subtasks.unavailable": "(subtarefas indisponíveis",
+"notice.analysis.unavailable": "(análise indisponível",
+"notice.context.unavailable": "(contexto indisponível",
+
+// Sub-LLM prompt directives
+"prompt.localeDirective.en": "Responda estritamente em inglês americano. Não traduza, translitere ou misture qualquer outro idioma. Cada palavra da sua resposta deve estar em inglês.",
+"prompt.localeDirective.pt": "Responda estritamente em português brasileiro. Não traduza, translitere ou misture qualquer outro idioma. Cada palavra da sua resposta deve estar em português.",
+
+// Locale-mismatch detector
+"locale.mismatchNotice": "[incompatibilidade-de-idioma] o idioma de resposta esperado não foi detectado — por favor responda no idioma solicitado.",
+
+// Action line labels
+"action.script.lua": "script lua",
+"action.script.python": "script python",
+"action.ok": "ok",
+"action.error": "erro",
+"action.ms": "ms",
+"action.bytes": "bytes",
+
+// [SUBTASKS] plan header
+"subtasks.plan.header": "plano (",
+
+// Synthetic subagent summary labels
+"subagent.summary.trunk": "[SUB-TRONCO]",
+"subagent.summary.branch": "[SUB-RAMO]",
+"subagent.summary.individual": "[SUB-INDIVIDUAL]",
+"subagent.summary.parallel": "paralelo",
+"subagent.summary.sequential": "sequencial",
+
+// [DUMP] body lines
+"dump.body.header": "[DUMP]",
+"dump.body.errorHeader": "[DUMP][ERRO]",
+
+// Prompt-evidence static headings
+"prompt.heading.rules": "REGRAS",
+"prompt.heading.turnEvidence": "EVIDÊNCIA DO TURNO",
+"prompt.heading.actionEvidence": "EVIDÊNCIA DA AÇÃO",
+"prompt.heading.script": "SCRIPT",
+"prompt.heading.output": "SAÍDA",
+
+// REFLECTION_NOTICE content
+"reflection.notice.en": "[REFLECTION_NOTICE] esta seção é uma passagem metacognitiva sobre o turno anterior — analise o que o modelo fez, o que funcionou, o que falhou e como o próximo turno pode ser melhorado. Seja específico e conciso.",
+"reflection.notice.pt": "[aviso] As perguntas anteriores são orientação reflexiva e esclarecimentos. Responda ou ignore-as a seu critério, ESPECIALMENTE quando necessário para evitar regressão ou um dano real (por exemplo, violação de restrição crítica, perda de dados ou ação destrutiva), e também quando não estiver tão certo sobre o que está fazendo. Continue sua tarefa a menos que uma das perguntas revele um bloqueio real.",
+
 };

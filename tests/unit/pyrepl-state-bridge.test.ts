@@ -84,10 +84,10 @@ describe("RF-210: pyrepl state helper bridges to AGENT_STATE", () => {
 import sys, json
 AGENT_STATE = {"pre_existing": 1}
 from helpers import state
-state.set("rf210_probe", {"v": 42})
+state.set("fix_rf210_bridge_state", {"v": 42})
 print(json.dumps({
-  "in_agent_state": "rf210_probe" in AGENT_STATE,
-  "value": AGENT_STATE.get("rf210_probe"),
+  "in_agent_state": "fix_rf210_bridge_state" in AGENT_STATE,
+  "value": AGENT_STATE.get("fix_rf210_bridge_state"),
   "pre_existing_preserved": AGENT_STATE.get("pre_existing") == 1,
 }))
 `;
@@ -120,14 +120,14 @@ print(json.dumps({"seed": v, "missing": missing}))
 import json
 AGENT_STATE = {"alpha": 1, "beta": 2}
 from helpers import state
-state.set("gamma", 3)
+state.set("fix_rf210_gamma_state_v1", 3)
 keys = state.keys()
 print(json.dumps({"sorted": keys}))
 `;
     const r = await runPython(code);
     expect(r.code, "stderr=" + r.stderr).toBe(0);
     const j = parseLastJson(r.stdout) as { sorted: string[] };
-    expect(j.sorted).toEqual(["alpha", "beta", "gamma"]);
+    expect(j.sorted).toEqual(["alpha", "beta", "fix_rf210_gamma_state_v1"]);
   }, 20_000);
 
   it("RF-210.4: state writes survive a 'next turn' (separate Python process sees the snapshot)", async () => {

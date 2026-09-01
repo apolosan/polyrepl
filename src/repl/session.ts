@@ -160,12 +160,12 @@ export class LuaReplSession {
         helpersDir,
         pythonSrcDir: pyDir,
       });
-      const gres = await this.executeRaw(globalsChunk, 5000);
+      const gres = await this.executeRaw(globalsChunk, 15_000); // RF-DISPOSE-05: bumped from 5s — loaded suites may exceed 5s when system is busy
       if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
       const helpersChunk = this.backend.helpersLoadChunk(pyDir);
       const hres = await this.executeRaw(helpersChunk, 10_000);
       if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
-      const verRes = await this.executeRaw("import sys; print(sys.version.split()[0])", 5000);
+      const verRes = await this.executeRaw("import sys; print(sys.version.split()[0])", 15_000); // RF-DISPOSE-05: bumped from 5s
       if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
     } else {
       // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
@@ -178,7 +178,7 @@ export class LuaReplSession {
         bridgePath,
         helpersDir,
       });
-      const gres = await this.executeRaw(globalsChunk, 5000);
+      const gres = await this.executeRaw(globalsChunk, 15_000); // RF-DISPOSE-05: bumped from 5s — loaded suites may exceed 5s when system is busy
       if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
       const helpersChunk = this.backend.helpersLoadChunk(helpersSrc);
       const hres = await this.executeRaw(helpersChunk, 10_000);

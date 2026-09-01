@@ -27,6 +27,8 @@
 // generator, RNF caps, degradation notices).
 
 /** RNF-27: hard cap for the SUBTASKS prompt evidence (script body), in chars. */
+import { t as i18nT } from "../i18n/index.js";
+
 export const SUBTASKS_CAP = 4000;
 /** RF-166: hard cap for the previous [CONTEXT] carried into the prompt, in chars. */
 const CONTEXT_EVIDENCE_CAP = 2000;
@@ -81,7 +83,7 @@ export interface SubtaskResult {
   contextAnchored?: boolean;
 }
 
-const NOTICE_NO_LLM = "(subtasks unavailable — sub-LLM not active this turn)";
+const NOTICE_NO_LLM = i18nT("notice.noLlm.subtasks");
 
 /** Injected sub-LLM call (Strategy seam; the per-turn rlm.llmQuery in production). */
 export type SubtaskLlmQuery = (prompt: string) => Promise<string>;

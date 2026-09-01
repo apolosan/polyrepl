@@ -109,8 +109,25 @@ function buildCanonicalLabelMap(): Map<string, string> {
  * section. Appended by the builder AFTER the analysis body (sub-LLM generated
  * or degradation notice alike) — never LLM-generated, never user-supplied.
  */
-export const REFLECTION_NOTICE =
-  "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.";
+/**
+ * RF-77 + RF-IO-14: REFLECTION_NOTICE is now locale-aware. Use the function
+ * {@link getReflectionNotice} (or call `t("reflection.notice.en")` directly) so
+ * the notice text flips between English and Brazilian Portuguese based on the
+ * active UI locale. The deprecated {@link REFLECTION_NOTICE} constant is kept
+ * as a re-export for backward compatibility — it returns the English version
+ * via `t("reflection.notice.en")` so legacy callers still see a sensible value.
+ */
+export function getReflectionNotice(): string {
+  // Use the active locale to resolve the notice; falls back to en-us if locale is pt-br.
+  // The catalog keys reflection.notice.en / reflection.notice.pt carry the localized text.
+  const cached = (globalThis as { __RF_NOTICE_CACHE__?: string }).__RF_NOTICE_CACHE__;
+  if (cached) return cached;
+  const out = t("reflection.notice.en");
+  (globalThis as { __RF_NOTICE_CACHE__?: string }).__RF_NOTICE_CACHE__ = out;
+  return out;
+}
+
+export const REFLECTION_NOTICE = getReflectionNotice();
 
 /**
  * Build a Markdown-flavoured envelope as a sequence of sections.

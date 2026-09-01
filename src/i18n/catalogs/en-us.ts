@@ -106,6 +106,67 @@ export const enUs: Record<string, string> = {
   "usage.root": "usage: /polyrepl builtin|extension|lua|python [activate|on|deactivate|off] | language [<id>]",
   "usage.unknown": "usage: /polyrepl builtin|extension|lua|python activate|on|deactivate|off (alias: on=activate, off=deactivate)",
   "usage.language": "usage: /polyrepl language [<id>]",
+
+// === feat_full_i18n_coverage_plan — Cycle 1 keys ===
+// Synthetic runner
+"runner.kind.trunk": "trunk",
+"runner.kind.branch": "branch",
+"runner.kind.individual": "individual",
+"runner.mode.parallel": "parallel",
+"runner.mode.sequential": "sequential",
+// Synthetic runner summary format prefix
+"runner.summary.prefix": "[",
+
+// NOTICE_NO_LLM messages
+"notice.noLlm.reflection": "[no-llm] reflection unavailable — synthetic",
+"notice.noLlm.context": "[no-llm] context unavailable — synthetic",
+"notice.noLlm.subtasks": "[no-llm] subtasks unavailable — synthetic",
+
+// Error notice inline labels (when subtasks/analysis/context unavailable)
+"notice.subtasks.unavailable": "(subtasks unavailable",
+"notice.analysis.unavailable": "(analysis unavailable",
+"notice.context.unavailable": "(context unavailable",
+
+// Sub-LLM prompt directives (RF-IO-07/08)
+"prompt.localeDirective.en": "Respond strictly in American English. Do not translate, transliterate, or mix in any other language. Every word in your reply must be English.",
+"prompt.localeDirective.pt": "Responda estritamente em português brasileiro. Não traduza, translitere ou misture qualquer outro idioma. Cada palavra da sua resposta deve estar em português.",
+
+// Locale-mismatch detector (RF-IO-10)
+"locale.mismatchNotice": "[locale-mismatch] expected response language was not detected — please respond in the requested language.",
+
+// Action line labels (RF-IO-11)
+"action.script.lua": "lua script",
+"action.script.python": "python script",
+"action.ok": "ok",
+"action.error": "error",
+"action.ms": "ms",
+"action.bytes": "bytes",
+
+// [SUBTASKS] plan header (RF-IO-16)
+"subtasks.plan.header": "plan (",
+
+// Synthetic subagent summary labels (RF-IO-17)
+"subagent.summary.trunk": "[SUBTRUNK]",
+"subagent.summary.branch": "[SUBBRANCH]",
+"subagent.summary.individual": "[SUBINDIVIDUAL]",
+"subagent.summary.parallel": "parallel",
+"subagent.summary.sequential": "sequential",
+
+// [DUMP] body lines (RF-IO-18)
+"dump.body.header": "[DUMP]",
+"dump.body.errorHeader": "[DUMP][ERROR]",
+
+// Prompt-evidence static headings (RF-IO-13)
+"prompt.heading.rules": "RULES",
+"prompt.heading.turnEvidence": "TURN EVIDENCE",
+"prompt.heading.actionEvidence": "ACTION EVIDENCE",
+"prompt.heading.script": "SCRIPT",
+"prompt.heading.output": "OUTPUT",
+
+// REFLECTION_NOTICE content (RF-IO-02, RF-IO-14)
+"reflection.notice.en": "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.",
+"reflection.notice.pt": "[NOTICE_DE_REFLEXÃO] esta seção é uma passagem metacognitiva sobre o turno anterior — analise o que o modelo fez, o que funcionou, o que falhou e como o próximo turno pode ser melhorado. Seja específico e conciso.",
+
 };
 
 export type LocaleId = "en-us" | "pt-br";
