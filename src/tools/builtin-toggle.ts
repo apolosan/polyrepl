@@ -180,14 +180,18 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         (ctx as { ui?: { notify(m: string, l?: string): void } } | undefined)?.ui?.notify(msg, level);
       };
       // No arguments: render the MENU (RF-330) + apply the RF-130 deactivation
-      // side-effect (builtins + extensions off; polyrepl kept).
+      // side-effect (builtins + extensions off; polyrepl kept) COMBINED into a
+      // single notify call. Reason: pi's TUI replaces the previous notification
+      // when a new one fires, so two consecutive notify() calls would lose the
+      // menu to the side-effects toast. Combining them keeps both visible.
       if (parts.length === 0) {
-        notify(buildMenu(api), "info");
+        const menu = buildMenu(api);
         const builtinResult = deactivateBuiltins(api);
         const extResult = handleExtensionSubcommand(["extension", "deactivate"], api);
         const sideEffects = [builtinResult.message];
         if (extResult) sideEffects.push(extResult.message);
-        notify(sideEffects.join("\n"), "info");
+        // RF-330-NEW: single combined notification (menu + side-effects).
+        notify(`${menu}\n\n${sideEffects.join("\n")}`, "info");
         return;
       }
       // RF-322/RF-323/RF-327: language subdomain — list or switch.

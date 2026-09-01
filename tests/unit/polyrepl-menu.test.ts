@@ -146,3 +146,85 @@ describe("RF-330 + RF-130: legacy side-effect preserved", () => {
     expect(active).not.toContain("ext_other");
   });
 });
+
+
+// RF-330-NEW: combined notification (UX fix — bare /polyrepl fires ONE
+// notify call containing BOTH the menu AND the side-effects summary, so the
+// menu is not lost to the side-effects toast in pi's TUI). RED at the time
+// of writing — current implementation calls notify twice.
+describe("RF-330: bare /polyrepl combined notification (UX)", () => {
+  it("RF-330: bare /polyrepl fires exactly ONE notify call (not two)", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    expect(pi.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("RF-330: single notification contains the menu title with version", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    const msg = pi.notify.mock.calls[0]?.[0] ?? "";
+    expect(msg).toContain(POLYREPL_VERSION);
+  });
+
+  it("RF-330: single notification contains the full subdomain commands list", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    const msg = pi.notify.mock.calls[0]?.[0] ?? "";
+    for (const token of ["builtin", "extension", "lua", "python", "language", "on", "off"]) {
+      expect(msg, `menu missing ${token}`).toContain(token);
+    }
+  });
+
+  it("RF-330: single notification contains the side-effects summary (deactivation)", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    const msg = pi.notify.mock.calls[0]?.[0] ?? "";
+    // RF-130 side-effect: builtin deactivated message + extension deactivated message.
+    // Both must live inside the SAME notify payload (combined notification).
+    expect(msg).toMatch(/deactivated/i);
+  });
+
+  it("RF-330: deactivation side-effect (RF-130) still applied even with combined notification", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    const active = pi.getActiveTools();
+    expect(active).toContain("polyrepl");
+    expect(active).not.toContain("read");
+    expect(active).not.toContain("ext_other");
+  });
+
+  it("RF-330: two consecutive bare calls produce equivalent single-notification structure", async () => {
+    const pi = makeFakePi();
+    await run(pi, undefined);
+    const first = pi.notify.mock.calls[0]?.[0] ?? "";
+    expect(pi.notify).toHaveBeenCalledTimes(1);
+    pi.notify.mockClear();
+    await run(pi, undefined);
+    const second = pi.notify.mock.calls[0]?.[0] ?? "";
+    expect(pi.notify).toHaveBeenCalledTimes(1);
+    // Both notifications must contain the menu markers AND a deactivation marker.
+    // Use a case-insensitive regex because the active-deactivate branch
+    // (first call) emits "DEACTIVATED" (uppercase) while the no-op branch
+    // (second call) emits "already deactivated" (lowercase). Both share the
+    // same locale and belong to the same combined notification contract.
+    for (const probe of [POLYREPL_VERSION, "builtin", "extension", "language"]) {
+      expect(first).toContain(probe);
+      expect(second).toContain(probe);
+    }
+    expect(first).toMatch(/deactivated/i);
+    expect(second).toMatch(/deactivated/i);
+  });
+
+  it("RF-324: with pt-br active, the single notification is fully localized (menu + side-effects)", async () => {
+    const pi = makeFakePi();
+    rememberLocale("pt-br", tmpDir);
+    await run(pi, undefined);
+    expect(pi.notify).toHaveBeenCalledTimes(1);
+    const msg = pi.notify.mock.calls[0]?.[0] ?? "";
+    // menu labels in pt-br
+    expect(msg).toMatch(/menu da extens/i);
+    expect(msg).toMatch(/Idioma da interface|Comandos/i);
+    // side-effects in pt-br — proves both halves share the same locale
+    expect(msg).toMatch(/DESATIVADAS/i);
+  });
+});

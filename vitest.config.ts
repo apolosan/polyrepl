@@ -10,5 +10,9 @@ export default defineConfig({
     // M3b: pyrepl integration needs ~10-15s for first dump + respawn race (RNF-26 deviation).
     testTimeout: 60_000,
     hookTimeout: 60_000,
+    // RNF-08: load the locale-isolation setup file in EVERY test process so
+    // the in-memory locale cache is reset + forced to en-us per test,
+    // independent of the persisted `.agent/polyrepl-state.json` value.
+    setupFiles: ["./tests/setup/reset-i18n.ts"],
   },
 });

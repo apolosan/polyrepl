@@ -30,6 +30,22 @@ export function resetLiveLocaleForTests(): void {
   liveLocaleByRoot.clear();
 }
 
+/**
+ * RNF-08 / test-isolation helper — sets the cache to a specific locale WITHOUT
+ * touching disk. Used by the vitest global setup file so every test starts
+ * from a known locale (default `en-us`) regardless of the persisted locale
+ * in `.agent/polyrepl-state.json` (which the user may have set to pt-br).
+ *
+ * Tests that explicitly want a non-default locale (e.g. the pt-br branch in
+ * polyrepl-menu.test.ts) call `rememberLocale()` in their own setup; the
+ * global setup resets + re-sets en-us before each test so the cache is always
+ * in a known state at test entry.
+ */
+export function setLiveLocaleForTests(locale: LocaleId, projectRoot?: string): void {
+  const root = projectRoot ?? process.cwd();
+  liveLocaleByRoot.set(root, locale);
+}
+
 /** RF-323: case-insensitive locale id resolution; null for unknown ids. */
 export function normalizeLocaleId(raw: string | undefined | null): LocaleId | null {
   if (typeof raw !== "string") return null;
