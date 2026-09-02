@@ -185,4 +185,9 @@ export const ptBr: Record<string, string> = {
   "subsection.marker.simplify": "simplificar",
   "subsection.marker.prohibition": "proibicao",
   "subsection.marker.reinforcement": "reforco",
+  // RF-IO-15: locale-aware language directive for the [CONTEXT] sub-LLM prompts.
+  // Portuguese equivalent; "simples" + "voltado ao usuário" preserve the
+  // /plain|simple|non-technical|user/i contract across both locales.
+  "context.prompt.specific.languageDirective": "Português brasileiro simples e acessível, voltado ao usuário; sem blocos de código, sem jargão técnico.",
+  "context.prompt.merge.languageDirective": "Português brasileiro simples e acessível, voltado ao usuário; sem blocos de código.",
 };

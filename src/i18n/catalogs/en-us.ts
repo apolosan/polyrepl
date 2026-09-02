@@ -183,6 +183,11 @@ export const enUs: Record<string, string> = {
   "subsection.marker.simplify": "simplify",
   "subsection.marker.prohibition": "prohibition",
   "subsection.marker.reinforcement": "reinforcement",
+  // RF-IO-15: locale-aware language directive for the [CONTEXT] sub-LLM prompts.
+  // English value reproduces the previously hardcoded rule verbatim so existing
+  // tests under /plain|simple|non-technical|user/i still match.
+  "context.prompt.specific.languageDirective": "Plain American English, user-facing; no code blocks, no jargon dump.",
+  "context.prompt.merge.languageDirective": "Plain American English, user-facing; no code blocks.",
 };
 
 export type LocaleId = "en-us" | "pt-br";

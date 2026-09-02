@@ -18,6 +18,7 @@
 //   explicit notices when no context can be produced.
 // - Memento: AGENT_STATE snapshot carries the context across processes.
 
+import { t, type LocaleId } from "../i18n/index.js";
 /** RNF-22: hard cap for any context (specific or general), in chars. */
 export const CONTEXT_CAP = 2000;
 /** Prompt evidence caps — bound subcall size (print-gating discipline). */
@@ -85,6 +86,8 @@ export function buildSpecificPrompt(
   action: ActionEvidence,
   /** RF-94: language hint for the INPUT label + prompt fence. Default "lua". */
   language: "lua" | "python" = "lua",
+  /** RF-IO-15: UI locale for the language directive. Default = English (back-compat). */
+  uiLocale?: LocaleId,
 ): string {
   const scriptLabel = language === "python" ? "Python script" : "Lua script";
   const fenceOpen = "```" + language;
@@ -111,7 +114,7 @@ export function buildSpecificPrompt(
     "",
     "RULES",
     `- At most ${CONTEXT_CAP} characters. Short, succinct, enriching.`,
-    "- Plain American English, user-facing; no code blocks, no jargon dump.",
+    `- ${t("context.prompt.specific.languageDirective", undefined, uiLocale)}`,
     "- Say what is being done and why it matters; name concrete files/results when relevant.",
     "- No preamble, no closing remarks — output the context text only.",
   ].join("\n");
@@ -123,6 +126,8 @@ export function buildGeneralPrompt(
   previousGeneral: string,
   /** RF-204: language hint — the narrator framing must match the active backend. */
   language: "lua" | "python" = "lua",
+  /** RF-IO-15: UI locale for the language directive. Default = English (back-compat). */
+  uiLocale?: LocaleId,
 ): string {
   return [
     `You are the session-context narrator for an AI coding agent driving a ${language === "python" ? "Python" : "Lua"} REPL.`,
@@ -143,7 +148,7 @@ export function buildGeneralPrompt(
     "",
     "RULES",
     `- At most ${CONTEXT_CAP} characters. Short, succinct, enriching.`,
-    "- Plain American English, user-facing; no code blocks.",
+    `- ${t("context.prompt.merge.languageDirective", undefined, uiLocale)}`,
     "- Keep the thread: what was done before + what just happened + where it is heading.",
     "- Drop stale detail that no longer matters; never invent actions not in evidence.",
     "- No preamble, no closing remarks — output the new general context only.",
@@ -165,13 +170,15 @@ export async function generateContext(
   now: () => Date = () => new Date(),
   /** RF-94: language hint forwarded to buildSpecificPrompt. Default "lua". */
   language: "lua" | "python" = "lua",
+  /** RF-IO-15: UI locale forwarded to both prompt builders. Default = English. */
+  uiLocale?: LocaleId,
 ): Promise<ContextResult> {
   if (!llmQuery) {
     return { state: null, merged: false, llmUsed: false, notice: NOTICE_NO_LLM };
   }
   let specific: string;
   try {
-    specific = capContext((await llmQuery(buildSpecificPrompt(action, language))).trim());
+    specific = capContext((await llmQuery(buildSpecificPrompt(action, language, uiLocale))).trim());
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     return {
@@ -186,7 +193,7 @@ export async function generateContext(
   let notice: string | undefined;
   if (prev) {
     try {
-      general = capContext((await llmQuery(buildGeneralPrompt(specific, prev.general, language))).trim());
+      general = capContext((await llmQuery(buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim());
       merged = true;
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

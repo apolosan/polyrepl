@@ -228,3 +228,87 @@ describe("RF-94: buildSpecificPrompt — language-aware INPUT label + fence", ()
     expect(p).toContain("\x60\x60\x60lua");
   });
 });
+
+
+// ============================================================================
+// RF-IO-15: locale-aware [CONTEXT] prompt generators (sub-LLM directive).
+//
+// Bug (2026-09-01): buildSpecificPrompt and buildGeneralPrompt hardcoded
+// "Plain American English" inside the RULES section. When __polyrepl_ui_locale__
+// was set to "pt-br", the hardcoded rule overrode the withLocaleDirective
+// decorator prepended at the RLM choke-point, and the [CONTEXT] section kept
+// being emitted in English — producing the [incompatibilidade-de-idioma]
+// notice on every turn.
+//
+// Fix: thread uiLocale through the prompt builders and emit a Portuguese
+// language directive when uiLocale === "pt-br".
+// ============================================================================
+describe("locale-aware prompt generators (RF-IO-15)", () => {
+  const act: ActionEvidence = {
+    input: "print('hello')",
+    output: "hello\n",
+    ok: true,
+    durationMs: 3,
+  };
+
+  it("RF-IO-15: buildSpecificPrompt emits Portuguese language directive when uiLocale='pt-br'", () => {
+    const p = (buildSpecificPrompt as (a: ActionEvidence, b: "lua" | "python", c?: unknown) => string)(act, "python", "pt-br");
+    expect(p).toMatch(/portugu[eê]s brasileiro/i);
+    expect(p).not.toMatch(/plain american english/i);
+  });
+
+  it("RF-IO-15: buildGeneralPrompt emits Portuguese language directive when uiLocale='pt-br'", () => {
+    const p = (buildGeneralPrompt as (a: string, b: string, c: "lua" | "python", d?: unknown) => string)(
+      "NEW-SPEC-9911",
+      "PREV-GEN-9911",
+      "python",
+      "pt-br",
+    );
+    expect(p).toMatch(/portugu[eê]s brasileiro/i);
+    expect(p).not.toMatch(/plain american english/i);
+  });
+
+  it("RF-IO-15: generateContext threads uiLocale='pt-br' into BOTH sub-LLM calls (specific + merge)", async () => {
+    const backend = createFakeBackend(["spec-pt", "general-pt"]);
+    await (generateContext as (
+      a: ActionEvidence,
+      b: { general: string; turn: number } | null,
+      c: (p: string) => Promise<string>,
+      d?: unknown,
+      e?: "lua" | "python",
+      f?: unknown,
+    ) => Promise<{ state: { general: string; specific: string; turn: number; updated_at: string } | null }>)(
+      action(),
+      { general: "prev-gen", turn: 1 },
+      (p) => backend.complete(p),
+      undefined,
+      "python",
+      "pt-br",
+    );
+    expect(backend.calls).toHaveLength(2);
+    expect(backend.calls[0]!.prompt).toMatch(/portugu[eê]s brasileiro/i);
+    expect(backend.calls[1]!.prompt).toMatch(/portugu[eê]s brasileiro/i);
+  });
+
+  it("RF-IO-15: buildSpecificPrompt defaults to English directive when uiLocale is omitted (back-compat)", () => {
+    const p = buildSpecificPrompt(act);
+    expect(p).toMatch(/plain american english/i);
+  });
+
+  it("RF-IO-15: buildSpecificPrompt emits English directive when uiLocale='en-us'", () => {
+    const p = (buildSpecificPrompt as (a: ActionEvidence, b: "lua" | "python", c?: unknown) => string)(act, "python", "en-us");
+    expect(p).toMatch(/plain american english/i);
+  });
+
+  it("RF-IO-15: buildGeneralPrompt defaults to English directive when uiLocale is omitted (back-compat)", () => {
+    const p = buildGeneralPrompt("S", "G");
+    expect(p).toMatch(/plain american english/i);
+  });
+
+  it("RF-IO-15: RNF-08 — generateContext with uiLocale omitted keeps the existing English default", async () => {
+    const backend = createFakeBackend(["spec-en", "general-en"]);
+    await generateContext(action(), { general: "prev", turn: 1 }, (p) => backend.complete(p));
+    expect(backend.calls[0]!.prompt).toMatch(/plain american english/i);
+    expect(backend.calls[1]!.prompt).toMatch(/plain american english/i);
+  });
+});

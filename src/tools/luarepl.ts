@@ -194,6 +194,7 @@ export const luareplTool = {
       rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
       undefined,
       "lua", // RF-94: language hint
+      recallLocale(), // RF-IO-15: UI locale
     );
     if (contextResult.state) {
       try {

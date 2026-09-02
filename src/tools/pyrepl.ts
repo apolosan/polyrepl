@@ -179,6 +179,7 @@ export const pyreplTool = {
       llmQueryForTurn,
       undefined,
       "python", // RF-94: language hint — makes the prompt language-aware
+      recallLocale(), // RF-IO-15: UI locale
     );
     if (contextResult.state) {
       try {
