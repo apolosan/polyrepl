@@ -17,6 +17,14 @@ export interface CompleteOptions {
   system?: string;
   /** Cancelamento cooperativo propagado ao host. */
   signal?: AbortSignal;
+  /**
+   * RF-IO-09: optional UI locale override for this call. When set, the RLM
+   * choke-point prepends the locale directive (in this locale) to the prompt
+   * sent to the backend AND drives the locale-mismatch check on the response.
+   * When unset, the RLM falls back to recallLocale() (one-time per-process
+   * cache lookup; subsequent calls are zero-I/O).
+   */
+  locale?: "en-us" | "pt-br";
 }
 
 /** Interface única de backend LLM injetável (FakeBackend em teste, RNF-14). */

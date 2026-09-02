@@ -13,6 +13,16 @@
 //      NOT throw — the policy is silently enforced).
 //   3. Optimize specifically for [reinforcement] (the score axis).
 //   4. Score scale: -10..+10. Next action aims to push score toward +10.
+//
+// RF-IO-15 (cycle 2026-09-01): subsection markers are localized per the
+// active UI locale (en-us vs pt-br). The parser accepts the canonical
+// English form AND every localized form defined in CATALOGS (cross-locale
+// fallback). Diacritic-insensitive matching (NFD + strip combining marks)
+// lets [o que] and [o que] resolve to the same canonical key. The active
+// locale is optional — when omitted, the cross-locale registry handles
+// every catalog form (defensive default for backward compatibility).
+
+import { CATALOGS, type LocaleId } from "../i18n/index.js";
 
 export interface ReflectionProse {
   readonly raw: string;
@@ -101,10 +111,70 @@ export interface NextActionPlan {
   readonly riskLevel: RiskLevel;
 }
 
-export function consumeReflection(prose: ReflectionProse): NextActionPlan {
+/**
+ * Diacritic-insensitive, case-insensitive marker normalization (see
+ * normalize-reflection.ts for the contract). Same NFD + strip-combining-
+ * marks approach so [o que] and [o que] resolve to the same key.
+ */
+function normalizeMarker(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+/**
+ * Build the marker -> canonical-key registry for the given locale (or
+ * cross-locale when omitted). Same precedence rules as the normalizer:
+ * canonical English baseline, then active-locale localized forms, then
+ * cross-locale fallback.
+ */
+function buildMarkerKeyResolver(locale?: LocaleId): (marker: string) => SubsectionKey | null {
+  const map = new Map<string, SubsectionKey>();
+  for (const key of CANONICAL_SUBSECTIONS) {
+    map.set(normalizeMarker(key), key);
+  }
+  if (locale !== undefined) {
+    for (const key of CANONICAL_SUBSECTIONS) {
+      const localized = CATALOGS[locale]?.[`subsection.marker.${key}`];
+      if (typeof localized === "string" && localized.length > 0) {
+        map.set(normalizeMarker(localized), key);
+      }
+    }
+  }
+  for (const loc of Object.keys(CATALOGS) as LocaleId[]) {
+    if (loc === locale) continue;
+    for (const key of CANONICAL_SUBSECTIONS) {
+      const localized = CATALOGS[loc]?.[`subsection.marker.${key}`];
+      if (typeof localized === "string" && localized.length > 0) {
+        const k = normalizeMarker(localized);
+        if (!map.has(k)) map.set(k, key);
+      }
+    }
+  }
+  return (marker: string) => map.get(normalizeMarker(marker)) ?? null;
+}
+
+const _consumeResolverCache = new Map<string, (marker: string) => SubsectionKey | null>();
+function getConsumeResolver(locale?: LocaleId): (marker: string) => SubsectionKey | null {
+  const cacheKey = locale ?? "__any__";
+  let r = _consumeResolverCache.get(cacheKey);
+  if (r === undefined) {
+    r = buildMarkerKeyResolver(locale);
+    _consumeResolverCache.set(cacheKey, r);
+  }
+  return r;
+}
+
+/** Reset the consume-resolver cache (test isolation). */
+export function resetConsumeResolverForTests(): void {
+  _consumeResolverCache.clear();
+}
+
+export function consumeReflection(
+  prose: ReflectionProse,
+  locale?: LocaleId,
+): NextActionPlan {
   const score = clampScore(prose.score);
   const priority = scoreToPriority(score);
-  const subsections = parseSubsections(prose.raw ?? "");
+  const subsections = parseSubsections(prose.raw ?? "", locale);
 
   // Build consideredSubsections in canonical order. Uniqueness is enforced
   // by the parser (parseSubsections tracks a Set of seen keys).
@@ -175,27 +245,25 @@ function emptySubsections(): ParsedSubsections {
   };
 }
 
-function parseSubsections(raw: string): ParsedSubsections {
+function parseSubsections(raw: string, locale?: LocaleId): ParsedSubsections {
   const result = emptySubsections();
   if (!raw) return result;
+  const resolver = getConsumeResolver(locale);
   const seen = new Set<SubsectionKey>();
+  // Match `N. [marker] body...` — marker is anything up to the closing `]`
+  // (so localized forms with spaces / diacritics match).
+  const LINE_RE = /^\s*(?:\d+\.\s*)?\[([^\]]+)\]\s*/;
   for (const line of raw.split("\n")) {
-    for (const key of CANONICAL_SUBSECTIONS) {
-      // Consume any prefix (numbering, leading whitespace) up to and including
-      // the [key] marker plus any trailing whitespace, so the captured body is
-      // the actual content the agent must act on.
-      const re = new RegExp(`.*\\[${key}\\]\\s*`);
-      if (re.test(line)) {
-        // Uniqueness invariant (RF-170.unique): drop repeats of the same key.
-        // The first occurrence is kept; subsequent matches are silently
-        // discarded. The parser NEVER throws on duplicate subsections.
-        if (!seen.has(key)) {
-          result[key].push(line.replace(re, "").trim());
-          seen.add(key);
-        }
-        break;
-      }
-    }
+    const m = LINE_RE.exec(line);
+    if (!m) continue;
+    const marker = m[1]!.trim();
+    const key = resolver(marker);
+    if (key === null) continue; // unknown marker — silently skipped
+    if (seen.has(key)) continue; // RF-170.unique — first wins
+    // Strip the leading "N. [key] " prefix from the line to capture body.
+    const body = line.replace(LINE_RE, "").trim();
+    result[key].push(body);
+    seen.add(key);
   }
   return result;
 }

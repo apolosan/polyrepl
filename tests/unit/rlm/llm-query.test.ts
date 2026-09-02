@@ -64,7 +64,13 @@ describe("createRlm.llmQueryBatched", () => {
     const jobs = Array.from({ length: 8 }, (_, i) => `job${i}`);
     const res = await rlm.llmQueryBatched(jobs);
     expect(peak).toBeLessThanOrEqual(4);
-    expect(res.map((r) => (r.ok ? r.value : "ERR"))).toEqual(jobs.map((j) => `resp-${j}`));
+    // RF-IO-07/08/09: each prompt now carries the locale directive prepended
+    // (choke-point in src/rlm/llm-query.ts::run). The fake backend echoes
+    // `resp-<prompt>` where <prompt> includes the directive.
+    const DIRECTIVE = "Respond strictly in American English.\n\n";
+    expect(res.map((r) => (r.ok ? r.value : "ERR"))).toEqual(
+      jobs.map((j) => `resp-${DIRECTIVE}${j}`),
+    );
   });
 
   it("RF-14: job 2/4 falho preserva resultados 1,3,4 com erro tipado no slot", async () => {

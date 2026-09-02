@@ -19,6 +19,7 @@ import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
+import { recallLocale } from "../i18n/index.js";
 import {
   buildContextReadSnippet,
   buildContextWriteSnippet,
@@ -329,7 +330,7 @@ export const pyreplTool = {
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, llmQueryForTurn, "python")), // RF-94: language + llmQuery wiring
+      }, llmQueryForTurn, "python", recallLocale())), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
 
     });
     if (!result.ok) {

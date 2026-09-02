@@ -90,7 +90,10 @@ describe("RF-94: buildSessionRlm (pyrepl sub-LLM wiring)", () => {
     const messages = (captured!.ctx as { messages: Array<{ role: string; content: string }> }).messages;
     expect(messages).toHaveLength(1);
     expect(messages[0]!.role).toBe("user");
-    expect(messages[0]!.content).toBe("hello, sub-LLM");
+    // RF-IO-07/08/09: the prompt now carries the locale directive prepended
+    // (choke-point in src/rlm/llm-query.ts::run). The model registry receives
+    // the directive + body so it can be told to respond in the expected locale.
+    expect(messages[0]!.content).toBe("Respond strictly in American English.\n\nhello, sub-LLM");
   });
 
   it("RF-94: the env getter is honored (lets tests pin LUAREPL_RLM without mutating process.env)", () => {

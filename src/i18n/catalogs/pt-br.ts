@@ -130,8 +130,8 @@ export const ptBr: Record<string, string> = {
 "notice.context.unavailable": "(contexto indisponível",
 
 // Sub-LLM prompt directives
-"prompt.localeDirective.en": "Responda estritamente em inglês americano. Não traduza, translitere ou misture qualquer outro idioma. Cada palavra da sua resposta deve estar em inglês.",
-"prompt.localeDirective.pt": "Responda estritamente em português brasileiro. Não traduza, translitere ou misture qualquer outro idioma. Cada palavra da sua resposta deve estar em português.",
+"prompt.localeDirective.en": "Responda estritamente em inglês americano.",
+"prompt.localeDirective.pt": "Responda estritamente em português brasileiro.",
 
 // Locale-mismatch detector
 "locale.mismatchNotice": "[incompatibilidade-de-idioma] o idioma de resposta esperado não foi detectado — por favor responda no idioma solicitado.",
@@ -170,4 +170,19 @@ export const ptBr: Record<string, string> = {
   "reflection.notice.en": "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.",
   "reflection.notice.pt": "[aviso] As perguntas anteriores são orientação reflexiva e esclarecimentos. Responda ou ignore-as a seu critério, ESPECIALMENTE quando necessário para evitar regressão ou um dano real (por exemplo, violação de restrição crítica, perda de dados ou ação destrutiva), e também quando não estiver tão certo sobre o que está fazendo. Continue sua tarefa a menos que uma das perguntas revele um bloqueio real.",
 
+  // RF-IO-15: [REFLECTION] subsection markers — localized per active UI locale.
+  // The pt-br forms are short noun/verb phrases the user expects in pt-br mode.
+  // Forms with diacritics (que, por que, etc.) are accepted by the parser via
+  // diacritic-insensitive matching (NFD normalization), so the user sees
+  // [o que] even when the LLM produces [o que].
+  "subsection.marker.what": "o que",
+  "subsection.marker.who": "quem",
+  "subsection.marker.when": "quando",
+  "subsection.marker.where": "onde",
+  "subsection.marker.why": "por que",
+  "subsection.marker.how": "como",
+  "subsection.marker.how_much": "quanto",
+  "subsection.marker.simplify": "simplificar",
+  "subsection.marker.prohibition": "proibicao",
+  "subsection.marker.reinforcement": "reforco",
 };

@@ -17,6 +17,8 @@
 // degradation, no substitute content) — design-patterns MCP 2026-08-28
 // (fallback-pattern / fault-tolerance).
 import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
+import { CATALOGS, type LocaleId } from "../i18n/index.js";
+import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
 
 export interface ReflectionInput {
   /** The Lua script that was executed. */
@@ -59,13 +61,35 @@ const PROMPT_OUTPUT_CAP = 4000;
 /** Safety cap on the generated body so a runaway response cannot bloat the envelope. */
 const ANALYSIS_CAP = 4000;
 const NOTICE_NO_LLM = "(analysis unavailable — sub-LLM not active this turn)";
+
+/**
+ * RF-IO-15: per-locale subsection marker directive for the sub-LLM prompt.
+ *
+ * When `uiLocale` is supplied, emit two rules that tell the sub-LLM which
+ * marker FORM to emit so the envelope matches the user's UI language, and
+ * that canonical English axis names remain accepted as fallback. When
+ * `uiLocale` is omitted, emit nothing — the existing canonical English
+ * axes list in the prompt above is sufficient.
+ */
+function buildMarkerDirective(uiLocale?: LocaleId): string[] {
+  if (uiLocale === undefined) return [];
+  const localized = (_CANONICAL as readonly string[]).map(
+    (axis) => CATALOGS[uiLocale]?.[`subsection.marker.${axis}`]
+  );
+  const localizedList = localized.filter((s): s is string => typeof s === "string" && s.length > 0);
+  if (localizedList.length === 0) return [];
+  return [
+    `- Use the active UI locale markers [${localizedList.join("], [")}] for the subsection titles so the envelope matches the user's language.`,
+    "- Canonical English axis names ([what], [who], ...) remain accepted in the parser as fallback.",
+  ];
+}
 function cap(text: string, max: number): string {
   return text.length <= max
     ? text
     : text.slice(0, max) + `\n… [+${text.length - max} chars cut from prompt evidence]`;
 }
 /** Build the single reflection prompt from the turn evidence. RF-94: language-aware. */
-function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python"): string {
+function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python", uiLocale?: LocaleId): string {
   const scriptLabel = language === "python" ? "python script" : "lua script";
   // Compute the language-aware fence opener as a string to avoid two adjacent
   // template literals (which TS interprets as a tagged template).
@@ -121,6 +145,7 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python")
     "- [reinforcement] is MANDATORY: it MUST be the LAST finding and MUST carry [score: ±N] (integer -10..+10). Never omit it.",
     "- [prohibition] focus: question whether any action in the SCRIPT violates a principle of an invoked skill or of the global AGENTS.md directive; when no skill or directive principle applies, examine context violations (state, memory, files) or deviations from the user's most recent request instead.",
     "- At most 12 findings. American English only. No preamble, no closing remarks.",
+    ...buildMarkerDirective(uiLocale),
   ].join("\n");
 }
 export async function generateReflection(
@@ -128,6 +153,8 @@ export async function generateReflection(
   llmQuery?: ReflectionLlmQuery,
   /** RF-94: language hint for the action: line and the prompt fence. Default "lua". */
   language: "lua" | "python" = "lua",
+  /** RF-IO-15: UI locale hint for the per-locale subsection marker directive. */
+  uiLocale?: LocaleId,
 ): Promise<ReflectionResult> {
   const scriptLabel = language === "python" ? "python script" : "lua script";
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
@@ -135,10 +162,12 @@ export async function generateReflection(
     return { ok: inp.ok, actionSummary, analysis: NOTICE_NO_LLM, llmUsed: false };
   }
   try {
-    const raw = (await llmQuery(buildReflectionPrompt(inp, language))).trim();
+    const raw = (await llmQuery(buildReflectionPrompt(inp, language, uiLocale))).trim();
     // RF-172/RF-173/RF-174: deterministic normalization of the sub-LLM body —
     // canonical 5W2H order, at-most-once axes, mandatory scored [reinforcement].
-    const normalized = normalizeReflectionAnalysis(raw);
+    // RF-IO-15: normalize with the active UI locale so localized markers
+    // ([o que], [reforco], ...) resolve to their canonical axis.
+    const normalized = normalizeReflectionAnalysis(raw, uiLocale);
     const analysis =
       normalized.length <= ANALYSIS_CAP
         ? normalized

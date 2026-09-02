@@ -128,8 +128,8 @@ export const enUs: Record<string, string> = {
 "notice.context.unavailable": "(context unavailable",
 
 // Sub-LLM prompt directives (RF-IO-07/08)
-"prompt.localeDirective.en": "Respond strictly in American English. Do not translate, transliterate, or mix in any other language. Every word in your reply must be English.",
-"prompt.localeDirective.pt": "Responda estritamente em português brasileiro. Não traduza, translitere ou misture qualquer outro idioma. Cada palavra da sua resposta deve estar em português.",
+"prompt.localeDirective.en": "Respond strictly in American English.",
+"prompt.localeDirective.pt": "Responda estritamente em português brasileiro.",
 
 // Locale-mismatch detector (RF-IO-10)
 "locale.mismatchNotice": "[locale-mismatch] expected response language was not detected — please respond in the requested language.",
@@ -168,6 +168,21 @@ export const enUs: Record<string, string> = {
   "reflection.notice.en": "[notice] The previous questions are reflective guidance and clarifications. Answer or ignore them at your discretion, SPECIALLY when necessary to avoid regression or a real harm (e.g. a critical restriction violation, data loss, or a destructive action), and also when you are not so certain about what you are doing. Continue your task unless one of the questions surfaces a hard blocker.",
   "reflection.notice.pt": "[aviso] As perguntas anteriores são orientação reflexiva e esclarecimentos. Responda ou ignore-as a seu critério, ESPECIALMENTE quando necessário para evitar regressão ou um dano real (por exemplo, violação de restrição crítica, perda de dados ou ação destrutiva), e também quando não estiver tão certo sobre o que está fazendo. Continue sua tarefa a menos que uma das perguntas revele um bloqueio real.",
 
+  // RF-IO-15: [REFLECTION] subsection markers — localized per active UI locale.
+  // The en-us markers are identical to canonical English (the baseline locale).
+  // The parser (normalize-reflection.ts + consume-reflection.ts) accepts both
+  // these catalog forms AND a diacritic-insensitive alias for robustness against
+  // sub-LLM output drift (e.g. [o que] vs [o que]).
+  "subsection.marker.what": "what",
+  "subsection.marker.who": "who",
+  "subsection.marker.when": "when",
+  "subsection.marker.where": "where",
+  "subsection.marker.why": "why",
+  "subsection.marker.how": "how",
+  "subsection.marker.how_much": "how_much",
+  "subsection.marker.simplify": "simplify",
+  "subsection.marker.prohibition": "prohibition",
+  "subsection.marker.reinforcement": "reinforcement",
 };
 
 export type LocaleId = "en-us" | "pt-br";

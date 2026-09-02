@@ -11,10 +11,21 @@
 //         the harness synthesizes the line ([score: +0]) when the sub-LLM
 //         omits it or omits the score.
 //
-// Design pattern: Pure Function (design-patterns MCP 2026-08-29) — a
-// side-effect-free string→string transform, unit-testable without any LLM.
-// Alternatives discarded: prompt-only enforcement (proven insufficient by
-// recurrence), parser-side dedupe only (does not fix the PRINTED envelope).
+// RF-IO-15 (cycle 2026-09-01): subsection markers ([what], [o que], [quem],
+//         [reforco], ...) are localized per the active UI locale. The
+//         normalizer accepts the canonical English form AND every localized
+//         form defined in CATALOGS (cross-locale fallback). The marker TEXT
+//         in the output preserves whatever the sub-LLM produced (no
+//         over-canonicalization). Diacritic-insensitive matching (NFD +
+//         strip combining marks) lets [o que] and [o que] resolve to the
+//         same canonical axis.
+//
+// Design pattern: Pure Function (design-patterns MCP 2026-08-29 + 2026-09-01)
+// — a side-effect-free string→string transform, unit-testable without any
+// LLM. Marker resolution is delegated to a registry built once from
+// CATALOGS — same pattern as envelope.ts::buildCanonicalLabelMap.
+
+import { CATALOGS, type LocaleId } from "../i18n/index.js";
 
 export const CANONICAL_REFLECTION_AXES = [
   "what",
@@ -31,58 +42,150 @@ export const CANONICAL_REFLECTION_AXES = [
 
 export type ReflectionAxis = (typeof CANONICAL_REFLECTION_AXES)[number];
 
-const AXIS_SET: ReadonlySet<string> = new Set(CANONICAL_REFLECTION_AXES);
-// Numbered or bare "[axis] text" findings; unknown tags fall through to the
-// continuation branch so their content is preserved, never dropped.
-const FINDING_RE = /^\s*(?:\d+\.\s*)?\[([a-z_]+)\]\s*(.*)$/;
 const SCORE_RE = /\[score:\s*[+-]?\d+\]/;
 const SYNTHESIZED_REINFORCEMENT =
   "(synthesized by harness: sub-LLM omitted the mandatory reinforcement line) [score: +0]";
+
+/**
+ * Diacritic-insensitive, case-insensitive marker normalization. NFD
+ * decomposes "ê" into "e" + combining circumflex; the second pass strips
+ * combining marks. Result: "O Que" / "o que" / "o que" all normalize to
+ * "o que" — the same canonical lookup key.
+ */
+function normalizeMarker(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+/**
+ * Build the marker -> canonical-axis resolver for the given locale (or
+ * cross-locale when omitted). The map is built once per call; callers
+ * MUST treat it as read-only.
+ *
+ * Precedence (later overrides earlier):
+ *   1. canonical English (always — so the parser is backward-compatible).
+ *   2. active-locale localized forms (when `locale` is supplied).
+ *   3. cross-locale localized forms (defensive — only fills gaps).
+ */
+function buildMarkerResolver(locale?: LocaleId): (marker: string) => ReflectionAxis | null {
+  const map = new Map<string, ReflectionAxis>();
+
+  // 1. canonical English baseline
+  for (const axis of CANONICAL_REFLECTION_AXES) {
+    map.set(normalizeMarker(axis), axis);
+  }
+
+  // 2. active-locale localized forms override canonical if they collide
+  if (locale !== undefined) {
+    for (const axis of CANONICAL_REFLECTION_AXES) {
+      const localized = CATALOGS[locale]?.[`subsection.marker.${axis}`];
+      if (typeof localized === "string" && localized.length > 0) {
+        map.set(normalizeMarker(localized), axis);
+      }
+    }
+  }
+
+  // 3. cross-locale fallback — fills any remaining gap
+  const localeIds = Object.keys(CATALOGS) as LocaleId[];
+  for (const loc of localeIds) {
+    if (loc === locale) continue;
+    for (const axis of CANONICAL_REFLECTION_AXES) {
+      const localized = CATALOGS[loc]?.[`subsection.marker.${axis}`];
+      if (typeof localized === "string" && localized.length > 0) {
+        const key = normalizeMarker(localized);
+        if (!map.has(key)) map.set(key, axis);
+      }
+    }
+  }
+
+  return (marker: string) => map.get(normalizeMarker(marker)) ?? null;
+}
+
+// Cached resolvers — built lazily, keyed by locale id (or "any"). The
+// normalizer is called once per turn; building the registry each call is
+// O(axes × locales) ≈ 20 ops, negligible, but caching keeps the hot path
+// allocation-free.
+const _resolverCache = new Map<string, (marker: string) => ReflectionAxis | null>();
+function getResolver(locale?: LocaleId): (marker: string) => ReflectionAxis | null {
+  const key = locale ?? "__any__";
+  let r = _resolverCache.get(key);
+  if (r === undefined) {
+    r = buildMarkerResolver(locale);
+    _resolverCache.set(key, r);
+  }
+  return r;
+}
+
+/** Reset the resolver cache (test isolation). */
+export function resetNormalizeResolverForTests(): void {
+  _resolverCache.clear();
+}
 
 /**
  * Normalize a sub-LLM analysis body: dedupe axes (first wins), join wrapped
  * continuation lines into their parent finding, reorder into the canonical
  * 5W2H sequence, renumber sequentially, and guarantee a scored [reinforcement]
  * line in the final position.
+ *
+ * Marker resolution is locale-aware when `locale` is supplied (the active UI
+ * locale). When omitted, the cross-locale fallback registry handles every
+ * catalog form (defensive default for backward compatibility).
+ *
+ * The marker TEXT in the output is preserved verbatim from the input — the
+ * normalizer never re-canonicalizes the visible marker. Internal axis keys
+ * (dedupe, order, renumber) are always canonical English.
  */
-export function normalizeReflectionAnalysis(raw: string): string {
-  const findings = new Map<ReflectionAxis, string>();
+export function normalizeReflectionAnalysis(raw: string, locale?: LocaleId): string {
+  const resolver = getResolver(locale);
+  const findings = new Map<ReflectionAxis, { marker: string; body: string }>();
   let lastAxis: ReflectionAxis | null = null;
+  // Match `N. [marker] body...` lines. The marker is everything up to the
+  // closing `]` (no character class restriction) so localized forms with
+  // spaces or diacritics match.
+  const FINDING_RE = /^\s*(?:\d+\.\s*)?\[([^\]]+)\]\s*(.*)$/;
   for (const line of raw.split("\n")) {
     const m = FINDING_RE.exec(line);
-    if (m && AXIS_SET.has(m[1]!)) {
-      const axis = m[1] as ReflectionAxis;
-      if (!findings.has(axis)) {
-        findings.set(axis, m[2]!.trim());
-        lastAxis = axis;
-      } else {
-        // RF-173: duplicate finding dropped; its continuation lines must not
-        // join the kept occurrence.
-        lastAxis = null;
+    if (m) {
+      const markerText = m[1]!.trim();
+      const axis = resolver(markerText);
+      if (axis !== null) {
+        const body = m[2]!;
+        if (!findings.has(axis)) {
+          findings.set(axis, { marker: markerText, body: body.trim() });
+          lastAxis = axis;
+        } else {
+          // RF-173: duplicate finding dropped; its continuation lines must
+          // not join the kept occurrence.
+          lastAxis = null;
+        }
+        continue;
       }
-      continue;
+      // Unknown marker — fall through to continuation handling.
     }
     const trimmed = line.trim();
     if (trimmed && lastAxis !== null) {
-      findings.set(lastAxis, `${findings.get(lastAxis)!} ${trimmed}`);
+      const f = findings.get(lastAxis)!;
+      findings.set(lastAxis, { marker: f.marker, body: `${f.body} ${trimmed}` });
     }
   }
 
   // RF-174: reinforcement is mandatory, scored, and last.
   const existing = findings.get("reinforcement");
   if (existing === undefined) {
-    findings.set("reinforcement", SYNTHESIZED_REINFORCEMENT);
-  } else if (!SCORE_RE.test(existing)) {
-    findings.set("reinforcement", `${existing} [score: +0]`.trim());
+    findings.set("reinforcement", { marker: "reinforcement", body: SYNTHESIZED_REINFORCEMENT });
+  } else if (!SCORE_RE.test(existing.body)) {
+    findings.set("reinforcement", {
+      marker: existing.marker,
+      body: `${existing.body} [score: +0]`.trim(),
+    });
   }
 
   const out: string[] = [];
   let n = 0;
   for (const axis of CANONICAL_REFLECTION_AXES) {
-    const text = findings.get(axis);
-    if (text === undefined) continue;
+    const f = findings.get(axis);
+    if (f === undefined) continue;
     n += 1;
-    out.push(`${n}. [${axis}] ${text}`.trimEnd());
+    out.push(`${n}. [${f.marker}] ${f.body}`.trimEnd());
   }
   return out.join("\n");
 }
