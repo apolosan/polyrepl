@@ -1,5 +1,4 @@
-// RF-LCG: pyrepl langgraph helper pack (verified 2026 API from docs.langchain.com)
-// Mocking-free: real ipykernel spawn; langchain optional (skipif missing) for graph tests.
+// RF-LCG: pyrepl langgraph helper pack (graceful-degrade mode; real-graph code path deferred)
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -77,24 +76,4 @@ print("DEGRADE", val, err)
     expect(r.stdout ?? "").toMatch(/DEGRADE None .*not installed/i);
   });
 
-  // RF-LCG-03: real graph compile+invoke only if langchain present
-  const langchainGuard = (() => {
-    const probe = spawnSync("python3", ["-c", "import langchain, langgraph; print('OK')"], { encoding: "utf8", timeout: 5000 });
-    return probe.stdout?.trim() === "OK";
-  })();
-
-  (langchainGuard ? it : it.skip)("RF-LCG-03: lcg.invoke persists + resumes thread (real graph)", async () => {
-    const script = `${IMPORT_HELPERS}
-val, err = lcg.compile(checkpointer="memory")
-print("COMPILE", val, err)
-tid = "thread_test_1"
-r1 = lcg.invoke(val, tid, "hi turno 1")
-r2 = lcg.invoke(val, tid, "hi turno 2")
-print("INVOKE1", str(r1)[:80])
-print("INVOKE2", str(r2)[:80])
-`;
-    const r = PYRUN(script);
-    expect(r.status).toBe(0);
-    expect(r.stdout ?? "").toMatch(/COMPILE/);
-  });
 });

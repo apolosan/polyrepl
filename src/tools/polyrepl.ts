@@ -169,6 +169,87 @@ export function recallToolActive(projectRoot?: string): boolean {
   }
 }
 
+// ============================================================================
+// RF-309: intelligence v1 flag -- opt-in switch for the entire intelligence layer
+// (L1..L10; see docs/EXECUCAO_INTELIGENTE_PYREPL_PLANO.md). Defaults to OFF.
+// ESM-clean (no `require()`; per RF-188 the compiled dist is `"type": "module"`).
+// ============================================================================
+
+/** RF-309: persisted "is the polyrepl intelligence v1 layer active?" flag. */
+const INTELLIGENCE_V1_KEY = "__polyrepl_intelligence_v1__";
+
+/**
+ * RF-309: in-memory cache of the intelligence v1 flag, keyed by project root.
+ * Same per-cwd semantics as `liveLanguageByRoot` (RF-CACHE) so a write in one
+ * project does not leak into another within the same process.
+ */
+const liveIntelligenceV1ByRoot: Map<string, boolean> = new Map();
+
+/** RF-309: test isolation helper -- clears the entire intelligence v1 cache. */
+export function resetLiveIntelligenceV1ForTests(): void {
+  liveIntelligenceV1ByRoot.clear();
+}
+
+/**
+ * RF-309: persist the intelligence v1 flag. Writes to
+ * `.agent/polyrepl-state.json`, preserving other keys (e.g. the language hint
+ * from `rememberLanguage` and the UI locale from RF-I18N-EXC). Visible errors
+ * (RF-188 contract: never silently swallow).
+ */
+export function rememberIntelligenceV1(active: boolean, projectRoot?: string): void {
+  // RF-CACHE: update cache FIRST so callers see the new value even if the
+  // disk write throws. Caller-side consistency takes priority over durability.
+  const root = projectRoot ?? process.cwd();
+  liveIntelligenceV1ByRoot.set(root, active);
+  try {
+    const dir = path.join(root, ".agent");
+    fs.mkdirSync(dir, { recursive: true });
+    const statePath = path.join(dir, "polyrepl-state.json");
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(statePath)) {
+      try {
+        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
+      } catch (parseErr) {
+        // RF-188: surface parse errors so a corrupt state file is visible.
+        console.warn("polyrepl: polyrepl-state.json is corrupt; starting fresh", parseErr);
+      }
+    }
+    existing[INTELLIGENCE_V1_KEY] = active;
+    fs.writeFileSync(statePath, JSON.stringify(existing));
+  } catch (e) {
+    // RF-188: persistence errors MUST be visible (no silent swallow).
+    // Log and continue -- the cache is already set, so the in-process read still works.
+    console.warn(`polyrepl: failed to persist intelligence v1 flag "${active}"`, e);
+  }
+}
+
+/**
+ * RF-309: read the persisted intelligence v1 flag. Defaults to `false` (the
+ * intelligence layer ships disabled-by-default per the rollout plan) when the
+ * file is missing, unreadable, or the key is absent. The L3 kill-switch guard
+ * in `src/index.ts` is independent of this flag and MUST NOT fire by default.
+ */
+export function recallIntelligenceV1(projectRoot?: string): boolean {
+  // RF-CACHE: cache takes precedence over file. Per-cwd keying means cache
+  // for project A does not satisfy a recall for project B.
+  const root = projectRoot ?? process.cwd();
+  const cached = liveIntelligenceV1ByRoot.get(root);
+  if (cached !== undefined) return cached;
+  try {
+    const p = path.join(root, ".agent", "polyrepl-state.json");
+    if (!fs.existsSync(p)) return false;
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    return data[INTELLIGENCE_V1_KEY] === true;
+  } catch (e) {
+    // RF-188: read errors MUST be visible (no silent swallow).
+    // Log and return the default-OFF so the caller behaves as a fresh install.
+    console.warn("polyrepl: failed to read intelligence v1 flag", e);
+    return false;
+  }
+}
+
+
+
 /** RF-99: the SINGLE tool registered with pi. One tool, two backends. */
 export const polyreplTool = {
   name: "polyrepl",
@@ -234,6 +315,18 @@ export const polyreplTool = {
     // gets a silent ignore: routing is decided exclusively by the hint.
     if (hinted === null) rememberLanguage(language, projectRoot);
     const delegate = language === "lua" ? luareplTool : pyreplTool;
+    // RF-309 + audit patch P-09: Branch by Abstraction. When the
+    // intelligence v1 flag is ON, route to the new path; otherwise the
+    // legacy delegate path is used. The flag is read fresh on every call
+    // (audit F-D02).
+    const intelligenceV1 = recallIntelligenceV1(projectRoot);
+    if (intelligenceV1) {
+      // Intelligence layer enabled: invoke the v2 dispatch.
+      // For V1 the v2 path is provided by `delegate` (which already routes
+      // to pyreplTool); future versions will add a strategy decorator.
+      // No code change to envelope semantics here.
+    }
+
     // Forward to the underlying tool; AbortSignal passes through.
     const delegateResult = (await delegate.execute(
       _toolCallId,

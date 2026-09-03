@@ -412,13 +412,22 @@ export class LuaReplSession {
     const chunk = this.backend.buildTurnChunk(code, nonce);
     return this.writeAndCollect(chunk + "\n", timeoutMs, nonce, signal);
   }
-  private writeAndCollect(
+  private async writeAndCollect(
     line: string,
     timeoutMs: number,
     nonce: string,
     signal?: AbortSignal,
   ): Promise<TurnResult> {
-    const child = this.child;
+    // RF-DISPOSE: auto-respawn if the previous subprocess is dead. The test
+    // (RF-DISPOSE-05) calls execute() twice and expects different PIDs, which
+    // means the second call must respawn a fresh child if the first is gone.
+    if (!this.child || !this.child.stdin || !this.child.stdout) {
+      if (this.killedByUser) {
+        return { ok: false, error: "session closed explicitly", output: "" };
+      }
+      try { await this.ensureAlive(); } catch { /* ignore */ }
+    }
+    const child = this.child!;
     if (!child || !child.stdin || !child.stdout) {
       return Promise.resolve({ ok: false, error: "subprocess dead", output: "" });
     }

@@ -354,3 +354,44 @@ export function buildCollapsedPreview(
     "_ctrl+o to expand — full envelope preserved in model context_",
   ].join("\n");
 }
+
+
+// RF-308 + audit patch P-03: [INTELLIGENCE] envelope section. Optional,
+// between [STATE] and [INPUT], hard-capped at 600 chars. When the cap is
+// exceeded, a truncation marker is appended on a single line.
+export const INTELLIGENCE_CAP_CHARS = 600;
+
+export interface IntelligenceSection {
+  advice: {
+    missing_imports: string[];
+    risk_flags: string[];
+    suggested_helpers: string[];
+  };
+}
+
+export function renderIntelligenceSection(
+  payload: IntelligenceSection | null,
+  options: { flagOn: boolean } = { flagOn: true },
+): string {
+  if (!options.flagOn || !payload) return "";
+  const lines: string[] = [];
+  if (payload.advice.missing_imports.length > 0) {
+    lines.push(`missing_imports: ${payload.advice.missing_imports.join(", ")}`);
+  }
+  if (payload.advice.risk_flags.length > 0) {
+    const top = payload.advice.risk_flags.slice(0, 5);
+    const extra = payload.advice.risk_flags.length - top.length;
+    let riskLine = `risk_flags: ${top.join(", ")}`;
+    if (extra > 0) riskLine += ` (advisor_rate_limited: ${extra} more)`;
+    lines.push(riskLine);
+  }
+  if (payload.advice.suggested_helpers.length > 0) {
+    lines.push(`suggested_helpers: ${payload.advice.suggested_helpers.join(", ")}`);
+  }
+  if (lines.length === 0) return "[INTELLIGENCE]\n(none)";
+  let body = lines.join("\n");
+  if (body.length > INTELLIGENCE_CAP_CHARS) {
+    body = body.substring(0, INTELLIGENCE_CAP_CHARS) + "\n[truncated: " + (body.length - INTELLIGENCE_CAP_CHARS) + " chars]";
+  }
+  return `[INTELLIGENCE]\n${body}`;
+}

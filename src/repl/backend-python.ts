@@ -303,10 +303,45 @@ export class PythonBackend implements InterpreterBackend {
   }
 
   catalogSnippet(): string {
+    // RF-424/425/450: build the full [HELPERS] body — base catalog
+    // PLUS [HELPERS_OPTIONAL] (Tier-2 packs with availability status)
+    // PLUS [LIBHUB_POLICY] (env-driven policy). The polyrepl.ts gate
+    // `consumeHelpersSection` controls whether ANY of this is rendered (one-shot
+    // per session, reset on /compact).
     return [
       "import sys as _sys, binascii as _b",
+      "try:",
+      "    import libhub",
+      "except Exception:",
+      "    libhub = None",
       "_cat = (helpers.catalog() if helpers is not None else '(helpers catalog unavailable)')",
-      'sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(_cat.encode()).decode() + "\\n")',
+      "_opt_parts = []",
+      "_pol_parts = []",
+      "if libhub is not None:",
+      "    try:",
+        "        for _entry in libhub.list_tier(2):",
+        "            _s = libhub.status(_entry['name'])",
+        "            if _s.get('available'):",
+        "                _opt_parts.append('    ' + _entry['name'] + ': tier=2 available v' + str(_s.get('version', '?')))",
+        "            else:",
+        "                _opt_parts.append('    ' + _entry['name'] + ': tier=2 missing')",
+      "    except Exception:",
+      "        pass",
+      "    try:",
+        "        _pol = libhub.policy()",
+        "        _pol_parts.append('    enabled=' + str(_pol.get('enabled', '?')))",
+        "        _pol_parts.append('    policy=' + str(_pol.get('policy', '?')))",
+        "        _pol_parts.append('    timeout=' + str(_pol.get('timeout', '?')))",
+        "        _pol_parts.append('    hermetic=' + str(_pol.get('hermetic', '?')))",
+      "    except Exception:",
+      "        pass",
+      "_blocks = [_cat]",
+      "if _opt_parts:",
+        "    _blocks.append('[HELPERS_OPTIONAL]\\n' + '\\n'.join(_opt_parts))",
+      "if _pol_parts:",
+        "    _blocks.append('[LIBHUB_POLICY]\\n' + '\\n'.join(_pol_parts))",
+      "_body = '\\n\\n'.join(_blocks)",
+      'sys.stdout.write("<<PYREPL_RET>>" + _b.hexlify(_body.encode()).decode() + "\\n")',
       "sys.stdout.flush()",
     ].join("\n");
   }

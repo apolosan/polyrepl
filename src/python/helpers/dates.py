@@ -47,3 +47,33 @@ def unix_to_iso(t: float) -> str:
 
 def iso_to_unix(s: str) -> float:
     return parse(s).timestamp()
+
+
+# === Step 5 additions — python-dateutil wrappers ===
+def parse_relaxed(s: str):
+    """Parse a string using python-dateutil (handles natural language, RFC 2822, ISO, etc.).
+
+    Returns a datetime or None if parsing fails. Requires the Tier-1
+    `python-dateutil` package to be available (always pinned in requirements).
+    """
+    try:
+        from dateutil import parser as _du
+        return _du.parse(s)
+    except Exception:
+        return None
+
+
+def relativedelta(a: str, b: str):
+    """Return the relativedelta between two datetime strings (a, b).
+
+    Returns a `dateutil.relativedelta.relativedelta` object exposing
+    `.years`, `.months`, `.days`, `.hours`, `.minutes`, `.seconds`, `.microseconds`.
+    """
+    try:
+        from dateutil import parser as _du
+        from dateutil.relativedelta import relativedelta as _rd
+        da = _du.parse(a) if isinstance(a, str) else a
+        db = _du.parse(b) if isinstance(b, str) else b
+        return _rd(da, db)
+    except Exception:
+        return None

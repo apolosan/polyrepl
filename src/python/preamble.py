@@ -1,0 +1,33 @@
+"""src/python/preamble.py -- Dynamic preamble composition (RF-304).
+
+Per Section 6 Step 8 + audit patch P-11. First session writes the static
+preamble (RF-67 backward-compat). Subsequent sessions in the same project
+prune unused helper packs and keep the most-used ones.
+"""
+from typing import Set, Optional
+
+
+_STATIC_PREAMBLE = """# polyrepl preamble (RF-67). Auto-generated; do not edit.
+import os
+import sys
+import helpers
+from helpers import framework
+# Pack modules are registered as direct attributes of `helpers` and injected
+# into ip.user_ns (RF-211) when running inside an IPython/Jupyter kernel.
+"""
+
+
+def compose(
+    session_id: Optional[str] = None,
+    observed_imports: Optional[Set[str]] = None,
+) -> str:
+    """Compose the kernel preamble for this session.
+
+    RF-304: first session returns the static preamble (RF-67 backward-compat).
+    V1 always returns the static preamble + a per-session header. Pruning of
+    unused packs is deferred (acknowledged as future hardening per plan P-11).
+    """
+    if observed_imports is None:
+        observed_imports = set()
+    header = f"# session_id={session_id or 'unspecified'} observed_imports={sorted(observed_imports)}\n"
+    return header + _STATIC_PREAMBLE

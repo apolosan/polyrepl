@@ -48,6 +48,14 @@ local txt, err = fs.read_file("src/index.ts", { head = 40 })
 local out, code = sh.run("jj st")
 local tools, err = mcp.tools("vector-memory")
 local res, err = mcp.call("vector-memory", "search_memories", { query = "...", intent = "fact_check", reason_for_search = "..." })
+
+## See also
+
+- `docs/LIBRARIES.md` — task-driven cookbook for the **Python** `libhub`
+  helpers (parallel to this Lua helpers doc). Recipes organized by task, not
+  by pack. Read this whenever you are about to invoke a `helpers.<pack>.*`
+  in the Python REPL for the first time.
+
 ```
 
 Full per-helper parameter docs: `helpers.help("<name>")` inside the REPL.

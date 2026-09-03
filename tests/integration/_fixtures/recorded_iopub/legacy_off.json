@@ -1,0 +1,20 @@
+{
+  "scenario": "legacy_off",
+  "messages": [
+    {
+      "msg_type": "stream",
+      "content": {
+        "name": "stdout",
+        "text": "x = 1\n"
+      }
+    },
+    {
+      "msg_type": "execute_result",
+      "content": {
+        "data": {
+          "text/plain": "1"
+        }
+      }
+    }
+  ]
+}

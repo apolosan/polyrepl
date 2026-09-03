@@ -18,6 +18,3 @@ def run_batch(items, timeout: int = 60) -> dict:
         except Exception as e:
             out["errors"].append((i, it, str(e)))
     return out
-
-def sleep_ms(ms: int) -> None:
-    import time as _t; _t.sleep(ms / 1000.0)

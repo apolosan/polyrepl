@@ -1,6 +1,41 @@
 # Python runtime dependencies for the pyrepl Jupyter kernel bridge (option B).
 # Direct dependencies only. Frozen lock: requirements.txt (uv pip compile).
+#
+# Kernel core (always required):
 ipykernel>=6.29
 jupyter_client>=8.6
 pyzmq>=26.0
 zstandard>=0.23.0  # RF-200: zstd compression for pyrepl_state.dump_state_json
+#
+# Build-time constraint: legacy setuptools bundles lib2to3 (removed in
+# setuptools 65+). Some legacy sdists still import lib2to3 in their setup.py.
+# Pin to <70 to keep the build path working.
+setuptools<70
+#
+# Tier-1 libraries (Step 1 of docs/LIBRARY_PLAN.md, RF-405) — always-pinned
+# because they are small/fast and have no native build dependencies. Each one
+# maps to a `helpers.<pack>` pack (see LIBRARY_PLAN.md §5).
+plumbum          # Tier 1 — helpers.shell + helpers.jq (jq via plumbum + system 'jq' binary)
+schedule         # Tier 1 — helpers.schedule (in-memory cron)
+trafilatura      # Tier 1 — helpers.webextract (clean web text)
+feedparser       # Tier 1 — helpers.feeds (RSS / Atom / RDF)
+pdfplumber       # Tier 1 — helpers.pdf (PDF text + tables)
+PyPDF2           # Tier 1 — helpers.pdf (low-level PDF access)
+duckdb           # Tier 1 — helpers.duck (in-process analytical SQL)
+polars           # Tier 1 — helpers.df (fast DataFrame)
+tenacity         # Tier 1 — helpers.retry (backoff decorators)
+loguru           # Tier 1 — helpers.log (structured logging)
+astor            # Tier 1 — helpers.guard (AST source rewriting)
+httpx            # Tier 1 — helpers.web (modern async-capable HTTP client)
+pydantic         # Tier 1 — helpers.validate (strict schema validation)
+python-dateutil  # Tier 1 — helpers.dates (relaxed date parsing + relativedelta)
+# pyjq REMOVED from Tier-1: pyjq 2.6.0 (2019, latest) is incompatible with PEP 517
+# build isolation because its setup.py imports lib2to3. helpers.jq now wraps the
+# system `jq` binary via plumbum (Tier-1), universally available on Linux/macOS.
+#
+# Step 3 additions (user-confirmed 2026-XX — system/env control packs):
+sh               # Tier 1 — helpers.sh (Pythonic subprocess: sh.ls("-l"), sh.git("status"))
+psutil           # Tier 1 — helpers.psutil (process / memory / disk inspection)
+# Note: pathlib, ast, resource, traceback are stdlib — no install needed.
+# They become available as helpers.path, helpers.ast, helpers.resource,
+# helpers.traceback packs (engine control surface for the REPL).

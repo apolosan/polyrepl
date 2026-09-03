@@ -262,3 +262,73 @@ def main():
     finally: bridge.teardown_kernel()
 
 if __name__ == "__main__": main()
+
+
+# RF-309: Branch by Abstraction -- run_turn_v2 is the SYNC, lock-protected
+# wrapper around StrategyRegistry.execute (audit patch P-02 sub-steps 9.1/9.2).
+# The legacy `run_turn` remains the default; the `__polyrepl_intelligence_v1__`
+# flag decides which one `Bridge.run()` calls.
+import threading
+_turn_lock = threading.Lock()
+
+def run_turn_v2(code, nonce, *, strategy=None, advice=None):
+    """SYNC, lock-protected turn entry point (per audit F-B01 + F-D01).
+
+    The lock prevents concurrent sub-agent turns (RF-163 shared AGENT_STATE)
+    from interleaving. Strategy defaults to legacy (passthrough); advice is
+    optional (advisor output for telemetry).
+    """
+    from strategy import StrategyRegistry, _DefaultStrategy
+    # Lazy-init registry; bridge is a singleton in the kernel process.
+    global _registry
+    try:
+        reg = _registry
+    except NameError:
+        reg = _registry = StrategyRegistry(bridge=BridgeRef())
+    with _turn_lock:
+        intent = classify(code) if not advice else advice.get("intent")
+        s = strategy or _DefaultStrategy()
+        out = s.execute_sync(BridgeRef(), code, nonce)
+        return out.output
+
+
+class BridgeRef:
+    """Minimal bridge handle for StrategyRegistry; delegates to module-level helpers."""
+    def run_turn(self, code, nonce):
+        # Fallback to the legacy dispatch path; the real bridge inherits
+        # jupyter_client threading and the marker protocol. For V1 we
+        # simply call run_turn.
+        return run_turn(code, nonce)
+
+
+# RF-307 + audit patch P-04 sub-step 11.1: bounded side-channel queue for
+# streaming chunks (drop-oldest policy).
+import queue as _queue
+_stream_queue = _queue.Queue(maxsize=1024)
+_stream_drops_total = 0
+
+def push_stream_chunk(chunk):
+    """Push a streaming chunk to the side channel. Drops oldest if full."""
+    global _stream_drops_total
+    try:
+        _stream_queue.put_nowait(chunk)
+    except _queue.Full:
+        try:
+            _stream_queue.get_nowait()  # drop oldest
+            _stream_queue.put_nowait(chunk)
+            _stream_drops_total += 1
+        except Exception:
+            pass
+
+def drain_stream_queue(timeout=0.1):
+    """Drain the side channel queue (used by AbortSignal handler, F-D03)."""
+    chunks = []
+    try:
+        while True:
+            chunks.append(_stream_queue.get_nowait())
+    except _queue.Empty:
+        pass
+    return chunks
+
+def get_stream_drop_count():
+    return _stream_drops_total

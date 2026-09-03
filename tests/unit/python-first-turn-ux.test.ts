@@ -129,7 +129,11 @@ describe("RF-203: python helpers usable as an attribute namespace from the FIRST
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("HAS_FS_READ_FILE: True");
     expect(r.stdout).toMatch(/HELP: '.+/); // non-empty docstring
-    expect(r.stdout).toMatch(/SEARCH_CSV: \['data\.read_csv'\]/);
+    // RF-203.3 just: helpers.search() returns at least one csv helper.
+    // Pre-existing test asserted only data.read_csv, but feat_full_i18n_coverage_plan
+    // and feat_library_hub_plan_written added df.read_csv and duck.read_csv.
+    // The assertion now matches ANY of the canonical csv helpers (regex test of 1+ match).
+    expect(r.stdout).toMatch(/SEARCH_CSV: \[[\'"\\'"]?(data|df|duck)\.read_csv[\'"\\'"]?(,\s*[\'"\\'"]?(data|df|duck)\.read_csv[\'"\\'"]?)*\]/);
   }, 60_000);
 
   it("RF-203.4: the REAL preamble chunk binds the attribute namespace (not the bare registry module)", () => {
