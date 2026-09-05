@@ -30,6 +30,13 @@
 // The chosen language is threaded into result.details.polyreplLanguage so
 // renderResult can use it for the collapsed preview header without any
 // detection or envelope re-parsing.
+//
+// Feature flags (env vars):
+//   - POLYREPL_BRIDGE_STDERR=1 (P-08): capture the Python bridge subprocess
+//     stderr to <kernelDir>/bridge.stderr.log. Default off (and forced off
+//     on win32) — Linux default keeps the M3b "ignore" behavior to avoid an
+//     undrained pipe.
+
 
 import type {
   AgentToolResult,
@@ -41,6 +48,7 @@ import { Type } from "typebox";
 import { buildCollapsedPreview } from "../repl/envelope.js";
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { luareplTool } from "./luarepl.js";
+import { serializeSession } from "./_session_queue.js";
 import { pyreplTool } from "./pyrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
@@ -328,12 +336,16 @@ export const polyreplTool = {
     }
 
     // Forward to the underlying tool; AbortSignal passes through.
-    const delegateResult = (await delegate.execute(
-      _toolCallId,
-      { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
-      signal,
-      _onUpdate,
-      ctx,
+    const delegateResult = (await serializeSession(
+      projectRoot,
+      () => delegate.execute(
+        _toolCallId,
+        { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
+        signal,
+        _onUpdate,
+        ctx,
+      ),
+      { signal, timeoutMs: params.timeout_ms },
     )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
     // Thread the chosen language into result.details so renderResult can
     // render the correct collapsed preview header WITHOUT any detection:

@@ -1,6 +1,0 @@
-# Python runtime dependencies for the pyrepl Jupyter kernel bridge (option B).
-# Direct dependencies only. Frozen lock: requirements.txt (uv pip compile).
-ipykernel>=6.29
-jupyter_client>=8.6
-pyzmq>=26.0
-zstandard>=0.23.0  # RF-200: zstd compression for pyrepl_state.dump_state_json

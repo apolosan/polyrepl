@@ -32,3 +32,10 @@ beforeEach(() => {
 afterEach(() => {
   resetLiveLocaleForTests();
 });
+
+
+// F-m-4 / PASSO 8: SKIP_SLOW gate. When `SKIP_SLOW=1` is set in the env,
+// slow tests (e.g. polyrepl-tool-queue-integration with cold-boot warm-up)
+// should be skipped via `it.runIf(!SKIP_SLOW)`. Exported as a named constant
+// so test files can reference it without re-reading process.env.
+export const SKIP_SLOW: boolean = process.env.SKIP_SLOW === "1";

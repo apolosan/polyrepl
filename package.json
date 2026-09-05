@@ -29,11 +29,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "test": "vitest run",
+    "test:py": "set -u; FAIL=0; while IFS= read -r f; do if ! python3 \"$f\"; then echo \"FAIL: $f\" >&2; FAIL=1; fi; done < <({ find tests/unit/python -name \"*.test.py\" -type f; find tests/unit -maxdepth 1 -name \"python*.test.py\" -type f; } | sort -u); [ \"${FAIL:-0}\" = 0 ] || exit 1",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",
     "bench": "bun run bench/oolong-lite.bench.ts",
-    "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\""
+    "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\"",
+    "test:all": "bun run test && bun run test:py"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.32.0"

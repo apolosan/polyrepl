@@ -4,7 +4,10 @@ import argparse, binascii, json, os, queue, signal, sys, threading, time
 from jupyter_client import KernelManager
 
 T0 = time.time()
-DEBUG_LOG = "/tmp/bridge-trace.log"
+DEBUG_LOG = os.environ.get(
+    "POLYREPL_BRIDGE_LOG",
+    os.path.join(os.environ.get("TMPDIR", "/tmp"), f"bridge-{os.getpid()}.log"),
+)  # P-02: per-process path prevents multi-tenant clobbering of /tmp/bridge-trace.log
 def L(msg):
     line = "[BRIDGE+%6.2f] %s\n" % (time.time() - T0, msg)
     sys.stderr.write(line)

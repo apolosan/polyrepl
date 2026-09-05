@@ -78,7 +78,10 @@ for _pack, _names, _attrs in (
     ("pi",       ("project_config", "global_config", "list_packages", "session_info", "apply_env_overrides"), None),
     ("mcp",      ("servers", "tools", "call"),                                          None),
     ("sh",       ("run", "run_batch"),                                                   None),
-    ("json",     ("encode", "decode"),                                                   None),
+    # RF-FIX-LIB-08: file is `json_pack.py` (renamed to avoid shadowing
+    # stdlib `json`); the public pack name is still "json" so user code
+    # keeps using `helpers.json.encode(...)`.
+    ("json_pack",("encode", "decode"),                                                   "json"),
     ("path",     ("basename", "dirname", "is_absolute", "join", "resolve", "root", "mkdir_p"),      None),
     ("time",     ("now", "sleep_ms"),                                                    None),
     ("text",     ("lines", "md_table"),                                                  None),
@@ -102,10 +105,16 @@ for _pack, _names, _attrs in (
 ):
     try:
         _mod = _load_helper(_pack)
-        _PACKS[_pack] = _mod
+        # RF-FIX-LIB-08: the 3rd tuple element overrides the public pack
+        # name. `("json_pack", (..., ), "json")` loads `json_pack.py` but
+        # stores the module under `_PACKS["json"]` so user code keeps
+        # using `helpers.json.encode(...)`. Both _PACKS and the registry
+        # use the override name for consistent lookups.
+        _reg_name = _attrs if isinstance(_attrs, str) else _pack
+        _PACKS[_reg_name] = _mod
         for _n in _names:
             if hasattr(_mod, _n):
-                register(_pack, _n, getattr(_mod, _n))
+                register(_reg_name, _n, getattr(_mod, _n))
     except Exception as _e:
         # Surface the failure loudly (the bridge wraps `import framework` in
         # try/except and degrades to helpers=None — we want visibility).

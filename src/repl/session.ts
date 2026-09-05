@@ -46,7 +46,13 @@ export type TurnResult =
     /** presente quando o turno pausou em yield aguardando o host (RF-13) */
     hostReq?: { kind: string; prompt: string };
   }
-  | { ok: false; error: string; output: string };
+  | {
+    ok: false;
+    error: string;
+    output: string;
+    /** RF-FIX-LIB-05: policy discriminator for timeout responses. */
+    details?: { policy: "graceful" | "hard" };
+  };
 export class LuaReplSession {
   private child: ChildProcess | null = null;
   private leftover = "";
@@ -66,6 +72,10 @@ export class LuaReplSession {
   /** M3b: notice prepended to the next ok turn output after a restart. */
   private pendingPythonNotice = "";
   private pythonSrcDir: string = "";
+  // P-02: per-session kernel directory where bridge.stderr.log and other
+  // per-project artifacts live. Set during construction; may be undefined
+  // when the session is created without a per-root kernel hash.
+  public kernelDir?: string;
   /** M3b: set after the first python turn completes — guards the kernel-warm prewarm (RF-82). */
   private prewarmed = false;
   public luaVersion = "";
@@ -109,13 +119,31 @@ export class LuaReplSession {
     const pyDir = path.resolve(moduleDir, "..", "python");
     const helpersDir = path.join(isPy ? pyDir : luaDir, "helpers") + "/";
     if (isPy) this.pythonSrcDir = pyDir;
+    // P-02: kernelDir for per-project stderr capture.
+    this.kernelDir = isPy
+      ? path.join(this.projectRoot, ".agent", "kernels", hashRoot(this.projectRoot))
+      : undefined;
     // M3b fix: install process.on('exit') safety net once — SIGKILL any tracked
     // python group pid so an orphaned bridge/kernel cannot outlive the REPL
     // process (e.g. on uncaught exception / SIGINT mid-turn).
     LuaReplSession.installExitGuard();
+    // P-02 + P-08: capture bridge stderr to a per-project log file when
+    // POLYREPL_BRIDGE_STDERR=1 is set. Default off on Windows. When unset,
+    // preserve the M3b "discard rather than undrained pipe" behavior.
+    const stderrEnabled =
+      isPy &&
+      process.env.POLYREPL_BRIDGE_STDERR === "1" &&
+      process.platform !== "win32";
+    const stderrPath = stderrEnabled
+      ? path.join(
+          this.kernelDir ?? path.join(this.projectRoot, ".agent", "kernels"),
+          "bridge.stderr.log",
+        )
+      : undefined;
+    const stderrFd = stderrPath ? fs.openSync(stderrPath, "w") : undefined;
     const spawnOpts: Parameters<typeof spawn>[2] = isPy
       ? {
-          stdio: ["pipe", "pipe", "ignore"] as const, // M3b: bridge stderr noise (jupyter warnings) must NOT block the bridge itself — discard rather than an undrained pipe
+          stdio: ["pipe", "pipe", stderrFd ?? "ignore"] as const, // P-02: stderrFd when flag set, else M3b ignore
           detached: true,
           cwd: this.projectRoot,
           env: pythonEnv(),
@@ -163,7 +191,10 @@ export class LuaReplSession {
       const gres = await this.executeRaw(globalsChunk, 15_000); // RF-DISPOSE-05: bumped from 5s — loaded suites may exceed 5s when system is busy
       if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
       const helpersChunk = this.backend.helpersLoadChunk(pyDir);
-      const hres = await this.executeRaw(helpersChunk, 10_000);
+      // RF-FIX-LIB-02/03: bumped from 10_000 to 60_000 to absorb cold-start
+      // kernel boot (measured up to 27.5 s). `gracefulOnTimeout: true` keeps
+      // the bridge alive on a bootstrap timeout so a retry can reuse it.
+      const hres = await this.executeRaw(helpersChunk, 60_000, undefined, { gracefulOnTimeout: true });
       if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
       const verRes = await this.executeRaw("import sys; print(sys.version.split()[0])", 15_000); // RF-DISPOSE-05: bumped from 5s
       if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
@@ -181,7 +212,9 @@ export class LuaReplSession {
       const gres = await this.executeRaw(globalsChunk, 15_000); // RF-DISPOSE-05: bumped from 5s — loaded suites may exceed 5s when system is busy
       if (!gres.ok) throw new Error(`failed to initialise helpers globals: ${gres.error}`);
       const helpersChunk = this.backend.helpersLoadChunk(helpersSrc);
-      const hres = await this.executeRaw(helpersChunk, 10_000);
+      // RF-FIX-LIB-02/03: bumped from 10_000 to 60_000 + gracefulOnTimeout
+      // (Lua branch — mirrors the Python branch above for parity).
+      const hres = await this.executeRaw(helpersChunk, 60_000, undefined, { gracefulOnTimeout: true });
       if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
       const verRes = await this.executeRaw("return _VERSION", 5000);
       if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
@@ -407,16 +440,30 @@ export class LuaReplSession {
     await this.start({ luaBin: this.luaBin || undefined });
     this.agentVersion++;
   }
-  private executeRaw(code: string, timeoutMs: number, signal?: AbortSignal): Promise<TurnResult> {
+  // RF-FIX-LIB-03: 4th arg `opts` is forwarded to writeAndCollect so
+  // bootstrap callers can opt into gracefulOnTimeout (no SIGKILL on
+  // bootstrap-timeout). Default behaviour (no opts) is unchanged.
+  private executeRaw(
+    code: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    opts?: { gracefulOnTimeout?: boolean },
+  ): Promise<TurnResult> {
     const nonce = randomNonce();
     const chunk = this.backend.buildTurnChunk(code, nonce);
-    return this.writeAndCollect(chunk + "\n", timeoutMs, nonce, signal);
+    return this.writeAndCollect(chunk + "\n", timeoutMs, nonce, signal, opts);
   }
   private async writeAndCollect(
     line: string,
     timeoutMs: number,
     nonce: string,
     signal?: AbortSignal,
+    // RF-FIX-LIB-03: Two-Phase Termination — gracefulOnTimeout=true suppresses
+    // simulateCrash() when the timer fires, preserving session.child for
+    // bootstrap calls (preamble, globalsChunk, helpersLoadChunk, restore).
+    // The default (false) preserves the legacy RNF-02 SIGKILL behavior for
+    // raw user code in session.execute().
+    opts?: { gracefulOnTimeout?: boolean },
   ): Promise<TurnResult> {
     // RF-DISPOSE: auto-respawn if the previous subprocess is dead. The test
     // (RF-DISPOSE-05) calls execute() twice and expects different PIDs, which
@@ -447,15 +494,22 @@ export class LuaReplSession {
           .map((l) => classifyMessage(l.message));
         return renderTurn(events);
       };
+      const policy: "graceful" | "hard" = opts?.gracefulOnTimeout ? "graceful" : "hard";
       const timer = setTimeout(() => {
         cleanup();
         settled = true;
-        // RNF-02: infinite loop => SIGKILL; next call re-spawns (RNF-04)
-        this.simulateCrash();
+        if (policy === "hard") {
+          // RNF-02: infinite loop => SIGKILL; next call re-spawns (RNF-04).
+          // Bootstrap calls (preamble/helpersLoadChunk/...) opt into
+          // gracefulOnTimeout=true to skip this escalation and keep the
+          // bridge alive for a retry.
+          this.simulateCrash();
+        }
         resolve({
           ok: false,
           error: `execution timed out after ${timeoutMs}ms`,
           output: stripReplNoise(collectedText(), { firstRead: !this.firstReadDone }),
+          details: { policy },
         });
       }, timeoutMs);
       const onExit = (): void => {
