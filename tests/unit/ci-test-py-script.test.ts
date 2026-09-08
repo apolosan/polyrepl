@@ -23,11 +23,11 @@ describe("PASSO 5 — bun run test:py and test:all", () => {
   it("PASSO5-P03: package.json has a 'test:py' script", () => {
     expect(pkg.scripts).toHaveProperty("test:py");
     expect(pkg.scripts!["test:py"]).toBeTypeOf("string");
-    expect(pkg.scripts!["test:py"].length).toBeGreaterThan(0);
+    expect(pkg.scripts!["test:py"]!.length).toBeGreaterThan(0);
   });
 
   it("PASSO5-P04/P14: 'test:py' script glob covers both top-level python-*.test.py and python/*.test.py", () => {
-    const script = pkg.scripts!["test:py"];
+    const script = pkg.scripts!["test:py"]!;
     // Must reference both top-level (python-*.test.py) and subdirectory (python/*.test.py)
     // patterns, either explicitly or via brace-expansion / find.
     // Either: brace-expansion / explicit globs (python-*.test.py, python/*.test.py)
@@ -39,14 +39,14 @@ describe("PASSO 5 — bun run test:py and test:all", () => {
   });
 
   it("PASSO5-P03: 'test:py' script does NOT silence failures with `|| true` / `|| :`", () => {
-    const script = pkg.scripts!["test:py"];
+    const script = pkg.scripts!["test:py"]!;
     expect(script).not.toMatch(/\|\|\s*true\b/);
     expect(script).not.toMatch(/\|\|\s*:/);
     expect(script).not.toMatch(/\|\|\s*\{\s*true\s*\}\s*;\s*$/m);
   });
 
   it("PASSO5-P25: 'test:py' script propagates failure exit code (sets FAIL flag and exits non-zero)", () => {
-    const script = pkg.scripts!["test:py"];
+    const script = pkg.scripts!["test:py"]!;
     // Either explicit FAIL flag pattern OR `set -e` / `set -euo pipefail`
     const propagates =
       /set\s+-e(uo\s+pipefail)?/.test(script) ||
@@ -57,7 +57,7 @@ describe("PASSO 5 — bun run test:py and test:all", () => {
   });
 
   it("PASSO5-P24: 'test:py' script does NOT depend on cwd (uses tests/unit/python... prefix or equivalent)", () => {
-    const script = pkg.scripts!["test:py"];
+    const script = pkg.scripts!["test:py"]!;
     // The glob or path must include 'tests/unit/python' so it works from any cwd.
     expect(script).toMatch(/tests\/unit\/python/);
   });

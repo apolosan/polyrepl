@@ -216,9 +216,9 @@ describe("RF-IO-10: isLocaleMatch() deterministic language heuristic", () => {
   });
 
   it("does NOT flag the directive itself as a mismatch (self-flag guard)", () => {
-    const enDirective = CATALOGS["en-us"]["prompt.localeDirective.en"];
+    const enDirective = CATALOGS["en-us"]!["prompt.localeDirective.en"]!;
     expect(isLocaleMatch(enDirective, "en-us")).toBe(true);
-    const ptDirective = CATALOGS["pt-br"]["prompt.localeDirective.pt"];
+    const ptDirective = CATALOGS["pt-br"]!["prompt.localeDirective.pt"]!;
     expect(isLocaleMatch(ptDirective, "pt-br")).toBe(true);
   });
 
@@ -286,10 +286,10 @@ describe("RNF-IO-03: catalog parity for prompt.localeDirective.* and locale.mism
 
   it("both locales' directive values carry identical placeholder sets", () => {
     const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-    const enEn = CATALOGS["en-us"]["prompt.localeDirective.en"];
-    const ptEn = CATALOGS["pt-br"]["prompt.localeDirective.en"];
-    const enPt = CATALOGS["en-us"]["prompt.localeDirective.pt"];
-    const ptPt = CATALOGS["pt-br"]["prompt.localeDirective.pt"];
+    const enEn = CATALOGS["en-us"]!["prompt.localeDirective.en"]!;
+    const ptEn = CATALOGS["pt-br"]!["prompt.localeDirective.en"]!;
+    const enPt = CATALOGS["en-us"]!["prompt.localeDirective.pt"]!;
+    const ptPt = CATALOGS["pt-br"]!["prompt.localeDirective.pt"]!;
     expect(ph(enEn)).toEqual(ph(ptEn));
     expect(ph(enPt)).toEqual(ph(ptPt));
   });

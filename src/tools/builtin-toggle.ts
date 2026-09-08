@@ -179,19 +179,24 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       const notify = (msg: string, level?: string): void => {
         (ctx as { ui?: { notify(m: string, l?: string): void } } | undefined)?.ui?.notify(msg, level);
       };
-      // No arguments: render the MENU (RF-330) + apply the RF-130 deactivation
-      // side-effect (builtins + extensions off; polyrepl kept) COMBINED into a
-      // single notify call. Reason: pi's TUI replaces the previous notification
-      // when a new one fires, so two consecutive notify() calls would lose the
-      // menu to the side-effects toast. Combining them keeps both visible.
+      // No arguments: render the MENU (RF-330) ONLY — bare /polyrepl is a pure
+      // read-only status display (RF-906). It MUST NOT silently toggle either
+      // builtin or extension tool families; the user's explicit
+      //   /polyrepl builtin off | on
+      //   /polyrepl extension off | on
+      // are the sole writers of that state. The RF-12 invariant (builtins off by
+      // default at every agent turn) is enforced by the session_start and
+      // before_agent_start hooks in src/index.ts — the bare command does not need
+      // to duplicate that responsibility. UX history: the prior code applied a
+      // "deactivate everything except polyrepl" side-effect on bare invocation,
+      // which silently undid explicit user choices like
+      //   /polyrepl builtin off + /polyrepl extension off → [polyrepl]
+      // followed by an innocent bare /polyrepl to view the menu. The user reported
+      // this as "se eu colocar builtin off, extension é ativada e vice-versa"
+      // (2026-09-05). Removing the side-effect is the fix.
       if (parts.length === 0) {
         const menu = buildMenu(api);
-        const builtinResult = deactivateBuiltins(api);
-        const extResult = handleExtensionSubcommand(["extension", "deactivate"], api);
-        const sideEffects = [builtinResult.message];
-        if (extResult) sideEffects.push(extResult.message);
-        // RF-330-NEW: single combined notification (menu + side-effects).
-        notify(`${menu}\n\n${sideEffects.join("\n")}`, "info");
+        notify(menu, "info");
         return;
       }
       // RF-322/RF-323/RF-327: language subdomain — list or switch.

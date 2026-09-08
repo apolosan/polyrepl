@@ -63,7 +63,7 @@ describe("RF-188: rememberLanguage/recallLanguage ESM compatibility", () => {
     const offenders: string[] = [];
     let m: RegExpExecArray | null;
     while ((m = re.exec(src)) !== null) {
-      const body = m[1]
+      const body = m[1]!
         .replace(/\/\/[^\n]*/g, "")
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .trim();

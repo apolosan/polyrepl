@@ -33,7 +33,7 @@ describe("PASSO 7 — RF-FIX-LIB matrix in REQUIREMENTS.md (P-15)", () => {
   it("PASSO7-P15-2: at least 12 RF-FIX-LIB-NN identifiers are defined (RF-FIX-LIB-01..12)", () => {
     const ids = new Set<string>();
     for (const m of req.matchAll(/RF-FIX-LIB-(\d+)/g)) {
-      ids.add(m[1]);
+      ids.add(m[1]!);
     }
     expect(ids.size).toBeGreaterThanOrEqual(12);
     for (let i = 1; i <= 12; i++) {

@@ -18,10 +18,13 @@ const REQUIREMENTS_TXT = `${ROOT}/src/python/requirements.txt`;
 function pyImportProbe(pkg: string) {
   // Use --no-project so the test doesn't accidentally pull from a pyproject.toml
   // in the cwd; pin the python version to match the locked lock (3.12).
-  const r = spawnSync(
-    "uv",
-    [
-      "run",
+  //
+  // RF-405 — bounded retry: under heavy parallel test load, vitest may
+  // race uv processes over the shared cache and the child is killed by
+  // signal (r.status === null) even though the imports succeeded in a
+  // separate run. Retry up to 2 additional times before surfacing.
+  const args = [
+    "run",
       "--no-project",
       "--python",
       "3.12",
@@ -30,13 +33,16 @@ function pyImportProbe(pkg: string) {
       "python",
       "-c",
       `import ${pkg}; print("OK", ${pkg}.__name__)`,
-    ],
-    {
-      encoding: "utf8",
-      timeout: 240_000,
-      env: { ...process.env, UV_NO_DOWNLOAD: "0" },
-    },
-  );
+  ];
+  const opts = {
+    encoding: "utf8" as const,
+    timeout: 240_000,
+    env: { ...process.env, UV_NO_DOWNLOAD: "0" },
+  };
+  let r = spawnSync("uv", args, opts);
+  for (let attempt = 1; attempt <= 2 && r.status === null; attempt++) {
+    r = spawnSync("uv", args, opts);
+  }
   return r;
 }
 

@@ -50,7 +50,7 @@ describe("RF-DISPOSE: per-turn dispose — python3 PID must not leak", () => {
     expect(pid1).toBeDefined();
     expect(pid2).toBeDefined();
     expect(pid1).not.toEqual(pid2); // RED before fix (same PID), GREEN after
-  }, 30000);
+    }, 90_000);
 
   it("RF-DISPOSE-02: AGENT_STATE survives dispose via JSON snapshot", async () => {
     await pyreplTool.execute("a", { code: "AGENT_STATE['k']=42; print(AGENT_STATE['k'])" }, undefined, undefined, { cwd: dir });

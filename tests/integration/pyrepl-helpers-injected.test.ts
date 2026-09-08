@@ -71,10 +71,10 @@ describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", ()
     expect(r.ok, "stderr=" + r.output).toBe(true);
     const m = r.output.match(/RF211_TYPES:(.+)/);
     expect(m, "no RF211_TYPES marker in output: " + r.output).toBeTruthy();
-    const types = JSON.parse(m![1].replace(/'/g, '"'));
+    const types = JSON.parse(m![1]!.replace(/'/g, '"'));
     // Each helper pack is a module — its __name__ is the module name, not "NoneType".
     for (const n of ["fs", "state", "sh", "json", "text", "mcp", "path", "time"]) {
-      expect(types[n], `helper ${n} should be a module`).toBe("module");
+      expect(types[n]!, `helper ${n} should be a module`).toBe("module");
     }
   });
 

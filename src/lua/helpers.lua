@@ -13,7 +13,7 @@ local function dir_of()
 end
 
 local dir = dir_of()
-local order = { "framework", "sh", "fs", "json", "text", "web", "mcp", "state", "time", "path", "vcs", "proc", "crypto", "random", "math", "rlm", "sys", "bench", "assertion" }
+local order = { "framework", "sh", "fs", "json", "text", "web", "mcp", "state", "time", "path", "vcs", "proc", "crypto", "random", "math", "rlm_pack", "sys", "bench", "assertion" }
 for _, name in ipairs(order) do
   local f = io.open(dir .. name .. ".lua", "r")
   assert(f, "helpers: cannot open " .. dir .. name .. ".lua")

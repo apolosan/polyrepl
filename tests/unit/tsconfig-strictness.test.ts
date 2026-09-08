@@ -60,7 +60,7 @@ describe("PASSO 8 — vitest.config.ts testTimeout default (F-m-4)", () => {
       // OLD behavior — reject it.
       const m = /^\s*testTimeout\s*:\s*(\d[\d_]*)/.exec(line);
       if (m) {
-        const value = Number(m[1].replace(/_/g, ""));
+        const value = Number(m[1]!.replace(/_/g, ""));
         expect(value, `default testTimeout must be <= 30_000, got ${value}`).toBeLessThanOrEqual(30_000);
       }
     }

@@ -100,7 +100,7 @@ print(v["valid"], v.get("reason", ""))
 `);
     expect(r.status).toBe(0);
     const lines = r.stdout.trim().split("\n");
-    const keyLen = parseInt(lines[0]);
+    const keyLen = parseInt(lines[0]!);
     expect(keyLen).toBeGreaterThan(48);
     expect(lines[1]).toMatch(/True/);
   });

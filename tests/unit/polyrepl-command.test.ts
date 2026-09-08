@@ -216,13 +216,27 @@ describe("/polyrepl — extension subdomain (RF-120, RF-121, RF-122)", () => {
 });
 
 describe("/polyrepl — default + invalid (RF-130, RF-131)", () => {
-  it("RF-130: empty args prints help + deactivates builtins and extensions (legacy behavior)", async () => {
+  it("RF-906 + RF-330: empty args renders the pure MENU (no setActiveTools side-effect)", async () => {
+    // RF-130 legacy behavior REMOVED 2026-09-05: bare /polyrepl used to apply
+    // a "deactivate everything except polyrepl" side-effect. The user's
+    // verbatim request (this turn) explicitly contradicts that legacy:
+    //   "não consigo manter /polyrepl builtin off JUNTO com /polyrepl extension
+    //    off... quando /polyrepl on, eu posso ter a opção de desativar AMBOS
+    //    builtin e extension"
+    // The bare command is now a pure status display (RF-906). The RF-12
+    // invariant (builtins off by default at every agent turn) is enforced by
+    // session_start + before_agent_start hooks in src/index.ts, NOT by the
+    // bare command.
     const pi = makeFakePi();
+    const before = [...pi.getActiveTools()];
     await run(pi, undefined);
+    // Exactly ONE notify call carrying the menu (no side-effects toast).
+    expect(pi.notify).toHaveBeenCalledTimes(1);
     const first = pi.notify.mock.calls[0]![0] as string;
     expect(first).toMatch(/polyrepl/i);
-    const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
-    expect(last.sort()).toEqual(["polyrepl", "polyrepl"].sort());
+    // The active set MUST NOT have been touched by the bare command.
+    expect(pi.setActiveTools).not.toHaveBeenCalled();
+    expect(pi.getActiveTools()).toEqual(before);
   });
 
   it("RF-131: unknown subcommand notifies usage and does not touch setActiveTools", async () => {

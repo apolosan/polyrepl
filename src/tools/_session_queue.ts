@@ -117,21 +117,26 @@ export async function serializeSession<T>(
     }
   }
 
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  if (timeoutMs > 0) {
-    setTimeout(() => {
-      if (aborted) return;
-      aborted = true;
-      abortReason = new Error(`serializeSession timeout after ${timeoutMs}ms`);
-    }, timeoutMs);
-  }
-
   try {
     const waitStart = performance.now();
     await previousTail.catch(() => undefined);
     recordWait(state, performance.now() - waitStart);
     if (aborted) {
       throw abortReason!;
+    }
+    // RF-QA-09: gate timer starts AFTER the queue wait completes. It measures
+    // ONLY fn() execution time, not the time spent waiting for prior calls on
+    // the same projectRoot. Without this, a queued call would inherit the
+    // prior call's wall-clock budget (cold-start, slow script) and be killed
+    // before its own fn() got a chance to run.
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let gateTimer: ReturnType<typeof setTimeout> | null = null;
+    if (timeoutMs > 0) {
+      gateTimer = setTimeout(() => {
+        if (aborted) return;
+        aborted = true;
+        abortReason = new Error(`serializeSession timeout after ${timeoutMs}ms`);
+      }, timeoutMs);
     }
     // Run fn() and capture any rejection synchronously so we never leak
     // an unhandled rejection when the caller cancels during the call.
@@ -142,6 +147,7 @@ export async function serializeSession<T>(
       // Caller-cancelled, timeout, or fn-throw — all are normal control flow.
       throw err;
     }
+    if (gateTimer !== null) clearTimeout(gateTimer);
     if (aborted) {
       throw abortReason!;
     }

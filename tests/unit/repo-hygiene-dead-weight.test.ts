@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const ROOT = process.cwd();
-const DEAD_WEIGHT = [
+const DEAD_WEIGHT: readonly [string, string, string, string] = [
   join(ROOT, "src/python/helpers/mcp.py.bak-pre-handshake"),
   join(ROOT, "src/python/helpers/mcp.py.bak-pre-http"),
   join(ROOT, "src/python/requirements.in.bak"),
@@ -17,13 +17,13 @@ const DEAD_WEIGHT = [
 
 function backupRoots(): string[] {
   return readdirSync(ROOT, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith("backup-bak-"))
-    .map((entry) => join(ROOT, entry.name));
+    .filter((entry) => entry.isDirectory() && entry.name!.startsWith("backup-bak-"))
+    .map((entry) => join(ROOT, entry.name!));
 }
 
 function firstBackupRoot(): string | null {
   const roots = backupRoots();
-  return roots.length > 0 ? roots[0] : null;
+  return roots.length > 0 ? roots[0]! : null;
 }
 
 function backupCopy(candidate: string): string | null {
@@ -94,8 +94,8 @@ describe("RF-QA-03: pre-delete backup preserves byte-identical copies", () => {
     const name = basename(DEAD_WEIGHT[0]);
     expect(Object.prototype.hasOwnProperty.call(manifest, name)).toBe(true);
     if (manifest !== null) {
-      expect(manifest[name].bytes).toBeGreaterThan(0);
-      expect(manifest[name].sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(manifest[name]!.bytes).toBeGreaterThan(0);
+      expect(manifest[name]!.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
   });
 
@@ -105,8 +105,8 @@ describe("RF-QA-03: pre-delete backup preserves byte-identical copies", () => {
     const name = basename(DEAD_WEIGHT[1]);
     expect(Object.prototype.hasOwnProperty.call(manifest, name)).toBe(true);
     if (manifest !== null) {
-      expect(manifest[name].bytes).toBeGreaterThan(0);
-      expect(manifest[name].sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(manifest[name]!.bytes).toBeGreaterThan(0);
+      expect(manifest[name]!.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
   });
 
@@ -116,8 +116,8 @@ describe("RF-QA-03: pre-delete backup preserves byte-identical copies", () => {
     const name = basename(DEAD_WEIGHT[2]);
     expect(Object.prototype.hasOwnProperty.call(manifest, name)).toBe(true);
     if (manifest !== null) {
-      expect(manifest[name].bytes).toBeGreaterThan(0);
-      expect(manifest[name].sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(manifest[name]!.bytes).toBeGreaterThan(0);
+      expect(manifest[name]!.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
   });
 
@@ -127,8 +127,8 @@ describe("RF-QA-03: pre-delete backup preserves byte-identical copies", () => {
     const name = basename(DEAD_WEIGHT[3]);
     expect(Object.prototype.hasOwnProperty.call(manifest, name)).toBe(true);
     if (manifest !== null) {
-      expect(manifest[name].bytes).toBeGreaterThan(0);
-      expect(manifest[name].sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(manifest[name]!.bytes).toBeGreaterThan(0);
+      expect(manifest[name]!.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
   });
 });

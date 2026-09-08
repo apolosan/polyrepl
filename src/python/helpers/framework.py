@@ -72,7 +72,7 @@ for _pack, _names, _attrs in (
     ("fs",       ("read_file", "write_file", "exists", "ls", "mkdir_p"),                 None),
     ("data",     ("read_csv", "write_csv", "read_json", "write_json", "select", "where", "group_by", "aggregate", "sort_by", "head", "tail", "unique", "count_by"), None),
     ("stats",    ("mean", "median", "stdev", "variance", "percentile", "quantile", "summary", "zscore", "normalize", "correl", "histogram"), None),
-    ("validate", ("against_schema",),                                                  None),
+    ("validate", ("against_schema", "pydantic_schema", "pydantic_validate"),           None),
     ("dates",    ("now", "today", "parse", "format", "diff", "shift", "unix_to_iso", "iso_to_unix", "parse_relaxed", "relativedelta"), None),
     ("llm",      ("estimate_tokens", "chunk", "pack", "truncate", "head_tail_summary", "find_import_block"), None),
     ("pi",       ("project_config", "global_config", "list_packages", "session_info", "apply_env_overrides"), None),

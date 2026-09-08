@@ -92,9 +92,12 @@ describe("RF-FIX-LIB-02: chaos — 35 s helpers-load must NOT abort session.star
       expect(elapsedMs).toBeLessThan(65_000);
 
       // Session is alive and accepts a follow-up turn.
-      const r = await s.execute("return 7 + 35", { timeoutMs: 5_000 });
+      // In Python, the bridge routes execute_result MSG frames through
+      // the [OUTPUT] envelope (the tuple-decoded r.returns bucket is the
+      // Lua-style protocol). We assert the computed value via stdout.
+      const r = await s.execute("print(7 + 35)", { timeoutMs: 5_000 });
       expect(r.ok).toBe(true);
-      expect(r.ok && r.returns).toEqual(["42"]);
+      expect(r.output).toContain("42");
     } finally {
       fs.rmSync(pyRoot, { recursive: true, force: true });
     }

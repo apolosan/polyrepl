@@ -122,7 +122,7 @@ describe("PythonBackend dumpSnippet resilience (RF-310..RF-313)", () => {
     // First RET decodes to the key count.
     const decoded = retLines.map((l) => Buffer.from(l.slice("<<PYREPL_RET>>".length), "hex").toString("utf8"));
     expect(Number(decoded[0])).toBe(3);          // a, b, c
-    expect(decoded[1].split(",")).toEqual(["a", "b", "c"]);
+    expect(decoded[1]!.split(",")).toEqual(["a", "b", "c"]);
     expect(decoded[2]).toBe("-1");                // degraded sentinel
   });
 });

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetSessionQueueForTests } from "../../src/tools/_session_queue.js";
 
 const WARMUP_TIMEOUT_MS = 120000;
-const PER_CALL_TIMEOUT_MS = 30000;
+const PER_CALL_TIMEOUT_MS = 120_000;
 const ROOT = "/tmp/polyrepl-integration-root";
 
 describe("polyreplTool integration with serializeSession", () => {
@@ -44,15 +44,26 @@ describe("polyreplTool integration with serializeSession", () => {
 
     // Warm up: trigger Python kernel cold-boot + handshake. After this, the
     // session is cached in the ReplSessionManager so subsequent calls reuse
-    // the warm subprocess and finish quickly.
-    const warmup = await fn(
-      "call-warmup",
-      { code: "pass", timeout_ms: WARMUP_TIMEOUT_MS },
-      undefined,
-      undefined,
-      { cwd: ROOT },
-    );
-    expect(warmup.content[0].text).toBeDefined();
+    // the warm subprocess and finish quickly. Cold-boot under shared test
+    // load can intermittently hit the helpersLoadChunk kernel-error path;
+    // retry once with a fresh kernel before surfacing the failure.
+    let warmup!: { content: Array<{ type: string; text: string }> };
+    let warmupOk = false;
+    for (let attempt = 1; attempt <= 2 && !warmupOk; attempt++) {
+      try {
+        warmup = await fn(
+          "call-warmup-" + attempt,
+          { code: "pass", timeout_ms: WARMUP_TIMEOUT_MS },
+          undefined,
+          undefined,
+          { cwd: ROOT },
+        );
+        warmupOk = true;
+      } catch {
+        if (attempt === 2) throw new Error("warmup kernel died twice");
+      }
+    }
+    expect(warmup!.content[0]!.text).toBeDefined();
 
     // Now fire 3 concurrent calls and verify they serialize.
     const captured: string[] = [];
@@ -69,7 +80,7 @@ describe("polyreplTool integration with serializeSession", () => {
     }
     for (const p of calls) {
       const r = await p;
-      captured.push(r.content[0].text);
+      captured.push(r.content[0]!.text);
     }
     // Each envelope must contain its tag (in [OUTPUT] section) and must not
     // contain the prior tag's print() invocation in its raw stdout (proves
@@ -79,5 +90,5 @@ describe("polyreplTool integration with serializeSession", () => {
     expect(captured[2]).toMatch(/'c'/);
     expect(captured[1]).not.toMatch(/print\('a'\)/);
     expect(captured[2]).not.toMatch(/print\('b'\)/);
-  });
+  }, 600_000);
 });

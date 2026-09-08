@@ -345,7 +345,7 @@ export const polyreplTool = {
         _onUpdate,
         ctx,
       ),
-      { signal, timeoutMs: params.timeout_ms },
+      { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
     )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
     // Thread the chosen language into result.details so renderResult can
     // render the correct collapsed preview header WITHOUT any detection:

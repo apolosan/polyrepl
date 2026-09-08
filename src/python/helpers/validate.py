@@ -5,7 +5,7 @@ Layer 0: JSON-Schema subset validation (against_schema) -- pure stdlib.
   (with nested type/minLength/minimum/maximum/items/enum). No external deps.
 Layer 1: pydantic-based strict validation (pydantic_validate, pydantic_schema).
 """
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Tuple, Type
 
 
 # =====================================================================

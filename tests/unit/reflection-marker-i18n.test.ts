@@ -110,7 +110,7 @@ describe("RF-IO-15.1: subsection.marker.* catalog parity", () => {
         `en-us catalog must define subsection.marker.${axis}`,
       ).toBeTruthy();
       expect(
-        CATALOGS["en-us"][`subsection.marker.${axis}`].trim().length,
+        CATALOGS["en-us"]![`subsection.marker.${axis}`]!.trim().length,
       ).toBeGreaterThan(0);
     }
   });
@@ -122,7 +122,7 @@ describe("RF-IO-15.1: subsection.marker.* catalog parity", () => {
         `pt-br catalog must define subsection.marker.${axis}`,
       ).toBeTruthy();
       expect(
-        CATALOGS["pt-br"][`subsection.marker.${axis}`].trim().length,
+        CATALOGS["pt-br"]![`subsection.marker.${axis}`]!.trim().length,
       ).toBeGreaterThan(0);
     }
   });
@@ -144,8 +144,8 @@ describe("RF-IO-15.1: subsection.marker.* catalog parity", () => {
   it("RF-IO-15.1.e: pt-br markers carry no placeholder drift vs en-us", () => {
     const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
     for (const axis of CANONICAL_AXES) {
-      const en = CATALOGS["en-us"][`subsection.marker.${axis}`];
-      const pt = CATALOGS["pt-br"][`subsection.marker.${axis}`];
+      const en = CATALOGS["en-us"]![`subsection.marker.${axis}`]!;
+      const pt = CATALOGS["pt-br"]![`subsection.marker.${axis}`]!;
       expect(ph(pt), `placeholder drift on subsection.marker.${axis}`).toEqual(ph(en));
     }
   });

@@ -136,14 +136,36 @@ describe("RF-330: menu localization (RF-324)", () => {
   });
 });
 
-describe("RF-330 + RF-130: legacy side-effect preserved", () => {
-  it("RF-130: bare /polyrepl still deactivates builtins and other extensions, keeping polyrepl", async () => {
+describe("RF-906 + RF-330: bare /polyrepl is a pure read-only menu", () => {
+  // RF-130 legacy side-effect REMOVED 2026-09-05: bare /polyrepl is now a pure
+  // read-only status display. The user's explicit toggles
+  //   /polyrepl builtin off | on
+  //   /polyrepl extension off | on
+  // are the sole writers of those families. The RF-12 invariant (builtins off by
+  // default at every agent turn) is enforced by session_start + before_agent_start
+  // hooks in src/index.ts — bare /polyrepl does not duplicate that responsibility.
+  // Verbatim user request that drove this change:
+  //   "não consigo manter /polyrepl builtin off JUNTO com /polyrepl extension off...
+  //    quando /polyrepl on, eu posso ter a opção de desativar AMBOS builtin e extension"
+  it("RF-906: bare /polyrepl does NOT silently deactivate builtins or extensions (active set preserved)", async () => {
     const pi = makeFakePi();
+    const before = [...pi.getActiveTools()];
+    await run(pi, undefined);
+    const after = pi.getActiveTools();
+    expect(after.sort()).toEqual(before.sort());
+    expect(pi.notify).toHaveBeenCalledTimes(1);
+    const msg = pi.notify.mock.calls[0]?.[0] ?? "";
+    // Pure menu — NO deactivation toast baked into the notification.
+    expect(msg).not.toMatch(/deactivated/i);
+  });
+
+  it("RF-906: bare /polyrepl keeps polyrepl + extensions when builtins are off (the user's [polyrepl, extension] state)", async () => {
+    const pi = makeFakePi({ active: ["polyrepl", "mcp_outro", "ext_other"] });
     await run(pi, undefined);
     const active = pi.getActiveTools();
     expect(active).toContain("polyrepl");
-    expect(active).not.toContain("read");
-    expect(active).not.toContain("ext_other");
+    expect(active).toContain("mcp_outro");
+    expect(active).toContain("ext_other");
   });
 });
 
@@ -175,25 +197,27 @@ describe("RF-330: bare /polyrepl combined notification (UX)", () => {
     }
   });
 
-  it("RF-330: single notification contains the side-effects summary (deactivation)", async () => {
+  it("RF-330: single notification is the PURE MENU (no side-effects toast since RF-906)", async () => {
     const pi = makeFakePi();
     await run(pi, undefined);
     const msg = pi.notify.mock.calls[0]?.[0] ?? "";
-    // RF-130 side-effect: builtin deactivated message + extension deactivated message.
-    // Both must live inside the SAME notify payload (combined notification).
-    expect(msg).toMatch(/deactivated/i);
+    // The bare command no longer applies the RF-130 side-effect — the single
+    // notify call carries the menu only. The "deactivated" substring would
+    // only appear if the menu itself renders a "deactivated" status line for
+    // a family that the user previously toggled off; that's a status read-out,
+    // not a side-effect.
+    expect(pi.notify).toHaveBeenCalledTimes(1);
   });
 
-  it("RF-330: deactivation side-effect (RF-130) still applied even with combined notification", async () => {
+  it("RF-906: bare /polyrepl applies NO side-effect on the active set (state preserved verbatim)", async () => {
     const pi = makeFakePi();
+    const before = [...pi.getActiveTools()];
     await run(pi, undefined);
-    const active = pi.getActiveTools();
-    expect(active).toContain("polyrepl");
-    expect(active).not.toContain("read");
-    expect(active).not.toContain("ext_other");
+    const after = pi.getActiveTools();
+    expect(after).toEqual(before);
   });
 
-  it("RF-330: two consecutive bare calls produce equivalent single-notification structure", async () => {
+  it("RF-330: two consecutive bare calls produce equivalent PURE-MENU single-notification structure", async () => {
     const pi = makeFakePi();
     await run(pi, undefined);
     const first = pi.notify.mock.calls[0]?.[0] ?? "";
@@ -202,20 +226,24 @@ describe("RF-330: bare /polyrepl combined notification (UX)", () => {
     await run(pi, undefined);
     const second = pi.notify.mock.calls[0]?.[0] ?? "";
     expect(pi.notify).toHaveBeenCalledTimes(1);
-    // Both notifications must contain the menu markers AND a deactivation marker.
-    // Use a case-insensitive regex because the active-deactivate branch
-    // (first call) emits "DEACTIVATED" (uppercase) while the no-op branch
-    // (second call) emits "already deactivated" (lowercase). Both share the
-    // same locale and belong to the same combined notification contract.
+    // Both notifications are the same pure menu — no side-effects toast.
+    // RF-906: bare /polyrepl is a read-only display; the active set is
+    // NEVER touched by the bare command. setActiveTools MUST NOT be called.
     for (const probe of [POLYREPL_VERSION, "builtin", "extension", "language"]) {
       expect(first).toContain(probe);
       expect(second).toContain(probe);
     }
-    expect(first).toMatch(/deactivated/i);
-    expect(second).toMatch(/deactivated/i);
+    // No "deactivated" / "already" toast — those came from the removed RF-130 side-effect.
+    expect(first).not.toMatch(/deactivated/i);
+    expect(second).not.toMatch(/deactivated/i);
+    // And the active set is unchanged across both calls.
+    const active = pi.getActiveTools();
+    expect(active).toContain("polyrepl");
+    expect(active).toContain("read");
+    expect(active).toContain("mcp_outro");
   });
 
-  it("RF-324: with pt-br active, the single notification is fully localized (menu + side-effects)", async () => {
+  it("RF-324: with pt-br active, the single notification is the fully localized PURE MENU (no side-effects since RF-906)", async () => {
     const pi = makeFakePi();
     rememberLocale("pt-br", tmpDir);
     await run(pi, undefined);
@@ -224,7 +252,8 @@ describe("RF-330: bare /polyrepl combined notification (UX)", () => {
     // menu labels in pt-br
     expect(msg).toMatch(/menu da extens/i);
     expect(msg).toMatch(/Idioma da interface|Comandos/i);
-    // side-effects in pt-br — proves both halves share the same locale
-    expect(msg).toMatch(/DESATIVADAS/i);
+    // No "DESATIVADAS" toast — the side-effect was removed by RF-906.
+    expect(msg).not.toMatch(/DESATIVADAS/i);
+    expect(msg).not.toMatch(/DESATIVAD/i);
   });
 });
