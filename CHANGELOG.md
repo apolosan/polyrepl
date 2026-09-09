@@ -12,7 +12,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Se
 ### Changed
 - Version bump 0.8.3 → 0.9.1 (pre-1.0 phase per SemVer rule 7). Note: ceiling rule would normally reset PATCH on MINOR bump (target would be 0.9.0); this release intentionally targets 0.9.1 per release plan. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the test fixtures, requirements matrix (RF-96 in `tests/REQUIREMENTS.md`), and the envelope-display-limit test fixture.
 
-## [Unreleased]
+## [0.10.8] - 2026-09-05
+
+### Changed
+- Version bump 0.10.5 -> 0.10.8 (pre-1.0 phase per SemVer rule 4). PATCH bump in the 0.10.x series; this release intentionally targets 0.10.8 per the release plan. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the test fixtures (RF-96 in `tests/REQUIREMENTS.md`) and the envelope-display-limit test fixture (`tests/unit/envelope-display-limit.test.ts`).
 
 
 ### Fixed (PATCH)
@@ -243,3 +246,4 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Se
 - fix(env): EnvelopeInput.env widened to a Lua-or-Python union; buildEnvelope falls back to env.py when env.lua is absent.
 - docs: README + CHANGELOG updated for 0.5.0 (this release).
 - chore: tests/integration/pyrepl.test.ts — 8/10 green on real ipykernel 7.3.0 (RF-80/84/82-state/85-runtime/RNF-25/RF-92). Known slow-path issues tracked for follow-ups: RF-82 cold-boot timeout, RF-85 syntax iopub quirk, RF-86 respawn race.
+

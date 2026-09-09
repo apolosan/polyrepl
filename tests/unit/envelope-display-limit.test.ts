@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { buildEnvelope } from "../../src/repl/envelope.js";
 
-const KEY_ENV = { lua: "5.5", rep: "lua5.5 -i", polyrepl: "0.10.5" };
+const KEY_ENV = { lua: "5.5", rep: "lua5.5 -i", polyrepl: "0.10.8" };
 
 describe("envelope.ts [STATE] display truncation (RF-320)", () => {
   it("RF-320: stateKeys.length <= 50 renders the full list without ellipsis", () => {
