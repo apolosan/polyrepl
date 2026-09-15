@@ -20,6 +20,26 @@ export interface RlmCtx {
   cwd?: string;
   modelRegistry?: unknown;
   model?: unknown;
+  /**
+   * RF-221: host session identity. Needed because provider session-affinity
+   * headers (opencode family) are attached on the main-agent path only, never on
+   * a direct modelRegistry.complete() call from an extension.
+   */
+  sessionManager?: { getSessionId?: () => unknown } | undefined;
+}
+
+/**
+ * RF-221: reads the host session id without ever letting it break the sub-LLM.
+ * A disposed/absent session manager, a throwing accessor, or a non-string value
+ * all degrade to `undefined` (no header) rather than failing the turn.
+ */
+function readSessionId(ctx: RlmCtx): string | undefined {
+  try {
+    const id = ctx.sessionManager?.getSessionId?.();
+    return typeof id === "string" && id.trim().length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Process env contract — tests inject a fake getter to pin values without mutating process.env. */
@@ -48,6 +68,7 @@ export function buildSessionRlm(
     backend: createHostRegistryBackend(
       ctx.modelRegistry as Parameters<typeof createHostRegistryBackend>[0],
       ctx.model as Parameters<typeof createHostRegistryBackend>[1],
+      readSessionId(ctx),
     ),
     budget: {},
     onEvent: (e) =>

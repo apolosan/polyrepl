@@ -2,6 +2,7 @@
 // Zero import de @earendil-works/pi-ai FORA deste módulo (plano §4).
 // Types-only import (some no build); único ponto do projeto que toca pi-ai (plano §4).
 import type { AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
+import { redact } from "./redact.js";
 
 /** Subconjunto estrutural de ModelRegistry usado pelo backend (facilita fakes em teste). */
 export interface HostRegistryLike {
@@ -25,6 +26,22 @@ export interface CompleteOptions {
    * cache lookup; subsequent calls are zero-I/O).
    */
   locale?: "en-us" | "pt-br";
+  /**
+   * RF-220: when true (default), extractAssistantText falls back to
+   * ThinkingContent blocks when TextContent is absent. When false, the
+   * strict pre-RF-220 behavior is preserved (throw EmptyResponseError on
+   * no text).
+   */
+  fallbackToThinking?: boolean;
+  /**
+   * RF-220 v2: when true (default), extractAssistantText ALSO falls back to
+   * ToolCall blocks AND any other non-text content (via JSON serialization
+   * of any available string fields) when neither text nor thinking exists.
+   * This covers models that return ONLY ToolCall blocks (model wanted to
+   * call a tool but RLM has no tool router) or unknown block types.
+   * When false, only ThinkingContent is the fallback (RF-220 v1 behavior).
+   */
+  fallbackToAnyContent?: boolean;
 }
 
 /** Interface única de backend LLM injetável (FakeBackend em teste, RNF-14). */
@@ -32,30 +49,492 @@ export interface LLMBackend {
   complete(prompt: string, opts?: CompleteOptions): Promise<string>;
 }
 
-/** Erro tipado: resposta sem nenhum bloco de texto (RF-13/S0). */
+/**
+ * RF-220: marker prepended to text extracted from non-text content
+ * (ThinkingContent, ToolCall, unknown blocks). Lets downstream parsers
+ * detect when the model did not produce clean text content.
+ */
+export const THINKING_ONLY_MARKER = "[non-text-fallback]";
+
+/**
+ * RF-220 v4: Reasoning-content top-level fields.
+ *
+ * pi-ai/openai-completions.js produces AssistantMessage with content:null
+ * + top-level reasoning_content/reasoning/reasoning_text for opencode-go/deepseek-v4-*
+ * and kimi-k2.6 in reasoning-only mode. v1/v2/v3 missed these fields.
+ *
+ * Mirror of OPENAI_COMPLETIONS_REASONING_FIELDS in pi-ai/openai-completions.js:135.
+ */
+const REASONING_TOP_LEVEL_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"] as const;
+
+/** RF-220 v4: cap to prevent envelope saturation (DEFAULT_MAX_BYTES = 50 KB). */
+const REASONING_DETAILS_MAX_BYTES = 50_000;
+
+/**
+ * RF-220 v4: sanitize reasoning_details before exposing as text.
+ *
+ * Provider reasoning_details may include cryptographic IDs, encrypted blobs,
+ * or provider signatures (e.g. OpenRouter reasoning.signature, reasoning.encrypted).
+ * Naively JSON.stringify-ing the whole object would leak those into the agent
+ * envelope and from there into the model context window.
+ *
+ * Whitelist strategy: allow only object/array payloads whose keys do NOT
+ * match sensitive patterns (signature, encrypted, summary, key, secret, token).
+ * Returns the JSON string when safe; null otherwise (caller falls through to
+ * EmptyResponseError, preserving fail-safe semantics).
+ *
+ * Size cap: payloads > 50KB are rejected to prevent envelope saturation.
+ */
+function extractFromReasoningSignature(msg: unknown): string | null {
+  if (!msg || typeof msg !== "object") return null;
+  const m = msg as Record<string, unknown>;
+  const content = m.content;
+  if (!Array.isArray(content)) return null;
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const b = block as Record<string, unknown>;
+    // pi-ai 0.85.1 places the JSON-stringified reasoning_details in the
+    // thinkingSignature field of thinking blocks. Read it and feed through
+    // the existing sanitizer (which understands the v0.84.3 top-level shape).
+    const sig = b.thinkingSignature;
+    if (typeof sig !== "string" || sig.length === 0) continue;
+    // Try to parse it as JSON and pass through the existing sanitizer.
+    // If it fails to parse, fall back to including the raw string (which the
+    // outer envelope can show as fallback reasoning content).
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(sig);
+    } catch {
+      // Not valid JSON. Return the raw string with marker so callers can still
+      // surface the reasoning text rather than drop it on the floor.
+      if (sig.trim().length > 0) {
+        return `${THINKING_ONLY_MARKER}\n${sig}`;
+      }
+      continue;
+    }
+    // Valid JSON. Reuse the sanitizer (treat as if it were a top-level
+    // reasoning_details field) so signature blocks in v0.85.1 get the same
+    // security treatment (reasoning.encrypted, etc.) as v0.84.3.
+    if (Array.isArray(parsed)) {
+      const sanitized = sanitizeReasoningDetails(parsed);
+      if (sanitized !== null) return `${THINKING_ONLY_MARKER}\n${sanitized}`;
+    } else if (parsed && typeof parsed === "object") {
+      // Object form (single detail) — wrap in array so the sanitizer accepts.
+      const wrapped = sanitizeReasoningDetails([parsed]);
+      if (wrapped !== null) return `${THINKING_ONLY_MARKER}\n${wrapped}`;
+    }
+  }
+  return null;
+}
+
+function sanitizeReasoningDetails(details: unknown): string | null {
+  if (details === null || details === undefined) return null;
+  // Hard-blocked keys: tokens, raw secrets. Never allowed.
+  const HARD_BLOCKED_KEYS = /(^key$|^secret$|^token$)/i;
+  // SOFT-BLOCKED keys: blocked UNLESS the object has a "type" discriminator
+  // identifying a safe reasoning variant (reasoning.text, reasoning, reasoning.delta).
+  const SOFT_BLOCKED_KEYS = /^(signature|encrypted|summary)$/i;
+  // Type values that are ALWAYS blocked (opaque blobs from provider).
+  const BLOCKED_TYPES = new Set(["reasoning.encrypted", "reasoning.summary"]);
+  // Type values that are SAFE (text-like reasoning variants).
+  const SAFE_TYPES = new Set(["reasoning.text", "reasoning", "reasoning.delta"]);
+
+  // Helper: returns true if obj (or any descendant array item) carries a SAFE type discriminator.
+  const hasSafeType = (obj: unknown): boolean => {
+    if (!obj || typeof obj !== "object") return false;
+    if (Array.isArray(obj)) return obj.some((it) => hasSafeType(it));
+    const t = (obj as Record<string, unknown>).type;
+    if (typeof t === "string" && SAFE_TYPES.has(t)) return true;
+    // Recurse into values.
+    return Object.values(obj as Record<string, unknown>).some((v) => hasSafeType(v));
+  };
+
+
+
+  const scan = (obj: unknown): boolean => {
+    if (!obj || typeof obj !== "object") return true;
+    // Empty containers are not useful — reject.
+    if (Array.isArray(obj) && obj.length === 0) return false;
+    if (!Array.isArray(obj) && Object.keys(obj as object).length === 0) return false;
+
+    // Determine whether this object/array has a SAFE type discriminator (rooted anywhere).
+    // If yes, soft-blocked keys (signature/encrypted/summary) are allowed.
+    const safeContext = hasSafeType(obj);
+
+    const entries = Array.isArray(obj)
+      ? obj.map((item) => [item, item] as [unknown, unknown])
+      : Object.entries(obj as object);
+    for (const [k, v] of entries) {
+      if (typeof k === "string") {
+        // Hard-blocked keys always block.
+        if (HARD_BLOCKED_KEYS.test(k)) return false;
+        // `type` field set to blocked opaque type → block.
+        if (k === "type" && typeof v === "string" && BLOCKED_TYPES.has(v)) return false;
+        // SOFT-BLOCKED key: only allowed when this object's tree has a SAFE type.
+        if (!safeContext && SOFT_BLOCKED_KEYS.test(k)) return false;
+        // Defense in depth: string values shorter than 100 chars with sensitive substrings are blocked.
+        if (typeof v === "string" && (HARD_BLOCKED_KEYS.test(v) || SOFT_BLOCKED_KEYS.test(v)) && v.length < 100) return false;
+      }
+      // Recurse into nested objects/arrays.
+      if (v && typeof v === "object" && !scan(v)) return false;
+    }
+    return true;
+  };
+  if (!scan(details)) return null;
+  try {
+    const json = JSON.stringify(details);
+    if (!json || json === "{}" || json === "[]") return null;
+    if (json.length > REASONING_DETAILS_MAX_BYTES) return null;
+    return json;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Erro tipado: resposta sem nenhum bloco útil de texto, thinking, tool call,
+ * ou outro conteúdo extraível (RF-13/S0 + RF-220).
+ * Lançado apenas quando TODOS os blocos foram pulados e a serialização
+ * final não produziu conteúdo utilizável.
+ */
+/**
+ * RF-222: typed error for a provider-side failure.
+ *
+ * pi-ai RESOLVES (it does not throw) when the upstream request fails: it returns
+ * an AssistantMessage with `stopReason: "error"`, a populated `errorMessage` and
+ * `content: []`. Feeding that message straight into content extraction turned
+ * every upstream failure (400/401/429/network) into a generic "no extractable
+ * text" report, which made the real cause invisible. This error carries the
+ * upstream diagnostic instead.
+ */
+export class ProviderResponseError extends Error {
+  readonly code = "PROVIDER_ERROR";
+  readonly stopReason: string;
+  /** Redacted upstream detail (RNF-12) — safe to log and to show the model. */
+  readonly errorMessage: string;
+  constructor(stopReason: string, errorMessage: string) {
+    super(`PROVIDER_ERROR: sub-LLM provider request failed (stopReason=${stopReason}): ${errorMessage}`);
+    this.name = "ProviderResponseError";
+    this.stopReason = stopReason;
+    this.errorMessage = errorMessage;
+  }
+}
+
+/** RF-222: the sub-LLM call was cancelled upstream (user abort), not empty. */
+export class ProviderAbortedError extends Error {
+  readonly code = "PROVIDER_ABORTED";
+  constructor(detail?: string) {
+    super(
+      detail !== undefined && detail.length > 0
+        ? `PROVIDER_ABORTED: sub-LLM request aborted (${detail})`
+        : "PROVIDER_ABORTED: sub-LLM request aborted",
+    );
+    this.name = "ProviderAbortedError";
+  }
+}
+
+/**
+ * RF-222: maps a provider-failed AssistantMessage to a typed error, or null when
+ * the stop reason carries no failure. Kept pure so it is exhaustively testable.
+ */
+function providerErrorFrom(msg: unknown): Error | null {
+  if (!msg || typeof msg !== "object") return null;
+  const m = msg as Record<string, unknown>;
+  const stopReason = typeof m.stopReason === "string" ? m.stopReason : undefined;
+  if (stopReason !== "error" && stopReason !== "aborted") return null;
+  const detail = typeof m.errorMessage === "string" ? redact(m.errorMessage.trim()) : "";
+  if (stopReason === "aborted") return new ProviderAbortedError(detail.length > 0 ? detail : undefined);
+  return new ProviderResponseError(stopReason, detail.length > 0 ? detail : "provider returned no error detail");
+}
+
+/** RF-221: opencode-family providers route requests by host. */
+const OPENCODE_HOST = "opencode.ai";
+
+/** Exact-host match; malformed or absent URLs fail closed (no header, no throw). */
+function matchesHost(baseUrl: unknown, expectedHost: string): boolean {
+  if (typeof baseUrl !== "string" || baseUrl.length === 0) return false;
+  try {
+    return new URL(baseUrl).hostname === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * RF-221: per-provider session-affinity header policy (Strategy + Null Object).
+ *
+ * pi-coding-agent attaches these headers only on the main-agent path
+ * (core/sdk.js -> mergeProviderAttributionHeaders). An extension calling
+ * modelRegistry.complete() directly must attach them itself, otherwise
+ * opencode-go rejects the call with 400 MissingSessionID. Providers outside the
+ * opencode family must NOT receive them, so identity never leaks sideways.
+ *
+ * @returns a fresh header map, or undefined when the call needs none.
+ */
+export function resolveProviderSessionHeaders(
+  model: Model<string> | undefined | null,
+  sessionId: string | undefined | null,
+): Record<string, string> | undefined {
+  if (typeof sessionId !== "string" || sessionId.trim().length === 0) return undefined;
+  if (!model || typeof model !== "object") return undefined;
+  const m = model as { provider?: unknown; baseUrl?: unknown };
+  const isOpencodeFamily =
+    m.provider === "opencode" || m.provider === "opencode-go" || matchesHost(m.baseUrl, OPENCODE_HOST);
+  if (!isOpencodeFamily) return undefined;
+  return { "x-opencode-session": sessionId, "x-opencode-client": "pi" };
+}
+
 export class EmptyResponseError extends Error {
   readonly code = "EMPTY_RESPONSE";
-  constructor() {
-    super("EMPTY_RESPONSE: assistant message sem blocos de texto");
+  constructor(detail?: string) {
+    super(
+      detail !== undefined
+        ? `EMPTY_RESPONSE: assistant message sem blocos de texto (${detail})`
+        : "EMPTY_RESPONSE: assistant message sem blocos de texto",
+    );
     this.name = "EmptyResponseError";
   }
 }
 
-/** Extrai texto útil de um AssistantMessage: concatena blocos text, ignora thinking/toolCall. */
-export function extractAssistantText(msg: AssistantMessage): string {
-  let out = "";
-  for (const block of msg.content ?? []) {
-    if (
-      block &&
-      typeof block === "object" &&
-      (block as { type?: unknown }).type === "text" &&
-      typeof (block as { text?: unknown }).text === "string"
-    ) {
-      out += (block as { text: string }).text;
+/**
+ * RF-220 + Fallback Pattern + Chain of Responsibility: extract usable
+ * text from an AssistantMessage with progressively broader fallbacks.
+ *
+ * Priority order (Chain of Responsibility):
+ *   1. TextContent blocks — concatenated in order. Most models return these.
+ *   2. ThinkingContent blocks — concatenated in order, prefixed with
+ *      THINKING_ONLY_MARKER (only when fallbackToThinking !== false).
+ *   3. ToolCall and other non-text blocks — for each remaining block,
+ *      extract any available string fields (ToolCall name/id/arguments
+ *      JSON-serialized, etc.), joined with newlines, prefixed with the
+ *      marker (only when fallbackToAnyContent !== false).
+ *   4. EmptyResponseError — thrown when content is empty or every block
+ *      is malformed AND no string could be extracted at any priority.
+ *
+ * The marker prefix is mandatory because non-text content and text content
+ * use different conventions: downstream parsers (subtasks JSON parser,
+ * reflection axis-marker normalizer, context merge) may treat them
+ * differently — the marker lets them opt-out via pattern matching.
+ */
+export function extractAssistantText(
+  msg: unknown,
+  opts: { fallbackToThinking?: boolean; fallbackToAnyContent?: boolean } = {},
+): string {
+  const fallbackToThinking = opts.fallbackToThinking !== false;
+  const fallbackToAnyContent = opts.fallbackToAnyContent !== false;
+  // Phase 1: extract from msg.content (string, object, or array of blocks).
+  const fromContent = extractFromContent(msg, fallbackToThinking, fallbackToAnyContent);
+  if (fromContent !== null) return fromContent;
+  // Phase 2 (RF-220 v3): top-level message-field fallback when content is
+  // absent/empty/malformed but the response carries the answer elsewhere.
+  const fromTopLevel = extractFromTopLevelFields(msg);
+  if (fromTopLevel !== null) return fromTopLevel;
+  // RF-220 v6 Phase 3: extract reasoning_details from block.thinkingSignature
+  // (the runtime shape produced by pi-ai@0.85.1, where reasoning_details
+  // moved from AssistantMessage.reasoning_details into the thinking block's
+  // JSON-stringified thinkingSignature field).
+  const fromThinkingSig = extractFromReasoningSignature(msg);
+  if (fromThinkingSig !== null) return fromThinkingSig;
+
+  // Safety net: nothing usable extracted at any priority. A provider failure is
+  // reported as itself (RF-222) rather than as a misleading empty response.
+  throw (
+    providerErrorFrom(msg) ??
+    new EmptyResponseError(
+    fallbackToAnyContent
+      ? "no extractable text, thinking, or other content blocks"
+      : fallbackToThinking
+        ? "no text or thinking blocks"
+        : "fallbackToThinking disabled and no text blocks",
+    )
+  );
+}
+
+/**
+ * RF-220 v3: extracts text from msg.content in any of its real-world shapes.
+ *
+ * Priority order:
+ *   0  — content is a non-empty string (return trimmed)
+ *   0.5 — content is a non-array object with text-like fields
+ *         ({text,message,output,response}; first non-empty wins)
+ *   1  — content array: text blocks (concatenated)
+ *   2  — content array: thinking blocks (gated by fallbackToThinking)
+ *   3  — content array: toolCall / unknown blocks (gated by fallbackToAnyContent)
+ *
+ * Returns null when nothing usable is found; caller decides next tier or throw.
+ */
+function extractFromContent(
+  msg: unknown,
+  fallbackToThinking: boolean,
+  fallbackToAnyContent: boolean,
+): string | null {
+  if (!msg) return null;
+  const content = (msg as { content?: unknown }).content;
+
+  // Priority 0: content as plain string (e.g. reasoning-only responses or
+  // non-conformant adapters that bypass content-block normalization).
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  // Priority 0.5: content as non-array object with text-like fields.
+  if (
+    content !== null &&
+    content !== undefined &&
+    typeof content === "object" &&
+    !Array.isArray(content)
+  ) {
+    const fromObject = extractTextLikeFromObject(content as Record<string, unknown>);
+    if (fromObject !== null) return fromObject;
+    return null;
+  }
+
+  // Priorities 1-3: content array (existing v1/v2 logic preserved verbatim).
+  if (Array.isArray(content)) {
+    let text = "";
+    let thinking = "";
+    let otherText = "";
+    for (const block of content) {
+      if (!block || typeof block !== "object") continue;
+      const b = block as { type?: unknown; text?: unknown; thinking?: unknown };
+      if (b.type === "text" && typeof b.text === "string") {
+        text += b.text;
+        continue;
+      }
+      if (fallbackToThinking && b.type === "thinking" && typeof b.thinking === "string") {
+        thinking += b.thinking;
+        continue;
+      }
+      if (fallbackToAnyContent) {
+        const extracted = extractAnyTextFromBlock(b);
+        if (extracted) otherText += (otherText ? "\n" : "") + extracted;
+      }
+    }
+    if (text.length > 0) return text;
+    if (thinking.length > 0) return `${THINKING_ONLY_MARKER}\n${thinking}`;
+    if (otherText.length > 0) return `${THINKING_ONLY_MARKER}\n${otherText}`;
+  }
+
+  return null;
+}
+
+/**
+ * RF-220 v3: extracts the first non-empty string from a content-shaped object.
+ * Priority: text > message > output > response.
+ */
+function extractTextLikeFromObject(obj: Record<string, unknown>): string | null {
+  const fields = ["text", "message", "output", "response"] as const;
+  for (const f of fields) {
+    const v = obj[f];
+    if (typeof v === "string") {
+      const trimmed = v.trim();
+      if (trimmed.length > 0) return trimmed;
     }
   }
-  if (out.length === 0) throw new EmptyResponseError();
-  return out;
+  return null;
+}
+
+/**
+ * RF-220 v3: extracts the first non-empty string from top-level message fields.
+ * Priority: text > message > output > response.
+ *
+ * Used as a fallback when msg.content is absent/empty/malformed but the
+ * response carries the answer at the message envelope level (e.g. raw model
+ * payloads from providers that bypass the standard content-block shape).
+ */
+/**
+ * RF-220 v4: extracts the first non-empty string from top-level message fields.
+ * Priority:
+ *   0.75. Real-text fields (text/message/output/response) — no marker.
+ *   0.85. Reasoning content fields (reasoning_content/reasoning/reasoning_text) — with marker.
+ *   0.90. reasoning_details sanitized via whitelist — with marker (last resort).
+ *
+ * Used as a fallback when msg.content is absent/empty/malformed but the
+ * response carries the answer at the message envelope level (e.g. raw model
+ * payloads from providers that bypass the standard content-block shape,
+ * especially opencode-go/deepseek-v4-* in reasoning-only mode).
+ */
+function extractFromTopLevelFields(msg: unknown): string | null {
+  if (!msg || typeof msg !== "object") return null;
+  const m = msg as Record<string, unknown>;
+
+  // Priority 0.75: real-text top-level fields (no marker).
+  const textFields = ["text", "message", "output", "response"] as const;
+  for (const f of textFields) {
+    const v = m[f];
+    if (typeof v === "string") {
+      const trimmed = v.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+
+  // RF-220 v4 Priority 0.85: reasoning top-level fields (with marker).
+  for (const f of REASONING_TOP_LEVEL_FIELDS) {
+    const v = m[f];
+    if (typeof v === "string") {
+      const trimmed = v.trim();
+      if (trimmed.length > 0) return `${THINKING_ONLY_MARKER}\n${trimmed}`;
+    }
+  }
+
+  // RF-220 v4 Priority 0.90: reasoning_details sanitized (with marker, last resort).
+  const sanitized = sanitizeReasoningDetails(m.reasoning_details);
+  if (sanitized !== null) return `${THINKING_ONLY_MARKER}\n${sanitized}`;
+
+  return null;
+}
+
+/**
+ * Best-effort text extraction from any non-text block (ToolCall, unknown
+ * types). Returns the most informative string representation possible,
+ * preferring real string fields over JSON serialization of the whole block.
+ *
+ * Returns null when the block is empty / uninformative.
+ */
+function extractAnyTextFromBlock(block: Record<string, unknown>): string | null {
+  // Special case: ToolCall — surface the function name + JSON-serialized args.
+  if (block.type === "toolCall") {
+    const name = typeof block.name === "string" ? block.name : null;
+    const id = typeof block.id === "string" ? block.id : null;
+    const args = block.arguments;
+    let argsStr: string | null = null;
+    if (args !== undefined && args !== null) {
+      try {
+        argsStr = JSON.stringify(args);
+      } catch {
+        argsStr = String(args);
+      }
+    }
+    const parts: string[] = [];
+    if (name) parts.push(`tool=${name}`);
+    if (id) parts.push(`id=${id}`);
+    if (argsStr) parts.push(`args=${argsStr}`);
+    if (parts.length === 0) return null;
+    return parts.join(" ");
+  }
+  // General case: when the block has only string fields, use a compact "k: v | k: v"
+  // representation. When the block has ANY non-string value (number, boolean,
+  // nested object, array), fall through to JSON serialization to capture
+  // everything — otherwise numbers/booleans/objects would be silently dropped.
+  const entries = Object.entries(block);
+  const hasNonString = entries.some(([, v]) => typeof v !== "string");
+  if (!hasNonString && entries.length > 0) {
+    const stringFields = entries
+      .filter(([, v]) => typeof v === "string" && (v as string).length > 0)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(" | ");
+    if (stringFields) return stringFields;
+  }
+  // JSON-serialize the whole block when it has any keys (with any value types).
+  if (entries.length > 0) {
+    try {
+      return JSON.stringify(block);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -66,6 +545,7 @@ export function extractAssistantText(msg: AssistantMessage): string {
 export function createHostRegistryBackend(
   registry: HostRegistryLike,
   model: Model<string>,
+  sessionId?: string,
 ): LLMBackend {
   return {
     async complete(prompt: string, opts?: CompleteOptions): Promise<string> {
@@ -73,11 +553,33 @@ export function createHostRegistryBackend(
         ...(opts?.system !== undefined ? { systemPrompt: opts.system } : {}),
         messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
       };
-      const options = opts?.signal ? { signal: opts.signal } : undefined;
+      const options = buildProviderOptions(opts?.signal, sessionId, resolveProviderSessionHeaders(model, sessionId));
       // Erros do registry NÃO são engolidos: propagam para caller/budget/journal.
-      return extractAssistantText(await registry.complete(model, context, options));
+      return extractAssistantText(
+        await registry.complete(model, context, options),
+        {
+          fallbackToThinking: opts?.fallbackToThinking,
+          fallbackToAnyContent: opts?.fallbackToAnyContent,
+        },
+      );
     },
   };
+}
+
+/**
+ * RF-221: assembles the provider call options, omitting the whole object when no
+ * option applies so the legacy no-options call shape is preserved verbatim.
+ */
+function buildProviderOptions(
+  signal: AbortSignal | undefined,
+  sessionId: string | undefined,
+  headers: Record<string, string> | undefined,
+): Record<string, unknown> | undefined {
+  const options: Record<string, unknown> = {};
+  if (signal) options.signal = signal;
+  if (headers) options.headers = headers;
+  if (typeof sessionId === "string" && sessionId.length > 0) options.sessionId = sessionId;
+  return Object.keys(options).length > 0 ? options : undefined;
 }
 
 /**
