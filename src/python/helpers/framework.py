@@ -5,10 +5,68 @@ import os as _os
 
 _REGISTRY: Dict[str, Dict[str, Callable]] = {}
 
-def register(pack: str, name: str, fn: Callable) -> None:
+# RF-503 (v2 plan, R1): declared return convention per catalogued helper. The vocabulary is
+# closed: "tuple" = (value, err), "bool" = boolean success, "value" = raw value.
+_CONTRACTS: Dict[str, str] = {}
+
+
+def _infer_contract(fn: Callable, pack: str = None, name: str = None) -> str:
+    """Infers the convention from the function docstring, falling back to the pack header.
+
+    The pack header is the canonical contract table (`fs.exists(path) -> bool`), so a function
+    without its own docstring still declares a convention instead of defaulting to silence.
+    """
+    heads = []
+    doc = (fn.__doc__ or "").strip()
+    if doc:
+        heads.append(doc.splitlines()[0])
+    if pack and name:
+        mdoc = (getattr(_PACKS.get(pack), "__doc__", "") or "")
+        for line in mdoc.splitlines():
+            if f"{name}(" in line:
+                heads.append(line.strip())
+                break
+    for head in heads:
+        if "-> (" in head:
+            return "tuple"
+        if "-> bool" in head or "-> True" in head or "-> False" in head:
+            return "bool"
+    return "value"
+
+
+def register(pack: str, name: str, fn: Callable, contract: str = None) -> None:
     _REGISTRY.setdefault(pack, {})[name] = fn
+    _CONTRACTS[f"{pack}.{name}"] = contract or _infer_contract(fn, pack, name)
+
+
+def contracts() -> Dict[str, str]:
+    """RF-503: every catalogued helper declares how it returns (audit surface)."""
+    return dict(_CONTRACTS)
+
+
+def unwrap(result):
+    """RF-504: normalizes both conventions — returns the value or raises the recorded error.
+
+    `unwrap(("x", None)) -> "x"`; `unwrap((None, "err")) -> RuntimeError("err")`.
+    Non-tuple results (bool/value) pass through unchanged.
+    """
+    if isinstance(result, tuple) and len(result) == 2:
+        value, err = result
+        if err:
+            raise RuntimeError(str(err))
+        return value
+    return result
 
 def _call(pack: str, name: str, *args, **kwargs):
+    # P-08 (RF-754): increment the runtime counter on every helper dispatch. The counter is
+    # read at end-of-turn by learning-telemetry.ts and persisted into the turns row as JSON.
+    # Imported lazily to avoid a circular dependency with learning.runtime_counter.
+    try:
+        from learning import runtime_counter as _rc
+        _rc.record(pack, name)
+    except Exception:
+        # The counter is observability; it MUST NEVER break a helper call.
+        pass
     fn = _REGISTRY.get(pack, {}).get(name)
     if fn is None:
         raise KeyError(f"helper {pack}.{name} not registered")
@@ -41,12 +99,32 @@ def list_helpers(pack: str = None) -> List[str]:
             out.append(f"{p}.{n}")
     return out
 
+def _pack_summary(pack: str) -> str:
+    """First line of the pack module docstring, used when a function carries none."""
+    mod = _PACKS.get(pack)
+    doc = (getattr(mod, "__doc__", "") or "").strip()
+    return doc.splitlines()[0] if doc else f"helper pack {pack!r}"
+
+
 def help(name: str) -> str:
+    """RF-502: never a bare placeholder — signature + convention + summary + example."""
     pack, _, n = name.partition(".")
     fn = _REGISTRY.get(pack, {}).get(n)
     if fn is None:
-        raise KeyError(f"helper {name} not registered")
-    return (fn.__doc__ or "(no docstring)").strip()
+        return (
+            f"unknown helper {name!r} — not registered. "
+            f"Try helpers.search('<keyword>') or helpers.list() (catalog: helpers.catalog())."
+        )
+    params = ", ".join(_params(fn))
+    contract = _CONTRACTS.get(name, "value")
+    returns = {
+        "tuple": "returns (value, err) — never raises for expected failures; use helpers.unwrap(...)",
+        "bool": "returns bool (True on success)",
+        "value": "returns the value directly",
+    }[contract]
+    doc = (fn.__doc__ or "").strip()
+    summary = doc.splitlines()[0] if doc else _pack_summary(pack)
+    return f"helpers.{name}({params}) -> {contract}\n{summary}\n{returns}\nexample: helpers.{name}(...)"
 
 # RF-94: load each helper by its absolute file path. This avoids Python's
 # stdlib resolution (e.g. `import time` would otherwise bind to the stdlib
@@ -69,7 +147,7 @@ _PACKS: Dict[str, object] = {}
 # framework itself (which is what we want: a broken helper must not silently
 # leave the registry empty).
 for _pack, _names, _attrs in (
-    ("fs",       ("read_file", "write_file", "exists", "ls", "mkdir_p"),                 None),
+    ("fs",       ("read_file", "write_file", "write_file_checked", "exists", "ls", "mkdir_p"), None),
     ("data",     ("read_csv", "write_csv", "read_json", "write_json", "select", "where", "group_by", "aggregate", "sort_by", "head", "tail", "unique", "count_by"), None),
     ("stats",    ("mean", "median", "stdev", "variance", "percentile", "quantile", "summary", "zscore", "normalize", "correl", "histogram"), None),
     ("validate", ("against_schema", "pydantic_schema", "pydantic_validate"),           None),
@@ -90,6 +168,12 @@ for _pack, _names, _attrs in (
 
     # Step 3 packs (Tier-1 wrappers + engine surface, 2026-XX)
     ("shell", ("cmd", "run", "run_batch", "sh_command", "sh_ls", "sh_git"), None),
+    # RF-507 (R2): the curated library layer as a first-class helper pack.
+    ("libhub_pack", ("catalog", "describe", "ensure", "get", "list_tier", "policy", "status"), "libhub"),
+    # R3: unsupervised-learning facade (status/report/purge are read-only or explicit).
+    ("learn", ("ensure", "telemetry_path", "embed", "status", "report", "purge", "consolidate", "min_pattern_samples"), None),
+    # R5: generated-skill registry (explicit call only; never auto-executes).
+    ("skills", ("synthesize", "list", "describe", "run", "promote", "demote"), None),
     ("schedule", ("every", "every_seconds", "every_minutes", "every_hours", "do", "run_pending", "cancel", "clear"), None),
     ("webextract", ("text", "metadata", "extract"), None),
     ("feeds", ("parse", "entries", "latest"), None),
@@ -225,6 +309,9 @@ class HelpersNamespace:
     def search(self, keyword: str) -> List[str]:
         """Case-insensitive search over names + docstrings (RF-203)."""
         return search(keyword)
+
+    # RF-342 parity: `contracts()`/`unwrap()` stay MODULE-LEVEL only, so the facade and the
+    # imported package expose exactly the same public names (the package cannot have methods).
 
     def load_pack(self, name: str):
         """RF-343: public utility that loads (or reloads) a pack by absolute path

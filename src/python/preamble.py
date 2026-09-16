@@ -7,13 +7,14 @@ prune unused helper packs and keep the most-used ones.
 from typing import Set, Optional
 
 
-_STATIC_PREAMBLE = """# polyrepl preamble (RF-67). Auto-generated; do not edit.
+_STATIC_PREAMBLE = """# polyrepl preamble (RF-67). Hand-maintained; guarded by tests/unit/python/preamble.test.py.
 import os
 import sys
 import helpers
 from helpers import framework
 # Pack modules are registered as direct attributes of `helpers` and injected
 # into ip.user_ns (RF-211) when running inside an IPython/Jupyter kernel.
+# behaviors: helpers.skills.list/export/import_ - polyrepl-skills/ (POLYREPL_SKILLS_DIR)
 """
 
 

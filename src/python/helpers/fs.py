@@ -2,7 +2,7 @@
 
 Mirrors the Lua helpers.fs API:
   fs.read_file(path, opts?) -> (text, err)
-  fs.write_file(path, text)  -> True | raises
+  fs.write_file(path, text)  -> True | raises\n  fs.write_file_checked(path, text) -> (bool, err)
   fs.exists(path)            -> bool
   fs.ls(dir)                -> list[str]
   fs.mkdir_p(dir)           -> True | raises
@@ -29,6 +29,22 @@ def write_file(path: str, text: str) -> bool:
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     return True
+
+def write_file_checked(path: str, text: str) -> Tuple[bool, str]:
+    """fs.write_file_checked(path, text) -> (bool, err)
+
+    Non-breaking sibling of write_file (P-05): reports failure as data instead of raising,
+    so callers can branch on the tuple without changing write_file's historical bool contract.
+    """
+    try:
+        parent = os.path.dirname(path) or "."
+        mkdir_p(parent)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return (True, None)
+    except Exception as exc:  # noqa: BLE001 - the contract is to report, not to raise
+        return (False, f"{type(exc).__name__}: {exc}")
+
 
 def exists(path: str) -> bool:
     return os.path.exists(path)

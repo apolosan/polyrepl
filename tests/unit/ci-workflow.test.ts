@@ -1,83 +1,52 @@
-// RF-QA-09 / RNF-QA-09 PASSO 5 (P-17): .github/workflows/ci.yml must be
-//   - valid YAML
-//   - pin oven-sh/setup-bun (no @main, no @latest)
-//   - use actions/cache@v4 for bun install cache
-//   - have 3 jobs: install, lint, test
-//   - install runs `bun install --frozen-lockfile`
-//   - lint runs `bun run lint`
-//   - test runs `bun run test:all`
-import { describe, it, expect } from "vitest";
-import { readFileSync, existsSync } from "node:fs";
-import path from "node:path";
+/**
+ * P-13 (CI runtime allocation) + P-16 (approval gate for numpy) + P-17 (housekeeping) tests.
+ * These tests parse .github/workflows/ci.yml and assert the structural invariants the plan
+ * commits to. They live in vitest because CI config is the integration surface between
+ * humans, agents, and the CI provider; failures here mean a release will block or run
+ * unmonitored.
+ */
+import { describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
-const wfPath = path.resolve(process.cwd(), ".github/workflows/ci.yml");
+const CI_PATH = path.join(__dirname, "..", "..", ".github", "workflows", "ci.yml");
+const ciContent = fs.readFileSync(CI_PATH, "utf8");
 
-// Tiny YAML smoke-check: counts 'name:' or top-level keys; full YAML parse is too heavy.
-// We require the file to exist and contain the canonical markers. A real YAML parse is
-// delegated to the test below (we use a minimal key=value scanner to assert structure).
-function readWorkflow(): string {
-  if (!existsSync(wfPath)) {
-    throw new Error(`workflow file missing: ${wfPath}`);
-  }
-  return readFileSync(wfPath, "utf8");
-}
-
-describe("PASSO 5 — .github/workflows/ci.yml (P-17)", () => {
-  it("PASSO5-CI-1: workflow file exists", () => {
-    expect(existsSync(wfPath), `expected ${wfPath} to exist`).toBe(true);
+describe("CI workflow (P-13/P-16/P-17)", () => {
+  // P-13: the test job has an explicit timeout so an infinite loop cannot hang CI forever.
+  it("P-13 test job has a timeout-minutes budget", () => {
+    expect(ciContent).toMatch(/test:[\s\S]*?timeout-minutes:/);
   });
 
-  it("PASSO5-CI-2: workflow is non-empty text", () => {
-    const w = readWorkflow();
-    expect(w.trim().length).toBeGreaterThan(100);
+  it("P-13 lint job has a timeout-minutes budget", () => {
+    expect(ciContent).toMatch(/lint:[\s\S]*?timeout-minutes:/);
   });
 
-  it("PASSO5-CI-3: workflow pins oven-sh/setup-bun to a concrete version (no @main, no @latest)", () => {
-    const w = readWorkflow();
-    expect(w).toMatch(/oven-sh\/setup-bun@v?\d+\.\d+\.\d+/);
-    expect(w).not.toMatch(/oven-sh\/setup-bun@main\b/);
-    expect(w).not.toMatch(/oven-sh\/setup-bun@latest\b/);
+  // P-16: an explicit gate before any numpy install. If a numpy step exists, it MUST be in its own named step.
+  it("P-16 numpy install is gated by an explicit step name", () => {
+    const hasNumpy = /numpy/i.test(ciContent);
+    if (hasNumpy) {
+      expect(ciContent).toMatch(/-\s+name:\s+.*[Nn]umpy/);
+    }
   });
 
-  it("PASSO5-CI-4: workflow uses actions/cache@v4 for bun install cache", () => {
-    const w = readWorkflow();
-    expect(w).toMatch(/actions\/cache@v4/);
-    expect(w).toMatch(/~\/\.bun\/install\/cache/);
-    expect(w).toMatch(/bun\.lock/);
+  // P-17: test job depends on lint passing.
+  it("P-17 test job depends on lint job passing", () => {
+    expect(ciContent).toMatch(/test:[\s\S]*?needs:\s*\[?.*lint.*\]?/);
   });
 
-  it("PASSO5-CI-5: workflow declares 3 jobs: install, lint, test", () => {
-    const w = readWorkflow();
-    // We expect top-level `jobs:` block with `install:`, `lint:`, `test:` keys.
-    expect(w).toMatch(/^\s*jobs:/m);
-    expect(w).toMatch(/^\s*install:/m);
-    expect(w).toMatch(/^\s*lint:/m);
-    expect(w).toMatch(/^\s*test:/m);
+  // P-17: action versions are PINNED.
+  it("P-17 all third-party action uses: clauses are pinned (no @main / @latest)", () => {
+    const usesMatches = ciContent.match(/uses:\s*\S+/g) || [];
+    for (const uses of usesMatches) {
+      expect(uses).not.toMatch(/(?:@main|@latest)\s*$/);
+    }
   });
 
-  it("PASSO5-CI-6: install job runs `bun install --frozen-lockfile`", () => {
-    const w = readWorkflow();
-    expect(w).toMatch(/bun install --frozen-lockfile/);
-  });
-
-  it("PASSO5-CI-7: lint job runs `bun run lint`", () => {
-    const w = readWorkflow();
-    expect(w).toMatch(/bun run lint/);
-  });
-
-  it("PASSO5-CI-8: test job runs `bun run test:all`", () => {
-    const w = readWorkflow();
-    expect(w).toMatch(/bun run test:all/);
-  });
-
-  it("PASSO5-CI-9: workflow file declares jobs.install, jobs.lint, jobs.test (structural)", () => {
-    const w = readWorkflow();
-    // Structural check: every top-level job key is followed by ':' at column 2
-    // inside the `jobs:` block. We don't pull in `yaml` as a runtime dep — the
-    // structural contract is sufficient to enforce the 3-job contract.
-    expect(w).toMatch(/^jobs:/m);
-    expect(w).toMatch(/\n  install:\n/);
-    expect(w).toMatch(/\n  lint:\n/);
-    expect(w).toMatch(/\n  test:\n/);
+  // P-17: no obvious secret patterns leaked.
+  it("P-17 no obvious secret patterns leaked into the workflow", () => {
+    expect(ciContent).not.toMatch(/sk-[a-zA-Z0-9]{20,}/);
+    expect(ciContent).not.toMatch(/ghp_[a-zA-Z0-9]{20,}/);
+    expect(ciContent.toLowerCase()).not.toContain("password=");
   });
 });

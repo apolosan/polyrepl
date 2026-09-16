@@ -16,6 +16,8 @@ import {
   registerPolyreplCommand,
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
+import { runLearningHook } from "./repl/session-hooks.js";
+import { recallLearningActive } from "./repl/learning-flag.js";
 import {
   polyreplTool,
   recallToolActive,
@@ -61,6 +63,23 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     ensureDefaultRepl(pi);
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
     setPolyreplHelpersVisible(true);
+  // S6: install what was shipped into `polyrepl-skills/` — portability does NOT depend on the
+  // learning toggle (a `cp -r` must work even with `/polyrepl learning off`). Detached, throttled,
+  // and never awaited; a failure is journaled instead of breaking the session.
+  try {
+    runLearningHook("start", { learningActive: recallLearningActive(process.cwd()) });
+  } catch {
+    /* hooks must never break the session */
+  }
+  });
+  // S5/S7: before the session closes, ship what it learned (export) and, only when the learner is
+  // active, make one final consolidation attempt. Both are detached and bounded by the runtime budget.
+  pi.on("session_shutdown", async () => {
+    try {
+      runLearningHook("shutdown", { learningActive: recallLearningActive(process.cwd()) });
+    } catch {
+      /* hooks must never break the session */
+    }
   });
 
   // Idempotent reinforcement: defaults can re-activate built-ins AFTER session_start;

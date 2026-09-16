@@ -16,3 +16,6 @@ tests/REQUIREMENTS.md
 
 __pycache__/
 *.pyc
+
+# Generalized behaviors are DISTRIBUTABLE artifacts: `polyrepl-skills/` is intentionally
+# tracked (copy it between instances to share them). Only the private runtime store is ignored.

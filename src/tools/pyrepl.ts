@@ -15,9 +15,32 @@ import {
   type AgentToolResult,
   type ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
+import * as path from "node:path";
+
+  /** Root of the installed extension — resolved by the shared module (S16) so hooks agree. */
+const extensionRootPath = resolveExtensionRoot();
+
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { learningBodyFor, readLearningStatus } from "../repl/learning-status.js";
+import { formatLibsSegment, readLibsManifest } from "../repl/libs-segment.js";
+import { recallLearningActive } from "../repl/learning-flag.js";
+import { resolveExtensionRoot } from "../repl/extension-root.js";
+import { takeProactiveProposal } from "../repl/learning-proactive.js";
+import {
+  appendTelemetryIfLearning,
+  buildTelemetryRecord,
+  triggerConsolidationIfLearning,
+  triggerSurfaceMark,
+} from "../repl/learning-telemetry.js";
+import {
+  KNOWN_PACKS,
+  extractCapabilities,
+  packsFromCatalog,
+  resolveHelpersPayload,
+  suggestHelperForError,
+} from "../repl/capabilities.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { recallLocale } from "../i18n/index.js";
 import {
@@ -37,7 +60,7 @@ import {
   type SubtaskState,
 } from "../repl/subtasks.js";
 import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
-import { appendEvent } from "../repl/journal.js";
+import { appendEvent, appendLearningEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { LuaReplSession } from "../repl/session.js";
 import { PythonBackend } from "../repl/backend-python.js";
@@ -53,6 +76,8 @@ const sessions = new Map<string, LuaReplSession>();
 const lastStateKeys = new Map<string, string[]>();
 // RF-67: one-shot [HELPERS] gate — armed on extension load (first interaction
 // of a session) and re-armed by index.ts on session_start / session_compact.
+const learningTurnCounters = new Map<string, number>();
+
 let helpersSectionVisible = true;
 /** RF-67: re-arm the one-shot [HELPERS] section (session boundary events). */
 export function setHelpersSectionVisible(visible: boolean): void {
@@ -144,16 +169,34 @@ export const pyreplTool = {
     // RF-66/RF-67: catalog text comes from the Python helper registry itself
     let helpersCatalog: string | undefined;
     const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
-    if (consumeHelpersSection()) {
+    // RF-501/P-03/P-04/P-06: the [HELPERS] section carries EITHER the bulk catalog
+    // (default, one-shot per session) OR the compact index (POLYREPL_CAPS_INDEX=1|on|always).
+    // The index re-arms per turn only in `always` mode; the bulk never re-arms per turn.
+    
+    const capsMode = (process.env.POLYREPL_CAPS_INDEX ?? "").toLowerCase();
+    const indexEnabled = capsMode === "1" || capsMode === "on" || capsMode === "true" || capsMode === "always";
+    const indexEveryTurn = capsMode === "always";
+    let capabilityPayload: string | undefined;
+    let bulk: string | undefined;
+    if (consumeHelpersSection() || (indexEnabled && indexEveryTurn)) {
       try {
-        helpersCatalog = await session.getHelpersCatalog();
+        bulk = await session.getHelpersCatalog();
       } catch {
-        helpersCatalog = undefined;
+        bulk = undefined;
       }
     }
+    if (indexEnabled) {
+      capabilityPayload =
+        bulk !== undefined
+          ? resolveHelpersPayload(bulk, { mode: "index", packs: packsFromCatalog(bulk), locale: recallLocale(projectRoot) })
+          : resolveHelpersPayload("", { mode: "index", packs: KNOWN_PACKS, locale: recallLocale(projectRoot) });
+    } else {
+      capabilityPayload = bulk;
+    }
+    helpersCatalog = capabilityPayload;
     const result = await session.execute(params.code, { timeoutMs, signal });
     const durationMs = Date.now() - t0;
-    const journalPath = `${projectRoot}/.agent/events.log`;
+    const journalPath = journalPathFor(projectRoot);
     // RF-94: wire the sub-LLM (RLM) when the host provides modelRegistry + model.
     // Mirrors the luarepl wiring. Returns null when the gate is closed (graceful
     // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
@@ -273,16 +316,23 @@ export const pyreplTool = {
     } catch (err) {
       dump = { ok: false as const, reason: err instanceof Error ? err.message : String(err) };
     }
-    appendEvent(journalPath, {
-      event: "turn",
-      status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
-      durationMs,
-      scriptBytes: Buffer.byteLength(params.code),
-      outputBytes: Buffer.byteLength(result.output)
-    });
+    // RF-520/RF-506 (R1): capability fingerprint, render decision, envelope size, and the
+    // error-time suggestion (only when POLYREPL_CAPS_SUGGEST=1 — defaults ship off).
+    const caps = extractCapabilities(params.code);
+    const indexRendered = helpersCatalog !== undefined;
+    const helperRegistry = bulk
+      ? [...bulk.matchAll(/helpers\.([a-z_]+)\.([A-Za-z_]\w*)/g)].map((mm) => `${mm[1]}.${mm[2]}`)
+      : [];
+    const helperSuggestion =
+      process.env.POLYREPL_CAPS_SUGGEST === "1" && !result.ok
+        ? suggestHelperForError(buildToolText(result, null), helperRegistry)
+        : null;
+
     const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
     if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
     // Build the Python-shaped [ENV] line
+  // S14: what the kernel can import RIGHT NOW (advisory manifest written by the Python probe).
+  const libsSegment = formatLibsSegment(readLibsManifest(projectRoot));
     const env = session.pyBoot
       ? {
           lang: "python" as const,
@@ -292,6 +342,7 @@ export const pyreplTool = {
           zmq: session.pyBoot.zmq,
           rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`.trim(),
           polyrepl: PYREPL_VERSION,
+          ...(libsSegment ? { libs: libsSegment } : {}),
         }
       : {
           lang: "python" as const,
@@ -301,14 +352,54 @@ export const pyreplTool = {
           zmq: "?",
           rep: "python",
           polyrepl: PYREPL_VERSION,
+          ...(libsSegment ? { libs: libsSegment } : {}),
         };
-    const envelope = buildEnvelope({
+    // RF-616: [LEARNING] — rendered only when the learner's status card exists, so a project that
+  // has never consolidated an insight sees no new section at all.
+  const learningCard = readLearningStatus(projectRoot);
+  const learningActive = recallLearningActive(projectRoot);
+  // S3: the proposal shown in [LEARNING] is recorded once (persisted) so it is never re-proposed;
+  // the gate validates the untrusted signature and de-duplicates while the mark is in flight.
+  const proposal = takeProactiveProposal(learningCard, { active: learningActive });
+  if (proposal) {
+    const requested = triggerSurfaceMark({
+      projectRoot,
+      extensionRoot: extensionRootPath,
+      signature: proposal.sig,
+    });
+    // S17: the request is observable even when the spawn is refused (degraded runtime).
+    appendLearningEvent(projectRoot, {
+      event: "proactive_surfaced",
+      outcome: requested ? "requested" : "unavailable",
+      sig: proposal.sig,
+      source: "ts",
+    });
+  }
+
+// P-14/B10 (RF-751): when a proposal was taken, augment the card's proactive list so
+// formatLearningBody renders the line in the [LEARNING] section. Pure helper for testability.
+// Typed structurally (no import needed) to avoid pulling the LearningCard type into pyrepl.ts.
+interface _ProactiveCardShape { proactive?: Array<{ sig?: string; label?: string }>; }
+function effectiveCardForProactive(
+  card: _ProactiveCardShape | undefined,
+  proposal: { sig: string; label?: string } | null | undefined,
+): _ProactiveCardShape | undefined {
+  if (!proposal || !card) return card;
+  return { ...card, proactive: [...(card.proactive ?? []), { sig: proposal.sig, label: proposal.label ?? proposal.sig }] };
+}
+
+  const envelope = buildEnvelope({
       env,
       stateKeys,
       agentVersion: session.agentVersion,
       input: params.code,
-      output: buildToolText(result, null),
+      output: helperSuggestion
+        ? `${buildToolText(result, null)}\n${helperSuggestion}`
+        : buildToolText(result, null),
       helpers: helpersCatalog,
+      learning: learningActive && !learningCard
+        ? undefined
+        : learningBodyFor(learningActive, effectiveCardForProactive(learningCard, proposal)),
       context: contextSection,
       subtasks: subtasksState
         ? {
@@ -333,6 +424,42 @@ export const pyreplTool = {
         dumpOk: !!(dump as { ok?: boolean }).ok,
       }, llmQueryForTurn, "python", recallLocale())), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
 
+    });
+    const envelopeBytes = Buffer.byteLength(envelope);
+    // RF-580/581/582: AUTOMATIC learning telemetry for EVERY turn (independent of what the model
+    // did) plus the DETACHED consolidation trigger. Failures here never affect the turn.
+    try {
+      const sessionId =
+        (ctx as { sessionId?: string } | undefined)?.sessionId ?? `proc-${process.pid}`;
+      const turnKey = `${projectRoot}::${sessionId}`;
+      const turnIndex = (learningTurnCounters.get(turnKey) ?? 0) + 1;
+      learningTurnCounters.set(turnKey, turnIndex);
+      appendTelemetryIfLearning(
+        projectRoot,
+        buildTelemetryRecord({
+          script: params.code,
+          session: sessionId,
+          turnIndex,
+          status: result.ok ? "ok" : "err",
+          durationMs,
+          outputBytes: Buffer.byteLength(result.output),
+          envelopeBytes,
+          indexRendered,
+        }),
+      );
+      triggerConsolidationIfLearning({ projectRoot, extensionRoot: extensionRootPath });
+    } catch {
+      /* telemetry must never break a turn */
+    }
+    appendEvent(journalPath, {
+      event: "turn",
+      status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
+      durationMs,
+      scriptBytes: Buffer.byteLength(params.code),
+      outputBytes: Buffer.byteLength(result.output),
+          caps,
+          indexRendered,
+          envelopeBytes,
     });
     if (!result.ok) {
       throw new Error(envelope);

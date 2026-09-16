@@ -4,7 +4,7 @@
 export const enUs: Record<string, string> = {
   // Menu (RF-330)
   "menu.title": "polyrepl extension menu",
-  "menu.subtitle": "polyrepl is a single consolidated tool — one REPL, two languages, auto-exclusive switching (RF-99 / RF-187 / RF-335).",
+  "menu.subtitle": "polyrepl is a single consolidated tool — one REPL, two languages, auto-exclusive switching.",
   "menu.version": "version",
   "menu.statusHeading": "Status",
   "menu.status.activeRepl": "Active REPL backend",
@@ -34,6 +34,7 @@ export const enUs: Record<string, string> = {
   "env.section.ENV": "ENV",
   "env.section.HELPERS": "HELPERS",
   "env.section.SUBTASKS": "SUBTASKS",
+  "env.section.LEARNING": "LEARNING",
   "env.section.STATE": "STATE",
   "env.section.INPUT": "INPUT",
   "env.section.OUTPUT": "OUTPUT",
@@ -119,6 +120,9 @@ export const enUs: Record<string, string> = {
 
 // NOTICE_NO_LLM messages
 "notice.noLlm.reflection": "[no-llm] reflection unavailable — synthetic",
+"notice.learning.on": "learning: on",
+"notice.learning.off": "learning: off",
+"notice.learning.invalid": "usage: /polyrepl learning on|off",
 "notice.noLlm.context": "[no-llm] context unavailable — synthetic",
 "notice.noLlm.subtasks": "[no-llm] subtasks unavailable — synthetic",
 

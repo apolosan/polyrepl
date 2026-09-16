@@ -11,8 +11,13 @@
 // and broke copy/paste. The fenced `text` block is portable and safe.
 import { t, CATALOGS as _CATALOGS_LABELS } from "../i18n/index.js";
 
+/** S14 (RF-736): hard budget for the [ENV] body, measured in bytes. */
+export const ENV_MAX_BYTES = 240;
+
 export interface EnvelopeInput {
-  env: { lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string };
+  env: {
+    /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */
+    libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string };
   stateKeys: string[];
   agentVersion: number;
   input: string;
@@ -30,13 +35,15 @@ export interface EnvelopeInput {
    * the structured decomposition plan and (optionally) the dispatch summaries.
    */
   subtasks?: EnvelopeSubtasks;
+  /** RF-616: body of the [LEARNING] section; absent when the learner has no card yet. */
+  learning?: string;
   dump?: 
     | { ok: true; path: string; bytes: number; keyCount: number }
     | { ok: false; reason: string };
 }
 export interface EnvelopeSection {
   /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "HELPERS" | "SUBTASKS" | "STATE" | "INPUT" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
+  label: "ENV" | "HELPERS" | "SUBTASKS" | "LEARNING" | "STATE" | "INPUT" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
@@ -73,7 +80,7 @@ const FENCE_CLOSE = "\x60\x60\x60";
  * works regardless of which UI locale the envelope was rendered under.
  */
 export const ENVELOPE_CANONICAL_LABELS = [
-  "ENV", "HELPERS", "SUBTASKS", "STATE", "INPUT", "OUTPUT",
+  "ENV", "HELPERS", "SUBTASKS", "LEARNING", "STATE", "INPUT", "OUTPUT",
   "REFLECTION", "CONTEXT", "DUMP", "END",
 ] as const;
 
@@ -146,10 +153,18 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   const keysStr = displayKeys.length > 0 ? `${displayKeys.join(", ")}${ellipsis ? ", " + ellipsis : ""} ` : "";
   const stateBody =
     `AGENT_STATE keys: ${keysStr}(${keysAll.length} entries, AGENT_VERSION=${input.agentVersion})`;
-  const envBody =
+  const baseEnvBody =
     "lua" in input.env
       ? `lua=${input.env.lua} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`;
+  // S14 (RF-736): the library segment is OPTIONAL and budgeted — it must never crowd out the runtime
+  // facts above it. If it does not fit, it is dropped rather than truncated mid-token.
+  const libsSegment =
+    "libs" in input.env && typeof input.env.libs === "string" && input.env.libs !== ""
+      ? ` libs=${input.env.libs}`
+      : "";
+  const envBody =
+    baseEnvBody.length + libsSegment.length <= ENV_MAX_BYTES ? `${baseEnvBody}${libsSegment}` : baseEnvBody;
   const dumpBody = input.dump
     ? input.dump.ok
       ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
@@ -172,6 +187,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       body: buildSubtasksBody(input.subtasks),
       lang: "text",
     });
+  }
+  // RF-616: [LEARNING] between [SUBTASKS] and [STATE] — the learner's status is read BEFORE the
+  // model plans the turn, and it is additive: without a card the canonical order is unchanged.
+  if (input.learning !== undefined) {
+    sections.push({ label: "LEARNING", body: input.learning, lang: "text" });
   }
   sections.push(
     { label: "STATE", body: stateBody, lang: "text" },

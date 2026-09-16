@@ -5,7 +5,7 @@
 export const ptBr: Record<string, string> = {
   // Menu (RF-330)
   "menu.title": "menu da extensão polyrepl",
-  "menu.subtitle": "polyrepl é uma ferramenta única e consolidada — um REPL, duas linguagens, comutação auto-exclusiva (RF-99 / RF-187 / RF-335).",
+  "menu.subtitle": "polyrepl é uma ferramenta única e consolidada — um REPL, duas linguagens, comutação auto-exclusiva.",
   "menu.version": "versão",
   "menu.statusHeading": "Estado",
   "menu.status.activeRepl": "Backend REPL ativo",
@@ -36,6 +36,7 @@ export const ptBr: Record<string, string> = {
   "env.section.ENV": "AMBIENTE",
   "env.section.HELPERS": "AJUDANTES",
   "env.section.SUBTASKS": "SUBTAREFAS",
+  "env.section.LEARNING": "APRENDIZADO",
   "env.section.STATE": "ESTADO",
   "env.section.INPUT": "ENTRADA",
   "env.section.OUTPUT": "SAÍDA",
@@ -121,6 +122,9 @@ export const ptBr: Record<string, string> = {
 
 // NOTICE_NO_LLM messages
 "notice.noLlm.reflection": "[no-llm] reflexão indisponível — sintético",
+"notice.learning.on": "aprendizado: ativado",
+"notice.learning.off": "aprendizado: desativado",
+"notice.learning.invalid": "uso: /polyrepl learning on|off",
 "notice.noLlm.context": "[no-llm] contexto indisponível — sintético",
 "notice.noLlm.subtasks": "[no-llm] subtarefas indisponíveis — sintético",
 

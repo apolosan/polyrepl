@@ -1,0 +1,155 @@
+/**
+ * RF-614..RF-617 + RF-740..743 + RNF-740..742: [LEARNING] envelope section —
+ * the agent's standing window into the UNSUPERVISED learner.
+ *
+ * Brief but elucidative, in one glance: how many turns were sampled, whether the
+ * non-negotiable MIN_PATTERN_SAMPLES gate is open, how many behaviors were found, which
+ * generalized behaviors already exist (the reuse surface the agent can call with
+ * helpers.skills.run) and what the learner proposes right now.
+ *
+ * The section is DATA, never prose: ASCII only (envelope-bound text must never carry
+ * U+2028/U+2029), no paths, no raw script. It is additive by construction — no card means no
+ * section, so the canonical envelope order is untouched until the learner has something to say.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+/** Location of the status card, relative to the project root (written by the Python side). */
+export const LEARNING_STATUS_REL = path.join(".agent", "learning", "status.json");
+/** Hard budget for the whole section body — the section must never crowd out [STATE]/[INPUT]. */
+export const LEARNING_BODY_MAX = 320;
+/**
+ * RF-635: what the section says while the learner is switched off. Language-neutral data plus the
+ * exact command that turns it back on, so the state is never mistaken for a broken pipeline.
+ */
+export const LEARNING_OFF_BODY = "off - /polyrepl learning on";
+
+export interface LearningTopSkill {
+  slug?: string;
+  params?: string[];
+  support_runs?: number;
+  promoted?: number;
+}
+
+export interface LearningProposal {
+  sig?: string;
+  label?: string;
+}
+
+export interface LearningCard {
+  v?: number;
+  ts?: string;
+  turns?: number;
+  min_samples?: number;
+  detection?: string;
+  clusters?: number;
+  candidates?: number;
+  skills?: { total?: number; healthy?: number; reused?: number; created?: number };
+  last?: { status?: string; k?: number; ms?: number };
+  top?: LearningTopSkill[];
+  proactive?: LearningProposal[];
+  /**
+   * RF-740 (P-14): count of `runs.status='aborted'` rows within the last 24 h. Written by the
+   * Python consolidate pipeline. Absent / 0 ⇒ the section does NOT render a degraded-mode line,
+   * so a quiet pipeline never produces a false alarm.
+   */
+  aborted_runs_24h?: number;
+}
+
+function ascii(value: unknown, limit: number): string {
+  return String(value ?? "")
+    .replace(/[^\x20-\x7e]/g, "")
+    .slice(0, limit);
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/** Read the card. Never throws and never fabricates: absent/corrupt/foreign → undefined. */
+export function readLearningStatus(projectRoot: string): LearningCard | undefined {
+  try {
+    const parsed: unknown = JSON.parse(
+      fs.readFileSync(path.join(projectRoot, LEARNING_STATUS_REL), "utf8"),
+    );
+    return parsed && typeof parsed === "object" ? (parsed as LearningCard) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function clip(lines: string[]): string {
+  // The head line is mandatory and always survives: "is detection open?" must be answerable even
+  // when a project accumulates hundreds of behaviors. Extra lines are dropped first, then clipped.
+  let out = lines[0] ?? "";
+  for (const line of lines.slice(1)) {
+    if (out.length + 1 + line.length <= LEARNING_BODY_MAX) {
+      out += `\n${line}`;
+      continue;
+    }
+    const room = LEARNING_BODY_MAX - out.length - 1;
+    if (room > 8) out += `\n${line.slice(0, room)}`;
+  }
+  return out;
+}
+
+/** Render the card as the section body (missing fields degrade to a truthful "nothing yet"). */
+export function formatLearningBody(card: LearningCard): string {
+  const turns = num(card.turns);
+  const minSamples = num(card.min_samples, 20) || 20;
+  const detection =
+    typeof card.detection === "string" && card.detection
+      ? ascii(card.detection, 12)
+      : turns >= minSamples
+        ? "open"
+        : "waiting";
+  const skills = card.skills ?? {};
+  const last = card.last ?? {};
+  const lines = [
+    [
+      `turns=${turns}/${minSamples}`,
+      `detection=${detection}`,
+      `clusters=${num(card.clusters)}`,
+      `candidates=${num(card.candidates)}`,
+      `skills=${num(skills.total)}(healthy ${num(skills.healthy)} reused ${num(skills.reused)} created ${num(skills.created)})`,
+      `last=${ascii(last.status ?? "unknown", 24) || "unknown"} k=${num(last.k)} ${num(last.ms)}ms`,
+    ].join(" "),
+  ];
+  // P-14 (RF-740/RF-741/RNF-742): render the degraded-mode line BEFORE the (potentially huge)
+  // top row so clip() preserves it under heavy top[] load. Absent/0 ⇒ no line.
+  const abortedRuns = num(card.aborted_runs_24h);
+  if (abortedRuns > 0) {
+    lines.push(`aborted=${abortedRuns} in last 24h`);
+  }
+  const top = (card.top ?? []).filter((skill) => ascii(skill?.slug, 1));
+  if (top.length) {
+    const rendered = top
+      .map((skill) => {
+        const params = (skill.params ?? []).map((p) => ascii(p, 24)).filter(Boolean);
+        const call = params.length ? `(${params.join(",")})` : "()";
+        return `${ascii(skill.slug, 48)}${call}x${num(skill.support_runs)}${num(skill.promoted) ? "+" : ""}`;
+      })
+      .join(" ");
+    lines.push(`top: ${rendered}`);
+  }
+  const proposals = (card.proactive ?? []).filter((p) => p && (p.label || p.sig));
+  if (proposals.length) {
+    lines.push(`proactive: ${proposals.map((p) => ascii(p.label || p.sig, 48)).join(" ")}`);
+  }
+  return clip(lines);
+}
+
+/** Convenience wrapper used by the tool wiring — a missing card yields a truthful minimal body. */
+export function learningBodyFromCard(card: LearningCard | undefined): string {
+  return formatLearningBody(card ?? {});
+}
+
+
+/**
+ * RF-635: pick the section body for the current toggle state. Off wins over the card: a stale card
+ * rendered while the learner is off would describe a pipeline that is not running.
+ */
+export function learningBodyFor(active: boolean, card: LearningCard | undefined): string {
+  if (!active) return LEARNING_OFF_BODY;
+  return learningBodyFromCard(card);
+}

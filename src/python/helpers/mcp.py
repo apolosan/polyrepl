@@ -191,6 +191,48 @@ def _read_with_timeout(stream, timeout_s: float) -> bytes:
     return holder[0]
 
 
+def _budget_timeout(default: float = _DEFAULT_TIMEOUT_S) -> float:
+    """Per-call budget; overridable through POLYREPL_MCP_TIMEOUT (never below 1s)."""
+    raw = os.environ.get("POLYREPL_MCP_TIMEOUT")
+    try:
+        value = float(raw) if raw not in (None, "") else float(default)
+    except (TypeError, ValueError):
+        value = float(default)
+    return max(1.0, value)
+
+
+def _classify_error(message: str) -> str:
+    """Stable failure class so callers can react without parsing prose."""
+    text = str(message or "").lower()
+    if "did not respond" in text or "timed out" in text or "timeout" in text:
+        return "timeout"
+    if "unknown mcp server" in text:
+        return "unknown_server"
+    if "not found" in text or "not executable" in text or "failed to spawn" in text:
+        return "spawn"
+    if "invalid config" in text or "required" in text:
+        return "config"
+    return "rpc"
+
+
+def _drain_stderr(proc, limit: int = 400, timeout_s: float = 0.5) -> str:
+    """Read at most `limit` bytes of stderr WITHOUT ever blocking.
+
+    Regression note (S1): the error paths used `proc.stderr.read(400)` on a child that was still
+    alive and silent -- an unbounded blocking read that parked the REPL for minutes (faulthandler
+    showed the main thread on that exact line). The child is terminated first and the read is bounded
+    by the same transport primitive used for stdout.
+    """
+    if proc is None:
+        return ""
+    _terminate_proc(proc)
+    try:
+        data = _read_with_timeout(proc.stderr, timeout_s) or b""
+    except Exception:
+        data = b""
+    return data[:limit].decode("utf-8", errors="replace")
+
+
 def _terminate_proc(proc, grace: float = _TERMINATE_GRACE_S) -> None:
     """SIGTERM, wait `grace` seconds, then SIGKILL. Idempotent."""
     if proc is None or proc.poll() is not None:
@@ -361,7 +403,9 @@ def _call_http(server_name, request, cfg, timeout):
 # --- Core RPC: handshake + NDJSON + one-shot --------------------------
 
 def _spawn_oneshot(server_name: str, request: dict, project_root: str = ".",
-                   timeout: float = _DEFAULT_TIMEOUT_S) -> dict:
+                   timeout: float = None) -> dict:
+    if timeout is None:
+        timeout = _budget_timeout()
     """Spawn stdio MCP server, perform full handshake, send request, return result.
 
     Protocol sequence (per MCP lifecycle spec):
@@ -462,7 +506,7 @@ def _spawn_oneshot(server_name: str, request: dict, project_root: str = ".",
             if not chunk:
                 # Either timeout (no data this round) or EOF.
                 if proc.poll() is not None:
-                    stderr_tail = proc.stderr.read(400).decode("utf-8", errors="replace")
+                    stderr_tail = _drain_stderr(proc)
                     return {
                         "error": (
                             f"server {server_name!r} exited before responding to "
@@ -480,7 +524,7 @@ def _spawn_oneshot(server_name: str, request: dict, project_root: str = ".",
             remaining = max(0.0, timeout - (_time.monotonic() - t0))
 
         if init_response is None:
-            stderr_tail = proc.stderr.read(400).decode("utf-8", errors="replace")
+            stderr_tail = _drain_stderr(proc)
             return {
                 "error": (
                     f"server {server_name!r} did not respond to initialize within "
@@ -548,7 +592,7 @@ def _spawn_oneshot(server_name: str, request: dict, project_root: str = ".",
             chunk = _read_with_timeout(proc.stdout, remaining)
             if not chunk:
                 if proc.poll() is not None:
-                    stderr_tail = proc.stderr.read(400).decode("utf-8", errors="replace")
+                    stderr_tail = _drain_stderr(proc)
                     return {
                         "error": (
                             f"server {server_name!r} exited before responding to "
@@ -567,7 +611,7 @@ def _spawn_oneshot(server_name: str, request: dict, project_root: str = ".",
             remaining = max(0.0, timeout - (_time.monotonic() - t0))
 
         if actual_response is None:
-            stderr_tail = proc.stderr.read(400).decode("utf-8", errors="replace")
+            stderr_tail = _drain_stderr(proc)
             return {
                 "error": (
                     f"server {server_name!r} did not respond to {actual_req['method']!r} "
@@ -628,5 +672,5 @@ def call(server_name: str, tool_name: str, arguments=None,
         project_root,
     )
     if "error" in resp:
-        return {"error": resp["error"]}
+        return {"error": resp["error"], "error_class": _classify_error(resp["error"])}
     return resp

@@ -21,6 +21,17 @@ import {
   handleToolActivationSubcommand,
 } from "./repl-toggle.js";
 import { recallLanguage } from "./polyrepl.js";
+import * as fs from "node:fs";
+import {
+  parseLearningToggle,
+  recallLearningActive,
+  rememberLearningActive,
+} from "../repl/learning-flag.js";
+import {
+  KNOWN_PACKS,
+  buildCapabilityIndex,
+  parseCapabilitySubcommand,
+} from "../repl/capabilities.js";
 import { POLYREPL_VERSION } from "../version.js";
 
 export interface BuiltinToggleApi {
@@ -179,6 +190,40 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       const notify = (msg: string, level?: string): void => {
         (ctx as { ui?: { notify(m: string, l?: string): void } } | undefined)?.ui?.notify(msg, level);
       };
+      // RF-510 (R2): `/polyrepl caps` and `/polyrepl learn <sub>` are READ-ONLY diagnostics and
+      // are routed before the language/tool/subdomain dispatch. Unknown input falls through to
+      // the existing menu path (no side effects, no new writer of tool state).
+      // RF-630: `/polyrepl learning on|off` - the unsupervised learner toggle. ON by default;
+      // the choice is persisted in .agent/polyrepl-state.json and applies to the VERY NEXT
+      // polyrepl invocation (the file is the single source of truth - no cache, RF-631).
+      const learningCmd = parseLearningToggle(args ?? "");
+      if (learningCmd.kind === "learning") {
+        const learningRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        if (learningCmd.state === "on" || learningCmd.state === "off") {
+          rememberLearningActive(learningCmd.state === "on", learningRoot);
+        }
+        if (learningCmd.state === "invalid") {
+          notify(t("notice.learning.invalid"), "info");
+          return;
+        }
+        notify(recallLearningActive(learningRoot) ? t("notice.learning.on") : t("notice.learning.off"), "info");
+        return;
+      }
+      const capsCmd = parseCapabilitySubcommand(args ?? "");
+      if (capsCmd.kind === "caps") {
+        const index = buildCapabilityIndex({ packs: KNOWN_PACKS, locale: recallLocale() });
+        notify(capsCmd.json ? JSON.stringify({ index }) : index, "info");
+        return;
+      }
+      if (capsCmd.kind === "learn") {
+        const storeDir = `${(ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd()}/.agent/learning`;
+        notify(
+          `learn sub=${capsCmd.sub}${capsCmd.arg ? ` arg=${capsCmd.arg}` : ""} store=${storeDir} ` +
+            `${fs.existsSync(storeDir) ? "present" : "absent"}`,
+          "info",
+        );
+        return;
+      }
       // No arguments: render the MENU (RF-330) ONLY — bare /polyrepl is a pure
       // read-only status display (RF-906). It MUST NOT silently toggle either
       // builtin or extension tool families; the user's explicit
