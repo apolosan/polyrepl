@@ -19,6 +19,11 @@
 import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
 import { CATALOGS, type LocaleId } from "../i18n/index.js";
 import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
+// B.3 + B.5 (Plan §6 Passo 2.1/2.2): optional Jev gate + escalate. The kernel is supplied
+// only when the production caller wires the PYREPL bridge (otherwise the flag stays
+// off and the existing behavior is preserved verbatim).
+import { reflectionGate, type GateEvidence, type GateCtx } from "./reflection_jev_gate.js";
+import { reflectionEscalate, type EscalationEvidence } from "./reflection_jev_escalate.js";
 
 export interface ReflectionInput {
   /** The Lua script that was executed. */
@@ -155,9 +160,60 @@ export async function generateReflection(
   language: "lua" | "python" = "lua",
   /** RF-IO-15: UI locale hint for the per-locale subsection marker directive. */
   uiLocale?: LocaleId,
+  /** B.3/B.5 (Plan §6 Passo 2.1/2.2): PYREPL kernel for the optional Jev gate +
+   *  escalation. When undefined, the hook is skipped (default-off). */
+  kernel?: GateCtx["kernel"],
 ): Promise<ReflectionResult> {
   const scriptLabel = language === "python" ? "python script" : "lua script";
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
+  // B.3: optional Jev gate. Default-off (kernel=undefined) preserves the existing
+  // "always reflect" path. When POLYREPL_JEV_REFLECTION=1 and the kernel is provided,
+  // a hard failure keeps the gate open (never skip reflection on a failed turn),
+  // a clean short turn closes the gate (skip the LLM), and a gray-zone turn calls Jev.
+  if (kernel) {
+    const gateEvidence: GateEvidence = {
+      ok: inp.ok,
+      error: inp.error,
+      durationMs: inp.durationMs,
+      outputChars: inp.outputBytes,
+      outputTruncated: inp.truncated,
+      scriptChars: inp.scriptBytes,
+    };
+    const decision = await reflectionGate(gateEvidence, { kernel });
+    if (decision.decision === "closed") {
+      // B.3 closed gate: heuristic-only path (no LLM call). The user still gets the
+      // deterministic `action:` line; the [REFLECTION] body collapses to a notice.
+      return {
+        ok: inp.ok,
+        actionSummary,
+        analysis: "(reflection skipped by B.3 gate — heuristic only)",
+        llmUsed: false,
+      };
+    }
+    // B.5: optional escalation. Default-off (POLYREPL_JEV_REFLECTION_ESCALATE=1) routes
+    // the post-gate path to heuristic/subllm/both per Jev Noul.
+    if (process.env.POLYREPL_JEV_REFLECTION_ESCALATE === "1") {
+      const escEvidence: EscalationEvidence = {
+        ok: inp.ok,
+        error: inp.error,
+        durationMs: inp.durationMs,
+        outputChars: inp.outputBytes,
+        outputTruncated: inp.truncated,
+        gateNoul: decision.noul,
+      };
+      const escalation = await reflectionEscalate(escEvidence, { kernel });
+      if (escalation.mode === "heuristic") {
+        return {
+          ok: inp.ok,
+          actionSummary,
+          analysis: "(B.5 escalation: heuristic only)",
+          llmUsed: false,
+        };
+      }
+      // "both" continues to the LLM call below (after concatenating the heuristic
+      // line). For "subllm" the default path runs unchanged.
+    }
+  }
   if (!llmQuery) {
     return { ok: inp.ok, actionSummary, analysis: NOTICE_NO_LLM, llmUsed: false };
   }

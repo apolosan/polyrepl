@@ -93,10 +93,73 @@ export function buildCapabilityIndex(input: CapsIndexInput): string {
   return lines.join("\n");
 }
 
+/**
+ * I.1 (Plan §6 Passo 3.2): one `prompt_aware` entry of the `[HELPERS]` envelope.
+ * `score` is rank-derived (1/rank) so the ordering is explainable by code alone.
+ */
+export interface PromptAwareEntry {
+  pack: string;
+  score: number;
+  reason: string;
+}
+
+/** How many prompt-aware packs the envelope advertises (Plan §6 Passo 3.2). */
+export const PROMPT_AWARE_MAX = 3;
+
+/** The planner returns `pack.function` names; the envelope advertises packs. */
+export function packOf(helperName: string): string {
+  const name = String(helperName ?? "").trim();
+  const dot = name.indexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/**
+ * Convert the I.1 planner's ordered steps into envelope entries (pure).
+ * Several steps may live in the same pack: the best rank wins and the earlier
+ * reason is kept, so the envelope never repeats a pack.
+ */
+export function promptAwareFromPlan(
+  steps: ReadonlyArray<{ name?: string; why?: string }>,
+  max: number = PROMPT_AWARE_MAX,
+): PromptAwareEntry[] {
+  const seen = new Map<string, PromptAwareEntry>();
+  steps.forEach((step, index) => {
+    const pack = packOf(step?.name ?? "");
+    if (!pack || seen.has(pack)) return;
+    seen.set(pack, {
+      pack,
+      score: Math.round((1 / (index + 1)) * 100) / 100,
+      reason: String(step?.why ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
+    });
+  });
+  return [...seen.values()].slice(0, Math.max(0, max));
+}
+
+/**
+ * Render the `prompt_aware` sub-block (Plan §6 Passo 3.2). Returns "" when there
+ * is nothing to advertise, so callers can append it unconditionally.
+ */
+export function formatPromptAware(entries: readonly PromptAwareEntry[]): string {
+  if (!entries || entries.length === 0) return "";
+  const lines = ["prompt_aware:"];
+  for (const entry of entries) {
+    const score = Number.isFinite(entry.score) ? entry.score.toFixed(2) : "0.00";
+    const reason = entry.reason.replace(/"/g, "'");
+    lines.push(`  - {pack: "${entry.pack}", score: ${score}, reason: "${reason}"}`);
+  }
+  return lines.join("\n");
+}
+
 export interface ResolveOptions {
   mode: "bulk" | "index";
   packs: string[];
   locale?: string;
+  /**
+   * I.1 (Passo 3.2): planner output to advertise. Rendered ONLY in `index` mode
+   * and only when `POLYREPL_JEV_PLANNER=1` — the `bulk` payload stays
+   * byte-identical because RF-501 defines it as the kill switch.
+   */
+  promptAware?: readonly PromptAwareEntry[];
 }
 
 /**
@@ -106,7 +169,22 @@ export interface ResolveOptions {
 export function resolveHelpersPayload(bulkCatalog: string, opts: ResolveOptions): string {
   if (opts.mode === "bulk") return bulkCatalog;
   const packs = opts.packs.length > 0 ? opts.packs : packsFromCatalog(bulkCatalog);
-  return buildCapabilityIndex({ packs, ...(opts.locale ? { locale: opts.locale } : {}) });
+  const index = buildCapabilityIndex({ packs, ...(opts.locale ? { locale: opts.locale } : {}) });
+  return index + promptAwareSection(opts.promptAware);
+}
+
+/**
+ * I.1 (Plan §6 Passo 3.2): the additive `prompt_aware` sub-block. Returns "" when
+ * the planner is disabled or produced nothing, which keeps the envelope
+ * byte-identical for every existing caller (backwards-compat requirement).
+ */
+export function promptAwareSection(
+  entries: readonly PromptAwareEntry[] | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (env.POLYREPL_JEV_PLANNER !== "1") return "";
+  const block = formatPromptAware(entries ?? []);
+  return block ? `\n${block}` : "";
 }
 
 function editDistance(a: string, b: string): number {

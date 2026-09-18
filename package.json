@@ -40,6 +40,9 @@
   "dependencies": {
     "@sinclair/typebox": "^0.32.0"
   },
+  "optionalDependencies": {
+    "typesafe-sdk": ">=0.6.0,<0.7"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
   },

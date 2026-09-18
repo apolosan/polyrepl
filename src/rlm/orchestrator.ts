@@ -47,6 +47,32 @@ export interface DispatchOptions {
   perSubagentTimeoutMs?: number;
   /** AbortSignal propagated to subagents (RF-09 / RNF-05 cancellation). */
   signal?: AbortSignal;
+  /**
+   * F.1 (Plan Passo 1.2): dispatch strategy discriminator. Default `"default"`
+   * preserves the pre-existing behavior; `SPECULATIVE_FANOUT` enables the Jev
+   * pre-router branch (requires `preRouter`).
+   */
+  strategy?: DispatchStrategy;
+  /**
+   * F.1 (Plan Passo 1.1): speculative fan-out pre-router hook (Strategy seam).
+   * Receives the candidate PARALLEL subtasks and returns them ranked — the first
+   * `maxConcurrent` are dispatched, the rest stay queued. Injected by the caller
+   * so the orchestrator keeps ZERO coupling to the PYREPL kernel / Python side.
+   */
+  preRouter?: (candidates: readonly Subtask[]) => Promise<readonly Subtask[]>;
+  /**
+   * F.1 (Plan Passo 1.2): telemetry sink for candidates NOT selected by the
+   * pre-router. Called with `reason = "sub_llm_skipped"` for journal.ts.
+   * Errors thrown by the sink are swallowed — observability never breaks dispatch.
+   */
+  onSkipped?: (skipped: readonly Subtask[], reason: string) => void;
+  /**
+   * F.2 (Plan Passo 1.3/1.4): optional subagent-result reranker (Strategy seam).
+   * Receives the subagent summaries and returns the winning index. Injected by
+   * the caller (`jevRerank`) so the orchestrator stays free of kernel coupling.
+   * A throwing hook is contained (RNF-27) and leaves the payload unranked.
+   */
+  rerank?: (summaries: readonly string[]) => Promise<RerankDecision>;
 }
 
 export interface DispatchRecord {
@@ -63,7 +89,36 @@ export interface DispatchResult {
   subagentResults: DispatchRecord[];
   /** Tasks beyond the first 3 (1 trunk + maxConcurrent subagents), queued. */
   queued: Subtask[];
+  /**
+   * F.2 (Plan Passo 1.4): result selected for the trunk handoff after the
+   * rerank decided a winner. Present ONLY when the optional `rerank` hook ran
+   * AND ranked — the flag-off path keeps the shape byte-identical.
+   */
+  trunkHandoff?: SubagentResult;
+  /**
+   * F.2 (Plan Passo 1.4): the records that lost the rerank and were archived
+   * with `archived_reason = "jev_rerank_lost"`.
+   */
+  archived?: DispatchRecord[];
 }
+
+/** F.2 (Plan §11.2): the rerank decision, as returned by the injected hook. */
+export interface RerankDecision {
+  /** Index (into `subagentResults`) of the winning record. */
+  winnerIndex: number;
+  /** Index of the archived record, or -1 when nothing is archived. */
+  loserIndex: number;
+  /** True only when Jev actually decided the order. */
+  reranked: boolean;
+}
+
+/**
+ * F.1 (Plan Passo 1.1): dispatch strategy discriminator. `"speculative_fanout"`
+ * routes the parallel candidates through the Jev pre-router before dispatch.
+ */
+export type DispatchStrategy = "default" | "speculative_fanout";
+/** F.1: canonical value for the speculative fan-out strategy. */
+export const SPECULATIVE_FANOUT = "speculative_fanout" as const;
 
 const DEFAULT_MAX_CONCURRENT = 2;
 /** RF-162: project-level hard cap on concurrent subagents (cannot be exceeded). */
@@ -183,9 +238,64 @@ export async function dispatchSubtasks(
     else sequentials.push(sub);
   }
 
+  // ---- F.1 (Plan Passo 1.2): speculative fan-out pre-router --------------------
+  // When the caller opts into SPECULATIVE_FANOUT and supplies a `preRouter`, the
+  // candidate list is RANKED before dispatch: the first `maxConcurrent` become
+  // active, the remainder stay queued and are reported to `onSkipped` as
+  // `sub_llm_skipped` (RF-162 keeps the 2-subagent ceiling untouched).
+  //
+  // Failure containment (RNF-27): a throwing / malformed / empty ranking falls
+  // back to the input order — `dispatchSubtasks` still never throws.
+  let orderedParallels = parallels;
+  if (
+    options.strategy === SPECULATIVE_FANOUT &&
+    typeof options.preRouter === "function" &&
+    parallels.length > maxConcurrent
+  ) {
+    try {
+      const ranked = await options.preRouter(parallels);
+      const accepted: Subtask[] = [];
+      const seen = new Set<Subtask>();
+      // Identity first (in-process routers); `intent` as the fallback key for
+      // routers that cross a serialization boundary (a router may reorder or
+      // re-materialize candidates, but it can never introduce new ones).
+      const byIntent = new Map<string, Subtask>();
+      for (const sub of parallels) {
+        const key = String((sub as { intent?: unknown }).intent ?? "");
+        if (key.length > 0 && !byIntent.has(key)) byIntent.set(key, sub);
+      }
+      for (const candidate of Array.isArray(ranked) ? ranked : []) {
+        const direct = parallels.includes(candidate) ? candidate : undefined;
+        const key = String((candidate as { intent?: unknown })?.intent ?? "");
+        const resolved = direct ?? (key.length > 0 ? byIntent.get(key) : undefined);
+        if (resolved && !seen.has(resolved)) {
+          seen.add(resolved);
+          accepted.push(resolved);
+        }
+      }
+      if (accepted.length > 0) {
+        orderedParallels = [
+          ...accepted,
+          ...parallels.filter((s) => !seen.has(s)),
+        ];
+        const selected = new Set(orderedParallels.slice(0, maxConcurrent));
+        const skipped = parallels.filter((s) => !selected.has(s));
+        if (skipped.length > 0 && typeof options.onSkipped === "function") {
+          try {
+            options.onSkipped(skipped, "sub_llm_skipped");
+          } catch {
+            /* telemetry must never break dispatch (RNF-27) */
+          }
+        }
+      }
+    } catch {
+      orderedParallels = parallels; // fall back to input order
+    }
+  }
+
   // Parallel: bounded by maxConcurrent; rest queued.
   const { active: activeParallel, queued: queuedParallel } = splitParallel(
-    parallels,
+    orderedParallels,
     maxConcurrent,
   );
 
@@ -240,9 +350,45 @@ export async function dispatchSubtasks(
     if (r) subagentResults.push({ subtask: sub, result: r });
   }
 
-  return {
+  // ---- F.2 (Plan Passo 1.4): optional subagent-result reranking --------------
+  // The winner feeds the trunk handoff; the loser is archived as
+  // `jev_rerank_lost`. Both records stay in `subagentResults` (RNF-28) so the
+  // journal keeps the full picture.
+  //
+  // Failure containment (RNF-27): a throwing hook, a non-integer index or an
+  // out-of-range winner leaves the payload exactly as it was before this branch.
+  let trunkHandoff: SubagentResult | undefined;
+  let archived: DispatchRecord[] | undefined;
+  if (typeof options.rerank === "function" && subagentResults.length >= 2) {
+    try {
+      const summaries = subagentResults.map((r) => String(r.result.summary ?? ""));
+      const decision = await options.rerank(summaries);
+      const winner = decision?.winnerIndex;
+      const loser = decision?.loserIndex;
+      const winnerValid =
+        decision?.reranked === true &&
+        Number.isInteger(winner) &&
+        winner >= 0 &&
+        winner < subagentResults.length;
+      const winnerRecord = winnerValid ? subagentResults[winner] : undefined;
+      if (winnerRecord) {
+        trunkHandoff = winnerRecord.result;
+        const loserValid =
+          Number.isInteger(loser) && loser >= 0 && loser < subagentResults.length && loser !== winner;
+        const loserRecord = loserValid ? subagentResults[loser] : undefined;
+        archived = loserRecord ? [loserRecord] : [];
+      }
+    } catch {
+      /* reranking is best-effort — dispatch never throws (RNF-27) */
+    }
+  }
+
+  const result: DispatchResult = {
     mainAgentTasks,
     subagentResults,
     queued: [...queuedParallel, ...queuedSequential],
   };
+  if (trunkHandoff !== undefined) result.trunkHandoff = trunkHandoff;
+  if (archived !== undefined) result.archived = archived;
+  return result;
 }

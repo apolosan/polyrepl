@@ -60,6 +60,7 @@ import {
   type SubtaskState,
 } from "../repl/subtasks.js";
 import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
+import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent, appendLearningEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { LuaReplSession } from "../repl/session.js";
@@ -294,11 +295,36 @@ export const pyreplTool = {
         },
       };
       const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
+      // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: see luarepl.ts note.
+      const dispatchOptions = applyJevDispatchOptions(
+        { signal },
+        { kernel: { execute: async (code: string, _timeoutMs?: number) => {
+        // B.3.1: pyrepl.ts is in Python session mode. session.execute() routes
+        // Python code to the PYTHON child process — this IS the PYREPL kernel
+        // for Jev's purposes. Wrap the raw TurnResult into the JSON shape Jev
+        // modules expect: { noul: <n>, ... } for gate/escalate, or the Jev-call
+        // SDK's raw response for system_one_safe. Here we normalize the result to
+        // a JSON string the Jev modules can parse (consistent with the
+        // jupyter-hmac contract they expect).
+        try {
+          const res = await session.execute(code, { timeoutMs: _timeoutMs ?? 30_000 });
+          // Jev helpers consume stdout-trimmed values; return JSON.
+          const out = (res && typeof (res as { output?: unknown }).output === "string")
+            ? (res as { output: string }).output.trim()
+            : "";
+          return out || "{}";
+        } catch (e) {
+          // Propagate as a JSON failure string so the Jev modules' catch-all
+          // wraps it as JevUnavailable at their layer.
+          return JSON.stringify({ error: String(e) });
+        }
+      } } },
+      );
       const dispatch = await dispatchSubtasks(
         subtasksState.subtasks,
         sharedStatePath,
         syntheticRunner,
-        { signal },
+        dispatchOptions,
       );
       dispatchSummaries = dispatch.subagentResults.map(
         (r) => r.result.summary ?? r.result.error ?? "(no summary)",
@@ -422,7 +448,20 @@ function effectiveCardForProactive(
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, llmQueryForTurn, "python", recallLocale())), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
+      }, llmQueryForTurn, "python", recallLocale(), {
+        // B.3.1: real PYREPL kernel — session.execute() routes Python code to
+        // the Python child process. The Jev gate/escalate hooks activate.
+        execute: async (code: string, _timeoutMs?: number): Promise<unknown> => {
+          try {
+            const res = await session.execute(code, { timeoutMs: _timeoutMs ?? 30_000 });
+            return (res && typeof (res as { output?: unknown }).output === "string")
+              ? (res as { output: string }).output.trim()
+              : "";
+          } catch (e) {
+            return JSON.stringify({ error: String(e) });
+          }
+        },
+      })), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
 
     });
     const envelopeBytes = Buffer.byteLength(envelope);

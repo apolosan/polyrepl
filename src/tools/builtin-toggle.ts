@@ -57,6 +57,8 @@ export interface ToggleResult {
 
 export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
+import { handleTypesafeaiSubcommand, isTypesafeaiEnabled } from "./typesafeai-toggle.js";
+export { handleTypesafeaiSubcommand };
 
 function builtinNames(api: BuiltinToggleApi): Set<string> {
   return new Set(
@@ -171,6 +173,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     `  ${t("menu.status.activeRepl")}: ${replLang}`,
     `  ${t("menu.status.tool")}: ${polyreplActive ? t("menu.status.yes") : t("menu.status.no")}`,
     `  ${t("menu.status.learning")}: ${recallLearningActive() ? t("menu.status.yes") : t("menu.status.no")}`,
+    `  ${t("menu.status.typesafeai")}: ${isTypesafeaiEnabled() ? t("menu.status.yes") : t("menu.status.no")}`,
     `  ${t("menu.status.builtins")}: ${builtinActiveCount}`,
     `  ${t("menu.status.extensions")}: ${otherActiveCount}`,
     `  ${t("menu.status.locale")}: ${uiLocale}`,
@@ -182,6 +185,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     `  /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
     `  /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
     `  /polyrepl ${t("menu.cmd.learning")}   — ${t("menu.cmd.learning.detail")}`,
+    `  /polyrepl ${t("menu.cmd.typesafeai")} — ${t("menu.cmd.typesafeai.detail")}`,
     `  /polyrepl ${t("menu.cmd.libraries")}  — ${t("menu.cmd.libraries.detail")}`,
     `  /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
     "",
@@ -286,7 +290,17 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         notify(menu, "info");
         return;
       }
-      // RF-322/RF-323/RF-327: language subdomain — list or switch.
+      // Plan Passo 0.0c (sub-task 3/3): typesafeai subdomain.
+      if (parts[0] === "typesafeai") {
+        try {
+          const r = handleTypesafeaiSubcommand(parts.slice(1));
+          notify(r.message ?? t("notice.generic"), r.ok ? "info" : "warning");
+        } catch (e) {
+          notify((e as Error).message, "warning");
+        }
+        return;
+      }
+            // RF-322/RF-323/RF-327: language subdomain — list or switch.
       if (parts[0] === "language") {
         try {
           const r = parts[1] === undefined ? handleLanguageList() : handleLanguageSwitch(parts[1]);

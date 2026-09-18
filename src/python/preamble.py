@@ -12,6 +12,16 @@ import os
 import sys
 import helpers
 from helpers import framework
+# Passo 0.0c (plan v2): load the credential store into the environment at BOOT.
+# This belongs HERE and deliberately NOT in helpers/state.py: an import-time side
+# effect inside a pack re-enters the `import helpers` of framework's pack
+# registration loop, so helpers/__init__ mirrors a PARTIAL _PACKS and 19 packs
+# (lcg, state, df, duck, ...) never become package attributes (RF-340/342/345).
+try:
+    from helpers import credentials_store as _cs
+    _cs.load_into_env()
+except Exception:
+    pass
 # Pack modules are registered as direct attributes of `helpers` and injected
 # into ip.user_ns (RF-211) when running inside an IPython/Jupyter kernel.
 # behaviors: helpers.skills.list/export/import_ - polyrepl-skills/ (POLYREPL_SKILLS_DIR)

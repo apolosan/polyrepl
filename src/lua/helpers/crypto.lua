@@ -66,30 +66,50 @@ local H256 = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b0
 -- Lua 5.3+ native bitwise (exact 64-bit integers); x is already masked to 32 bits.
 local function ror32(x, n) return ((x >> n) | (x << (32 - n))) & MASK32 end
 
-local function sha256_block(st, chunk)
-  local w = {}
-  for i = 1, 16 do
-    local off = (i - 1) * 4
-    w[i] = m32(chunk:byte(off + 1) * 16777216 + chunk:byte(off + 2) * 65536 + chunk:byte(off + 3) * 256 + chunk:byte(off + 4))
+-- Scratch schedule reused across blocks: the previous version allocated a fresh 64-entry
+-- table AND a 64-byte substring per block (15,625 allocations for the 1 MB RFC vector),
+-- which pushed a single hash past the 8 s budget the integration harness allows under load.
+local W256 = {}
+local function sha256_block(st, s, off)
+  for i = 0, 15 do
+    local o = off + i * 4
+    -- One C call returning four bytes, instead of four indexed calls.
+    local b1, b2, b3, b4 = s:byte(o + 1, o + 4)
+    W256[i + 1] = b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
   end
+  -- Hot loop: rotations are inlined and the 32-bit reduction uses the native `&` instead of
+  -- `%` (every operand here is an integer and every rotation is masked before it is combined,
+  -- so the values stay exactly the ones the modular version produced).
+  local W = W256
   for i = 17, 64 do
-    local x = w[i - 15]; local y = w[i - 2]
-    local s0 = m32(ror32(x, 7) ~ m32(ror32(x, 18) ~ srl(x, 3)))
-    local s1 = m32(ror32(y, 17) ~ m32(ror32(y, 19) ~ srl(y, 10)))
-    w[i] = m32(m32(w[i - 16] + s0) + m32(w[i - 7] + s1))
+    local x = W[i - 15]; local y = W[i - 2]
+    local sx7  = ((x >> 7)  | (x << 25)) & MASK32
+    local sx18 = ((x >> 18) | (x << 14)) & MASK32
+    local sy17 = ((y >> 17) | (y << 15)) & MASK32
+    local sy19 = ((y >> 19) | (y << 13)) & MASK32
+    local s0 = (sx7 ~ sx18 ~ (x >> 3)) & MASK32
+    local s1 = (sy17 ~ sy19 ~ (y >> 10)) & MASK32
+    W[i] = (W[i - 16] + s0 + W[i - 7] + s1) & MASK32
   end
+  local K = K256
   local a, b, c, d, e, f, g, h = st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8]
   for i = 1, 64 do
-    local S1 = m32(ror32(e, 6) ~ m32(ror32(e, 11) ~ ror32(e, 25)))
-    local ch = m32((e & f) ~ m32((~e) & g))
-    local t1 = m32(m32(m32(h + S1) + ch) + m32(K256[i] + w[i]))
-    local S0 = m32(ror32(a, 2) ~ m32(ror32(a, 13) ~ ror32(a, 22)))
-    local maj = m32(m32(a & b) ~ m32((a & c) ~ (b & c)))
-    local t2 = m32(S0 + maj)
-    h, g, f, e, d, c, b, a = g, f, e, m32(d + t1), c, b, a, m32(t1 + t2)
+    local e6  = ((e >> 6)  | (e << 26)) & MASK32
+    local e11 = ((e >> 11) | (e << 21)) & MASK32
+    local e25 = ((e >> 25) | (e << 7))  & MASK32
+    local S1 = (e6 ~ e11 ~ e25) & MASK32
+    local ch = ((e & f) ~ ((~e) & g)) & MASK32
+    local t1 = (h + S1 + ch + K[i] + W[i]) & MASK32
+    local a2  = ((a >> 2)  | (a << 30)) & MASK32
+    local a13 = ((a >> 13) | (a << 19)) & MASK32
+    local a22 = ((a >> 22) | (a << 10)) & MASK32
+    local S0 = (a2 ~ a13 ~ a22) & MASK32
+    local maj = ((a & b) ~ (a & c) ~ (b & c)) & MASK32
+    local t2 = (S0 + maj) & MASK32
+    h, g, f, e, d, c, b, a = g, f, e, (d + t1) & MASK32, c, b, a, (t1 + t2) & MASK32
   end
-  st[1] = m32(st[1] + a); st[2] = m32(st[2] + b); st[3] = m32(st[3] + c); st[4] = m32(st[4] + d)
-  st[5] = m32(st[5] + e); st[6] = m32(st[6] + f); st[7] = m32(st[7] + g); st[8] = m32(st[8] + h)
+  st[1] = (st[1] + a) & MASK32; st[2] = (st[2] + b) & MASK32; st[3] = (st[3] + c) & MASK32; st[4] = (st[4] + d) & MASK32
+  st[5] = (st[5] + e) & MASK32; st[6] = (st[6] + f) & MASK32; st[7] = (st[7] + g) & MASK32; st[8] = (st[8] + h) & MASK32
 end
 
 local function sha256_bytes(msg)
@@ -103,8 +123,8 @@ local function sha256_bytes(msg)
   local lenbytes = string.char(math.floor(hi / 16777216) % 256, math.floor(hi / 65536) % 256, math.floor(hi / 256) % 256, hi % 256,
     math.floor(lo / 16777216) % 256, math.floor(lo / 65536) % 256, math.floor(lo / 256) % 256, lo % 256)
   padded = padded .. lenbytes
-  for off = 1, #padded, 64 do
-    sha256_block(st, padded:sub(off, off + 63))
+  for off = 0, #padded - 64, 64 do
+    sha256_block(st, padded, off)
   end
   local out = {}
   for i = 1, 8 do out[i] = string.char(math.floor(st[i] / 16777216) % 256, math.floor(st[i] / 65536) % 256, math.floor(st[i] / 256) % 256, st[i] % 256) end

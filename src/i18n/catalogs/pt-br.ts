@@ -11,6 +11,7 @@ export const ptBr: Record<string, string> = {
   "menu.status.activeRepl": "Backend REPL ativo",
   "menu.status.tool": "ferramenta polyrepl",
   "menu.status.learning": "Aprendizado não-supervisionado",
+  "menu.status.typesafeai": "kill switch do typesafeai",
   "menu.status.builtins": "Ferramentas nativas ativas",
   "menu.status.extensions": "Ferramentas de outras extensões ativas",
   "menu.status.locale": "Idioma da interface",
@@ -31,6 +32,8 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.toolOnOff.detail": "Ativar ou desativar a ferramenta polyrepl no conjunto ativo (a guarda L3 mantém nativos/extensões disponíveis).",
   "menu.cmd.learning": "learning on|off|ativar|desativar",
   "menu.cmd.learning.detail": "Liga/desliga o aprendizado não-supervisionado (telemetria + captura de padrões + consolidação). ATIVADO por padrão; persiste em .agent/polyrepl-state.json e tem efeito na próxima invocação do polyrepl. Padrões só emergem após o piso de 20 turnos / múltiplas sessões.",
+  "menu.cmd.typesafeai": "typesafeai on|off|api-key|status",
+  "menu.cmd.typesafeai.detail": "Liga/desliga o kill switch do typesafeai (Kill Switch), armazena a chave de API de forma segura (arquivo 0o600) ou reporta a presença da chave. O kill switch fica ATIVADO por padrão.",
   "menu.cmd.libraries": "libraries install|status",
   "menu.cmd.libraries.detail": "Provisiona as bibliotecas de docs/LIBRARIES_REPORT.md no interpretador do REPL. `install` roda de forma SINCRONA (você aguarda) e pode ser repetido; `status` mostra o que está registrado sem instalar nada.",
   "libraries.usage": "Uso: /polyrepl libraries install|status",
@@ -90,7 +93,7 @@ export const ptBr: Record<string, string> = {
   "tool.inactive": "polyrepl tool: INATIVA (removida do conjunto ativo; a guarda L3 reativará nativos+extensões no before_agent_start). {total} ferramentas ativas.",
 
   // Command description (RF-324)
-  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language|learning ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro). O aprendizado não-supervisionado (telemetria + captura de padrões + consolidação) está ATIVADO por padrão e é alternado via '/polyrepl learning on|off'.",
+  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language|learning|typesafeai ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro). O aprendizado não-supervisionado (telemetria + captura de padrões + consolidação) está ATIVADO por padrão e é alternado via '/polyrepl learning on|off'.",
 
   // Tool description (RF-325)
   "tool.description": "Execução REPL poliglota: passe `code` e (opcionalmente) `timeout_ms`. A ferramenta roteia para o backend selecionado pela dica persistida (definida por `/polyrepl lua on` ou `/polyrepl python on`); quando não há dica, o fallback é Python. Use polyrepl para TODA ação no sistema (ler/gravar/editar/pesquisar arquivos, execução, build, testes) — substitui ferramentas granulares E as antigas ferramentas luarepl/pyrepl. Prefira os helpers embutidos à stdlib pura — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — retornam (valor, erro), nunca lançam exceção. Descubra ANTES de programar: helpers.list(), helpers.help('<nome>'), helpers.search('<palavra>'). Ferramentas MCP são invocadas diretamente via helpers.mcp.call('<servidor>', '<ferramenta>', args) — sem ida e volta pelo agente. AGENT_STATE persiste entre turnos dentro do kernel; imprima apenas o necessário.",

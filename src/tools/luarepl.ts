@@ -36,6 +36,7 @@ import {
   type SubtaskState,
 } from "../repl/subtasks.js";
 import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
+import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -272,11 +273,28 @@ export const luareplTool = {
         },
       };
       const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
+      // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: when
+      // POLYREPL_JEV_FANOUT and POLYREPL_JEV_RERANK are unset, applyJevDispatchOptions
+      // returns {} and the dispatch path is byte-identical to the pre-wire behavior.
+      // NOTE: the kernel stub here is a placeholder — the real PYREPL bridge is not
+      // currently exposed to the Lua REPL path. When the flag flips on, the inner
+      // jev_pre_router / jev_rerank modules' own guards short-circuit cleanly (RNF-32).
+      const dispatchOptions = applyJevDispatchOptions(
+        { signal },
+        { kernel: { execute: async (_code: string) => {
+        // B.3.1 limitation: luarepl.ts is in Lua session mode. session.execute()
+        // routes through the active Lua child process — no Python child is spawned
+        // in this mode. Jev hooks (F.1/F.2/B.3/B.5/F.3) require PYTHON execution
+        // and therefore stay dormant for Lua turns. They activate ONLY when
+        // pyrepl.ts is the active tool (Python session). Tracked in TYPESAFE_WIRING.md.
+        return JSON.stringify({ noul: 0, reason: "lua-mode-no-python-kernel" });
+      } } },
+      );
       const dispatch = await dispatchSubtasks(
         subtasksState.subtasks,
         sharedStatePath,
         syntheticRunner,
-        { signal },
+        dispatchOptions,
       );
       dispatchSummaries = dispatch.subagentResults.map(
         (r) => r.result.summary ?? r.result.error ?? "(no summary)",
@@ -337,7 +355,7 @@ export const luareplTool = {
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua", recallLocale())),
+      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua", recallLocale(), undefined /* Lua mode: Jev hooks dormant */)),
 
     });
     if (!result.ok) {

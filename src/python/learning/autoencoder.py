@@ -33,7 +33,7 @@ class AutoEncoder:
 
     def __init__(self, in_dim: int, latent_dim: int, hidden_dim: int = None, seed: int = None,
                  epochs: int = 40, lr: float = 0.05, batch: int = 32, activation: str = "tanh",
-                 momentum: float = 0.9, denoise: float = 0.2):
+                 momentum: float = 0.9, denoise: float = 0.0):
         self.in_dim = int(in_dim)
         self.latent_dim = int(latent_dim)
         self.hidden_dim = int(hidden_dim or max(8, min(256, self.in_dim // 8 or 8)))
@@ -43,8 +43,12 @@ class AutoEncoder:
         self.batch = max(1, int(batch))
         self.activation = activation if activation in ("tanh", "linear") else "tanh"
         self.momentum = float(momentum)
-        # Denoising factor: a fraction of input dims is masked during training so the latent
-        # must encode IDENTITY (which pattern this is) instead of the per-dimension mean.
+        # Denoising factor (OFF by default): masking a fraction of input dims turns the
+        # objective into "inpaint the missing dimensions", which is a DIFFERENT task where the
+        # nonlinearity buys nothing — measured on the RF-560 helix, the denoising default made
+        # the MLP reconstruct WORSE than its own linear baseline (0.00536 vs 0.00469) while the
+        # plain objective wins by an order of magnitude (0.00038 vs 0.00451). Callers that
+        # explicitly want a denoising AE still pass denoise=0.2.
         self.denoise = max(0.0, min(0.9, float(denoise)))
         # A linear AE has no saturating activation, so the same lr diverges (measured: MSE 1e7).
         self.lr_effective = self.lr * (0.1 if self.activation == "linear" else 1.0)
