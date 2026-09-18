@@ -29,7 +29,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "test": "vitest run",
-    "test:py": "set -u; FAIL=0; while IFS= read -r f; do if ! python3 \"$f\"; then echo \"FAIL: $f\" >&2; FAIL=1; fi; done < <({ find tests/unit/python -name \"*.test.py\" -type f; find tests/unit -maxdepth 1 -name \"python*.test.py\" -type f; } | sort -u); [ \"${FAIL:-0}\" = 0 ] || exit 1",
+    "test:py": "set -u; TMP=$(mktemp -d); { find tests/unit/python -name '*.test.py' -type f; find tests/unit -maxdepth 1 -name 'python*.test.py' -type f; } | sort -u | xargs -P 8 -I{} sh -c 'python3 \"$1\" >\"$2/$(echo \"$1\" | tr / _).log\" 2>&1 || echo \"FAIL: $1\" >>\"$2/FAILED\"' _ {} \"$TMP\"; FAIL=0; if [ -f \"$TMP/FAILED\" ]; then cat \"$TMP/FAILED\" >&2; FAIL=1; fi; rm -rf \"$TMP\"; [ \"$FAIL\" = 0 ] || exit 1",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",

@@ -17,6 +17,7 @@ import type {
   RestoreOpts,
   SpawnCtx,
 } from "./backend.js";
+import { withLibhubOverlay } from "./libhub-autoinstall.js";
 import {
   buildCmdExecute,
   buildCmdKillKernel,
@@ -30,7 +31,10 @@ export interface PythonProbeResult {
   mode: "override" | "uv" | "system" | "fake";
 }
 
-/** RF-79: candidate versions in descending priority (plan §3.8). */
+/** RF-79: candidate versions in descending priority (plan §3.8).
+ *  RF-1014: an interpreter may lead the provisioning target set to contain an ABI-unsupported
+ *  member (e.g. `tensorflow` has no cp314 wheel). That member stays in `target_set()` (RF-801) but
+ *  MUST NOT block the persistence overlay: RF-806's arming gate counts only ABI-eligible targets. */
 const PY_VERSIONS = ["3.14", "3.13", "3.12", "3.11"];
 
 const IMPORT_PROBE =
@@ -123,10 +127,18 @@ async function defaultProbe(opts: {
   // missing managed pythons fast (hermetic CI) — installed ones still work.
   if (commandExists("uv")) {
     const req = requirementsTxt();
+    // RF-807: the verified overlay is what makes provisioning DEFINITIVE — every boot re-materialises
+    // the libraries from the uv cache. A broken/absent overlay must degrade to the base requirements
+    // instead of blocking the REPL, so each version is probed with the overlay first, then without it.
+    const projectRoot = opts.projectRoot ?? process.cwd();
     for (const ver of PY_VERSIONS) {
-      const args = ["run", "--no-project", "--python", ver, "--with-requirements", req, "python"];
-      const probe = await runProbe("uv", [...args, "-c", IMPORT_PROBE], 60_000);
-      if (probe) return { bin: "uv", version: probe.py, args, mode: "uv" };
+      const base = ["run", "--no-project", "--python", ver, "--with-requirements", req, "python"];
+      const withOverlay = withLibhubOverlay(base, projectRoot);
+      const attempts = withOverlay.length === base.length ? [base] : [withOverlay, base];
+      for (const args of attempts) {
+        const probe = await runProbe("uv", [...args, "-c", IMPORT_PROBE], 60_000);
+        if (probe) return { bin: "uv", version: probe.py, args, mode: "uv" };
+      }
     }
   }
   const sysProbe = await runProbe("python3", ["-c", IMPORT_PROBE]);
@@ -194,6 +206,7 @@ export class PythonBackend implements InterpreterBackend {
       "    global AGENT_STATE",
       "    AGENT_STATE = _pyrepl_state.restore_state(path, json_path, json_wins)",
       "    return None",
+      "",
       "",
     ].join("\n");
   }

@@ -9,6 +9,7 @@
 // (RF-100..RF-122, RF-140, RF-184..RF-187).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { t } from "./i18n/index.js";
 import {
   activateBuiltins,
   deactivateBuiltins,
@@ -55,6 +56,8 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-99: the single registered tool — see ./tools/polyrepl.ts.
   pi.registerTool(polyreplTool);
 
+
+
   // RF-12: per-turn guard + initial state on the session
   setBuiltinGuard(() => deactivateBuiltins(pi));
   pi.on("session_start", async () => {
@@ -99,4 +102,5 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
 
   // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off
   registerPolyreplCommand(pi);
+
 }

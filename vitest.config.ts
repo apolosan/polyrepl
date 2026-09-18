@@ -19,9 +19,18 @@ export default defineConfig({
     slowTestThreshold: 30_000,
     slowTestTimeout: 120_000,
     hookTimeout: 120_000,
+    // RNF-806: the extension kicks automatic provisioning on session_start. The test process must be
+    // hermetic, so the gate is closed here; the wiring tests inject their own env explicitly.
+    env: { PYREPL_LIBHUB_AUTOINSTALL: "0" },
     // RNF-08: load the locale-isolation setup file in EVERY test process so
     // the in-memory locale cache is reset + forced to en-us per test,
     // independent of the persisted `.agent/polyrepl-state.json` value.
+    // RF-QA-11: two suites assert on the ABSENCE of stray python3 processes --
+    // tests/unit/repl-dispose.test.ts (python3 PID must not leak) and
+    // tests/integration/pyrepl.test.ts (spawns a REAL Jupyter kernel). Both fail when any
+    // other test holds a python3 process in the same wall-clock window, so files run
+    // serially: correctness over wall-clock for a process-sensitive gate.
+    fileParallelism: false,
     setupFiles: ["./tests/setup/reset-i18n.ts"],
   },
 });

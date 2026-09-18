@@ -9,6 +9,7 @@ export const enUs: Record<string, string> = {
   "menu.statusHeading": "Status",
   "menu.status.activeRepl": "Active REPL backend",
   "menu.status.tool": "polyrepl tool",
+  "menu.status.learning": "Unsupervised learner",
   "menu.status.builtins": "Built-in tools active",
   "menu.status.extensions": "Other-extension tools active",
   "menu.status.locale": "UI locale",
@@ -27,6 +28,16 @@ export const enUs: Record<string, string> = {
   "menu.cmd.language.detail": "List available UI locales, or switch to <id> (pt-br | en-us).",
   "menu.cmd.toolOnOff": "on | off | activate | deactivate",
   "menu.cmd.toolOnOff.detail": "Toggle the polyrepl tool itself in/out of the active set (L3 lockout guard keeps builtins/extensions available).",
+  "menu.cmd.learning": "learning on|off|activate|deactivate",
+  "menu.cmd.learning.detail": "Toggle the unsupervised learner (telemetry + pattern capture + consolidation). ON by default; persists in .agent/polyrepl-state.json and takes effect on the very next polyrepl invocation. Patterns only emerge after the 20-turn / multi-session floor.",
+  "menu.cmd.libraries": "libraries install|status",
+  "menu.cmd.libraries.detail": "Provision the libraries of docs/LIBRARIES_REPORT.md into the REPL interpreter. `install` runs SYNCHRONOUSLY (you wait for it) and is re-runnable; `status` shows what is recorded without installing anything.",
+  "libraries.usage": "Usage: /polyrepl libraries install|status",
+  "libraries.install.done": "Libraries install finished — installed: {installed}; already present: {present}; failed: {failed}.",
+  "libraries.install.blocked": "Libraries install is disabled by the environment policy",
+  "libraries.status.header": "Library provisioning status:",
+  "libraries.status.ready": "boot-overlay",
+  "libraries.auto.installed": "polyrepl: the libraries of docs/LIBRARIES_REPORT.md were installed for this project (first run after install).",
 
   // Envelope section labels (RF-330-b / RF-348) — localized at RENDER time.
   // The parser uses canonical English (`section.label`); the rendered `## [LABEL]`
@@ -77,7 +88,7 @@ export const enUs: Record<string, string> = {
   "tool.inactive": "polyrepl tool: INACTIVE (removed from active set; L3 guard will auto-activate builtins+extensions in before_agent_start). {total} tools active.",
 
   // Command description (RF-324) — static at registration time; locale-reactive via getter on the wrapper object.
-  "cmd.description": "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends. Subcommands: '/polyrepl builtin|extension|lua|python|language activate|on|deactivate|off [locale]'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off).",
+  "cmd.description": "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends. Subcommands: '/polyrepl builtin|extension|lua|python|language|learning activate|on|deactivate|off [locale]'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off). The unsupervised learner (telemetry + pattern capture + consolidation) is ON by default and toggled via '/polyrepl learning on|off'.",
 
   // Tool description (RF-325) — locale-reactive getter on polyreplTool.
   "tool.description": "Polyglot REPL execution: pass `code` and (optionally) `timeout_ms`. The tool routes to the backend selected by the persisted hint (set by `/polyrepl lua on` or `/polyrepl python on`); the fallback when no hint exists is Python. Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools. Prefer the bundled helpers over raw stdlib — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — they return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>'). MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no agent round-trip. AGENT_STATE persists across turns inside the kernel; print only what you need to see.",
@@ -88,6 +99,7 @@ export const enUs: Record<string, string> = {
   "tool.guideline.5": "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
   "tool.guideline.6": "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
   "tool.guideline.7": "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL ('python') is the no-hint fallback (RF-140). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision); legacy callers passing 'language' are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
+  "tool.guideline.8": "Library orientation — use polyrepl with the right library: numpy=arrays, scipy=algorithms, pandas=tables, scikit-learn=classical ML, torch=deep learning, tensorflow/keras=DL+serving, sympy=symbolic, numba=JIT, langgraph=agent graphs, matplotlib=figures. Before choosing, call helpers.libs.route('<task>') and read helpers.libs.guide('<name>'); the full reference is docs/LIBRARIES_REPORT.md. For tabular work prefer the helper packs (helpers.df, helpers.duck, helpers.stats) over raw library calls.",
 
   // Helpers preamble (RF-344)
   "helpers.preamble.python.intro": "Prefer helpers over raw Python stdlib -- they save tokens, enforce safety guards, and catch errors early.",

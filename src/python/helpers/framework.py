@@ -170,6 +170,9 @@ for _pack, _names, _attrs in (
     ("shell", ("cmd", "run", "run_batch", "sh_command", "sh_ls", "sh_git"), None),
     # RF-507 (R2): the curated library layer as a first-class helper pack.
     ("libhub_pack", ("catalog", "describe", "ensure", "get", "list_tier", "policy", "status"), "libhub"),
+    # RF-911..RF-913: the library ORIENTATION pack -- roles/guide/available/route. Registered under
+    # the public name `libs` so the agent can ask `helpers.libs.route("<task>")` in any turn.
+    ("libs", ("roles", "guide", "available", "route", "report_path"), "libs"),
     # R3: unsupervised-learning facade (status/report/purge are read-only or explicit).
     ("learn", ("ensure", "telemetry_path", "embed", "status", "report", "purge", "consolidate", "min_pattern_samples"), None),
     # R5: generated-skill registry (explicit call only; never auto-executes).

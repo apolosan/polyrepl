@@ -7,6 +7,7 @@
 //   - lua        activate|on | deactivate|off     (REPL mode switch — auto-exclusive with python)
 //   - python     activate|on | deactivate|off     (REPL mode switch — auto-exclusive with lua)
 //   - language   [<id>]                           (list or switch UI locale — RF-322/323)
+//   - libraries  install|status                   (synchronous provisioning — RF-902/RF-903)
 //   - on|off|activate|deactivate                  (the polyrepl TOOL itself — RF-189)
 //
 // RF-324/RF-330: every user-facing string is routed through t() (the i18n
@@ -16,6 +17,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from "../i18n/index.js";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
+import { handleLibrariesSubcommand } from "../repl/libhub-autoinstall.js";
+import {
+  applyEvent,
+  createProgress,
+  formatStatusBar,
+  shouldRedraw,
+} from "../repl/install-progress.js";
 import {
   handleReplSubcommand,
   handleToolActivationSubcommand,
@@ -162,6 +170,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     `### ${t("menu.statusHeading")}`,
     `  ${t("menu.status.activeRepl")}: ${replLang}`,
     `  ${t("menu.status.tool")}: ${polyreplActive ? t("menu.status.yes") : t("menu.status.no")}`,
+    `  ${t("menu.status.learning")}: ${recallLearningActive() ? t("menu.status.yes") : t("menu.status.no")}`,
     `  ${t("menu.status.builtins")}: ${builtinActiveCount}`,
     `  ${t("menu.status.extensions")}: ${otherActiveCount}`,
     `  ${t("menu.status.locale")}: ${uiLocale}`,
@@ -172,6 +181,8 @@ export function buildMenu(api: BuiltinToggleApi): string {
     `  /polyrepl ${t("menu.cmd.lua")}        — ${t("menu.cmd.lua.detail")}`,
     `  /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
     `  /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
+    `  /polyrepl ${t("menu.cmd.learning")}   — ${t("menu.cmd.learning.detail")}`,
+    `  /polyrepl ${t("menu.cmd.libraries")}  — ${t("menu.cmd.libraries.detail")}`,
     `  /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
     "",
     t("usage.root"),
@@ -196,6 +207,37 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-630: `/polyrepl learning on|off` - the unsupervised learner toggle. ON by default;
       // the choice is persisted in .agent/polyrepl-state.json and applies to the VERY NEXT
       // polyrepl invocation (the file is the single source of truth - no cache, RF-631).
+      // RF-902/RF-903: `/polyrepl libraries install|status` — synchronous provisioning. `install`
+      // BLOCKS until the child returns (the user waits, by design); `status` is read-only.
+      if ((parts[0] ?? "").toLowerCase() === "libraries") {
+        const root = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        const uiCtx = ctx as { ui?: { setStatus?(key: string, text?: string): void } } | undefined;
+        const statusKey = "polyrepl-libraries";
+        const startedAt = Date.now();
+        let state = createProgress(startedAt);
+        let lastDraw: number | undefined;
+        // RF-1009/RNF-1004: one throttled footer line per progress event (the child streams NDJSON).
+        const onEvent = (event: Record<string, unknown>): void => {
+          const now = Date.now();
+          state = applyEvent(state, event as never, now);
+          if (shouldRedraw(lastDraw, now)) {
+            lastDraw = now;
+            uiCtx?.ui?.setStatus?.(statusKey, formatStatusBar(state, now));
+          }
+        };
+        try {
+          const out = await handleLibrariesSubcommand(parts.slice(1), {
+            projectRoot: root,
+            onEvent: (parts[1] ?? "").toLowerCase() === "install" ? onEvent : undefined,
+          });
+          uiCtx?.ui?.setStatus?.(statusKey, undefined);
+          notify(out.message, "info");
+        } catch {
+          uiCtx?.ui?.setStatus?.(statusKey, undefined);
+          notify(t("libraries.usage"), "info");
+        }
+        return;
+      }
       const learningCmd = parseLearningToggle(args ?? "");
       if (learningCmd.kind === "learning") {
         const learningRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();

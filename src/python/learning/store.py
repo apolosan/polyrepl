@@ -9,6 +9,7 @@ import array
 import json
 import os
 import sqlite3
+import time
 import zlib
 
 from . import config, telemetry
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS clusters (id INTEGER PRIMARY KEY AUTOINCREMENT, run_i
 CREATE TABLE IF NOT EXISTS skills (slug TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL, docstring TEXT NOT NULL, created_at TEXT, promoted INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, started_at TEXT, finished_at TEXT, n_points INTEGER, k_found INTEGER, status TEXT, params TEXT);
 CREATE TABLE IF NOT EXISTS cluster_members (run_id INTEGER, cluster_id INTEGER, turn_id INTEGER, PRIMARY KEY (run_id, cluster_id, turn_id));
+CREATE TABLE IF NOT EXISTS models (name TEXT PRIMARY KEY, zlib BLOB NOT NULL, created_at TEXT);
 """
 
 
@@ -37,6 +39,13 @@ class Store:
         self.jsonl_path = config.jsonl_path(project_root)
         first = not os.path.exists(self.db_path)
         self.conn = sqlite3.connect(self.db_path)
+        # RNF-570: this store is a DERIVED cache -- every row can be recomputed from the JSONL
+        # source of truth -- so it must not pay one full-durability fsync per commit. Measured on a
+        # slow-sync host: raw fsync ~158 ms and `synchronous=FULL` ~452 ms/commit, which turned a
+        # 72-turn consolidation into minutes of pure I/O wait. WAL + NORMAL stays crash-safe for the
+        # application (only an OS/power loss can drop the last transactions) at ~0 ms/commit.
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
         self._migrate()
@@ -111,6 +120,25 @@ class Store:
         self.conn.execute("INSERT OR REPLACE INTO vectors (turn_id, dim, vec, norm) VALUES (?,?,?,?)",
                           (int(turn_id), len(vec), packed, norm))
         self.conn.commit()
+
+    def put_vectors(self, items) -> int:
+        """Persist a whole set of vectors in ONE transaction (RNF-570).
+
+        `put_vector` commits per row, so a consolidation pass over N pending turns paid N durable
+        commits -- N fsyncs. On a host where fsync is slow (containers, overlayfs) that turned a
+        72-turn corpus into minutes of pure I/O wait. This batches the set into a single commit.
+        """
+        rows = []
+        for turn_id, vec in items:
+            xs = [float(x) for x in vec]
+            rows.append((int(turn_id), len(xs), array.array("f", xs).tobytes(),
+                         sum(x * x for x in xs) ** 0.5))
+        if not rows:
+            return 0
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO vectors (turn_id, dim, vec, norm) VALUES (?,?,?,?)", rows)
+        self.conn.commit()
+        return len(rows)
 
     def get_vector(self, turn_id: int) -> list:
         row = self.conn.execute("SELECT vec FROM vectors WHERE turn_id = ?", (int(turn_id),)).fetchone()
@@ -220,6 +248,25 @@ class Store:
     def set_meta(self, key: str, value) -> None:
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", (key, str(value)))
         self.conn.commit()
+
+    # ---- fitted models (RF-573) -------------------------------------------
+    def put_model(self, name: str, payload) -> str:
+        """Persist a FITTED model (zlib+JSON), so later passes reuse it instead of retraining."""
+        blob = zlib.compress(json.dumps(payload, sort_keys=True).encode("utf-8"), 6)
+        self.conn.execute("INSERT OR REPLACE INTO models (name, zlib, created_at) VALUES (?,?,?)",
+                          (str(name), blob, time.strftime("%Y-%m-%dT%H:%M:%S")))
+        self.conn.commit()
+        return str(name)
+
+    def get_model(self, name: str):
+        """The stored payload, or None when absent/corrupt -- never raises."""
+        row = self.conn.execute("SELECT zlib FROM models WHERE name = ?", (str(name),)).fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(zlib.decompress(bytes(row[0])).decode("utf-8"))
+        except Exception:  # noqa: BLE001 - a corrupt row must degrade, not break consolidation
+            return None
 
     def get_meta(self, key: str, default=None):
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()

@@ -10,6 +10,7 @@ export const ptBr: Record<string, string> = {
   "menu.statusHeading": "Estado",
   "menu.status.activeRepl": "Backend REPL ativo",
   "menu.status.tool": "ferramenta polyrepl",
+  "menu.status.learning": "Aprendizado não-supervisionado",
   "menu.status.builtins": "Ferramentas nativas ativas",
   "menu.status.extensions": "Ferramentas de outras extensões ativas",
   "menu.status.locale": "Idioma da interface",
@@ -28,6 +29,16 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.language.detail": "Listar idiomas disponíveis da interface ou mudar para <id> (pt-br | en-us).",
   "menu.cmd.toolOnOff": "on | off | ativar | desativar",
   "menu.cmd.toolOnOff.detail": "Ativar ou desativar a ferramenta polyrepl no conjunto ativo (a guarda L3 mantém nativos/extensões disponíveis).",
+  "menu.cmd.learning": "learning on|off|ativar|desativar",
+  "menu.cmd.learning.detail": "Liga/desliga o aprendizado não-supervisionado (telemetria + captura de padrões + consolidação). ATIVADO por padrão; persiste em .agent/polyrepl-state.json e tem efeito na próxima invocação do polyrepl. Padrões só emergem após o piso de 20 turnos / múltiplas sessões.",
+  "menu.cmd.libraries": "libraries install|status",
+  "menu.cmd.libraries.detail": "Provisiona as bibliotecas de docs/LIBRARIES_REPORT.md no interpretador do REPL. `install` roda de forma SINCRONA (você aguarda) e pode ser repetido; `status` mostra o que está registrado sem instalar nada.",
+  "libraries.usage": "Uso: /polyrepl libraries install|status",
+  "libraries.install.done": "Instalação concluída — instaladas: {installed}; já presentes: {present}; falhas: {failed}.",
+  "libraries.install.blocked": "A instalação de bibliotecas está desabilitada pela política do ambiente",
+  "libraries.status.header": "Status do provisionamento de bibliotecas:",
+  "libraries.status.ready": "overlay-de-boot",
+  "libraries.auto.installed": "polyrepl: as bibliotecas de docs/LIBRARIES_REPORT.md foram instaladas para este projeto (primeira execução após a instalação).",
 
   // Rótulos das seções do envelope (RF-330-b / RF-348) — localizados no
   // momento da renderização. O parser usa a forma canônica em inglês
@@ -79,7 +90,7 @@ export const ptBr: Record<string, string> = {
   "tool.inactive": "polyrepl tool: INATIVA (removida do conjunto ativo; a guarda L3 reativará nativos+extensões no before_agent_start). {total} ferramentas ativas.",
 
   // Command description (RF-324)
-  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro).",
+  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language|learning ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro). O aprendizado não-supervisionado (telemetria + captura de padrões + consolidação) está ATIVADO por padrão e é alternado via '/polyrepl learning on|off'.",
 
   // Tool description (RF-325)
   "tool.description": "Execução REPL poliglota: passe `code` e (opcionalmente) `timeout_ms`. A ferramenta roteia para o backend selecionado pela dica persistida (definida por `/polyrepl lua on` ou `/polyrepl python on`); quando não há dica, o fallback é Python. Use polyrepl para TODA ação no sistema (ler/gravar/editar/pesquisar arquivos, execução, build, testes) — substitui ferramentas granulares E as antigas ferramentas luarepl/pyrepl. Prefira os helpers embutidos à stdlib pura — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, mcp.call, state.get/set — retornam (valor, erro), nunca lançam exceção. Descubra ANTES de programar: helpers.list(), helpers.help('<nome>'), helpers.search('<palavra>'). Ferramentas MCP são invocadas diretamente via helpers.mcp.call('<servidor>', '<ferramenta>', args) — sem ida e volta pelo agente. AGENT_STATE persiste entre turnos dentro do kernel; imprima apenas o necessário.",
@@ -90,6 +101,7 @@ export const ptBr: Record<string, string> = {
   "tool.guideline.5": "Ferramentas MCP são invocadas diretamente via helpers.mcp.call('<servidor>', '<ferramenta>', args) — sem ida e volta pelo polyrepl.",
   "tool.guideline.6": "polyrepl timeout_ms é parametrizável: mínimo 100 ms, padrão 120000 ms (2 min), máximo 1800000 ms (30 min). Aumente quando o script for mais longo que o padrão (ex.: npm install, cargo build, pipelines de várias etapas).",
   "tool.guideline.7": "polyrepl roteia por ESTADO: a dica persistida em `.agent/polyrepl-state.json` (definida APENAS por `/polyrepl <lang> on|off`) é a ÚNICA fonte da verdade. DEFAULT_REPL ('python') é o fallback quando não há dica (RF-140). O parâmetro `language` por chamada foi REMOVIDO do schema (revisão estrita RF-184); chamadores legados que passem `language` são silenciosamente ignorados — agentes e sub-agentes NÃO devem executar Lua quando a dica é Python, e NÃO devem executar Python quando a dica é Lua. Não há detecção por conteúdo: enviar sintaxe Lua para um REPL Python é um erro do agente, e o kernel Python retorna erro de sintaxe.",
+  "tool.guideline.8": "Orientação de bibliotecas — use o polyrepl com a biblioteca certa: numpy=arrays, scipy=algoritmos, pandas=tabelas, scikit-learn=ML clássico, torch=deep learning, tensorflow/keras=DL+serving, sympy=simbólico, numba=JIT, langgraph=grafos de agente, matplotlib=figuras. Antes de escolher, chame helpers.libs.route('<tarefa>') e leia helpers.libs.guide('<nome>'); a referência completa é docs/LIBRARIES_REPORT.md. Para dados tabulares prefira os helper packs (helpers.df, helpers.duck, helpers.stats) a chamadas diretas.",
 
   // Helpers preamble (RF-344)
   "helpers.preamble.python.intro": "Prefira os ajudantes (helpers) à stdlib pura do Python -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",

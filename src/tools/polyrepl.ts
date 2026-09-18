@@ -278,6 +278,7 @@ export const polyreplTool = {
       t("tool.guideline.5"),
       t("tool.guideline.6"),
       t("tool.guideline.7"),
+      t("tool.guideline.8"),
     ];
   },
   parameters: Type.Object({

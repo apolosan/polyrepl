@@ -146,13 +146,29 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
             epochs=int(cfg.get("ae_epochs", 20)), hidden_dim=int(cfg.get("ae_hidden_dim", 128)),
             max_fit_samples=int(cfg.get("ae_max_fit_samples", 1024)))
 
+        # RF-573: an auto-encoder is trained ONCE and afterwards only used for INFERENCE. Rebuilding
+        # and refitting it on every pass was expensive AND wrong -- vectors written by different passes
+        # then live in different latent spaces, so knn/centroid comparisons stop being meaningful.
+        ae_fitted = False
+        try:
+            cached = store.get_model("ae")
+            if cached and cached.get("signature") == ae_reducer.signature():
+                ae_reducer = RD.AutoEncoderReducer.from_payload(cached)
+                ae_fitted = True
+        except Exception:  # noqa: BLE001 - a bad cache must fall back to training, never abort
+            ae_fitted = False
+
         if pending:
-            train_rows = store.all_turns()[-ae_reducer.max_fit_samples:]
-            ae_reducer.fit(_fingerprints(train_rows))
-            for row in pending:
-                latent = ae_reducer.transform([EB.embed(_turn_record(row))])[0]
-                store.put_vector(int(row[0]), latent)
-            store.set_meta("ae_trained_at", now or time.strftime("%Y-%m-%dT%H:%M:%S"))
+            if not ae_fitted:
+                train_rows = store.all_turns()[-ae_reducer.max_fit_samples:]
+                ae_reducer.fit(_fingerprints(train_rows))
+                store.put_model("ae", ae_reducer.to_payload())
+                store.set_meta("ae_trained_at", now or time.strftime("%Y-%m-%dT%H:%M:%S"))
+            # RNF-570: build the batch and persist it in ONE transaction. Calling put_vector() per
+            # pending turn cost one fsync each, which hung the suite on slow-sync hosts.
+            batch = [(int(row[0]), ae_reducer.transform([EB.embed(_turn_record(row))])[0])
+                     for row in pending]
+            store.put_vectors(batch)
             store.set_meta("last_processed_turn", int(pending[-1][0]))
         else:
             latent_dim = int(cfg.get("latent_dim", 48))
