@@ -24,6 +24,9 @@ import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.
 // off and the existing behavior is preserved verbatim).
 import { reflectionGate, type GateEvidence, type GateCtx } from "./reflection_jev_gate.js";
 import { reflectionEscalate, type EscalationEvidence } from "./reflection_jev_escalate.js";
+// RF-typesafeai-toggle-reflect: when /polyrepl typesafeai on, the [REFLECTION]
+// section emits ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev.
+import { isTypesafeaiEnabled } from "../tools/typesafeai-toggle.js";
 
 export interface ReflectionInput {
   /** The Lua script that was executed. */
@@ -57,6 +60,8 @@ export interface ReflectionResult {
   analysis: string;
   /** True when the analysis body came from a sub-LLM call. */
   llmUsed: boolean;
+  /** RF-typesafeai-toggle-reflect: true when generated EXCLUSIVELY by Jev (no commentary). */
+  jevOnly?: boolean;
 }
 /** Injected sub-LLM call (Strategy seam; the per-turn rlm.llmQuery in production). */
 export type ReflectionLlmQuery = (prompt: string) => Promise<string>;
@@ -153,6 +158,22 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python",
     ...buildMarkerDirective(uiLocale),
   ].join("\n");
 }
+/**
+ * RF-typesafeai-toggle-reflect: continuous score in [0, 3], or null when Jev unavailable.
+ */
+export interface JevScoreResult {
+  score: number | null;
+  /** Reason string when score is null. */
+  reason?: string;
+}
+
+/**
+ * RF-typesafeai-toggle-reflect: provider injected into generateReflection for the Jev-only path.
+ */
+export interface JevScoreDeps {
+  scoreReflection: (inp: ReflectionInput) => Promise<JevScoreResult>;
+}
+
 export async function generateReflection(
   inp: ReflectionInput,
   llmQuery?: ReflectionLlmQuery,
@@ -163,9 +184,18 @@ export async function generateReflection(
   /** B.3/B.5 (Plan §6 Passo 2.1/2.2): PYREPL kernel for the optional Jev gate +
    *  escalation. When undefined, the hook is skipped (default-off). */
   kernel?: GateCtx["kernel"],
+  /** RF-typesafeai-toggle-reflect: Jev provider for the score-only path. When the
+   *  typesafeai toggle is ON AND this provider is supplied, the reflection emits
+   *  ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev. */
+  jevDeps?: JevScoreDeps,
 ): Promise<ReflectionResult> {
   const scriptLabel = language === "python" ? "python script" : "lua script";
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
+  // RF-typesafeai-toggle-reflect: when /polyrepl typesafeai on, emit ONLY the
+  // [reinforcement] score via Jev (no action: line, no analysis: commentary).
+  if (isTypesafeaiEnabled()) {
+    return await generateReflectionJevOnly(inp, jevDeps);
+  }
   // B.3: optional Jev gate. Default-off (kernel=undefined) preserves the existing
   // "always reflect" path. When POLYREPL_JEV_REFLECTION=1 and the kernel is provided,
   // a hard failure keeps the gate open (never skip reflection on a failed turn),
@@ -224,11 +254,10 @@ export async function generateReflection(
     // RF-IO-15: normalize with the active UI locale so localized markers
     // ([o que], [reforco], ...) resolve to their canonical axis.
     const normalized = normalizeReflectionAnalysis(raw, uiLocale);
-    const analysis =
-      normalized.length <= ANALYSIS_CAP
-        ? normalized
-        : normalized.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]";
-    return { ok: inp.ok, actionSummary, analysis, llmUsed: true };
+    // RF-160 defensive clamp: ensure the sub-LLM score is within [-10, +10]
+    // regardless of any prompt drift (LLM compliance is best-effort).
+    const analysis = clampReinforcementScore(normalized);
+    return { ok: inp.ok, actionSummary, analysis: analysis.length <= ANALYSIS_CAP ? analysis : analysis.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]", llmUsed: true };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     return {
@@ -239,6 +268,78 @@ export async function generateReflection(
     };
   }
 }
+/**
+ * RF-typesafeai-toggle-reflect: Jev-only path. Emits ONLY the [reinforcement]
+ * [score:+N] line (or a degradation notice). EXCLUSIVELY by Jev — never
+ * falls through to the sub-LLM. Fail-closed when no provider is supplied.
+ */
+async function generateReflectionJevOnly(
+  inp: ReflectionInput,
+  jevDeps?: JevScoreDeps,
+): Promise<ReflectionResult> {
+  if (!jevDeps) {
+    // Toggle ON but no provider — fail-closed to a degradation notice.
+    return {
+      ok: inp.ok,
+      actionSummary: `[reinforcement] (Jev provider not configured)`,
+      analysis: "",
+      llmUsed: false,
+      jevOnly: true,
+    };
+  }
+  try {
+    const result = await jevDeps.scoreReflection(inp);
+    if (result.score === null) {
+      return {
+        ok: inp.ok,
+        actionSummary: `[reinforcement] (Jev unavailable: ${result.reason ?? "unknown"})`,
+        analysis: "",
+        llmUsed: false,
+        jevOnly: true,
+      };
+    }
+    // RF-160: map continuous [0, 3] -> integer reinforcement band in [-10, +10].
+    const raw = (result.score / 3) * 20 - 10;
+    const clamped = Math.max(-10, Math.min(10, Math.round(raw)));
+    const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;  // +0 included for canonical RF-160 format
+    return {
+      ok: inp.ok,
+      actionSummary: `[reinforcement] [score:${signed}]`,
+      analysis: "",
+      llmUsed: false,
+      jevOnly: true,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: inp.ok,
+      actionSummary: `[reinforcement] (Jev error: ${msg})`,
+      analysis: "",
+      llmUsed: false,
+      jevOnly: true,
+    };
+  }
+}
+
+/**
+ * RF-160: clamp any [score:+N] / [score:-N] markers in the normalized analysis
+ * text to the canonical [-10, +10] range. Defensive against sub-LLM drift.
+ * Idempotent: safe to apply multiple times.
+ */
+function clampReinforcementScore(text: string): string {
+  return text.replace(/\[score:([+-]?\d+)\]/g, (_match, numStr: string) => {
+    const n = parseInt(numStr, 10);
+    if (Number.isNaN(n)) return _match;
+    const clamped = Math.max(-10, Math.min(10, n));
+    const sign = clamped >= 0 ? "+" : "";
+    return `[score:${sign}${clamped}]`;
+  });
+}
+
 export function formatReflection(result: ReflectionResult): string {
+  // RF-typesafeai-toggle-reflect: Jev-only results emit ONLY the score line.
+  if (result.jevOnly) {
+    return result.actionSummary;
+  }
   return `${result.actionSummary}\nanalysis:\n${result.analysis}`;
 }

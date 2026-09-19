@@ -291,9 +291,14 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         return;
       }
       // Plan Passo 0.0c (sub-task 3/3): typesafeai subdomain.
+      // Round 3: pass `ctx` so the api-key subcommand can use TS-side masked
+      // input via ctx.ui.onTerminalInput (TUI mode) — pi's TUI owns stdin
+      // and Python getpass cannot read user keystrokes when spawned with
+      // stdio:"inherit" under TUI. The legacy getpass path stays as a
+      // fallback for unit tests and non-TUI modes (ctx undefined / mode!==tui).
       if (parts[0] === "typesafeai") {
         try {
-          const r = handleTypesafeaiSubcommand(parts.slice(1));
+          const r = handleTypesafeaiSubcommand(parts.slice(1), ctx);
           notify(r.message ?? t("notice.generic"), r.ok ? "info" : "warning");
         } catch (e) {
           notify((e as Error).message, "warning");
