@@ -51,10 +51,26 @@ def _derived(n_turns: int) -> dict:
         "window_days": 30,
         "min_cluster": max(MIN_PATTERN_SAMPLES, -(-int(n * 0.005) // 1)),  # floor is NON-NEGOTIABLE
         "min_sessions": 3,
-        "similarity_min": 0.72,
+        # RF-SEPARATION: this is a FLOOR against degenerate clusters, NOT the promotion threshold.
+        # Measured: the same corpus scores 0.52-0.62 under the frozen artifact and 0.72+ under a
+        # corpus-fitted one, so an absolute value cannot discriminate — the scale-free
+        # `separation_min` below carries the decision.
+        "similarity_min": 0.35,
+        # RF-SEPARATION: the ABSOLUTE cohesion threshold is encoder-dependent (the same corpus scores
+        # 0.72 under one reducer and 0.52 under another), so candidacy also requires a SCALE-FREE
+        # margin: intra_sim must beat the similarity to the CLOSEST sibling cluster by this much.
+        "separation_min": 0.05,
         "stability_min": 0.6,
         # P-01 measured floor: a pure-Python X-Means run costs 30-60 s on the real corpus.
         "consolidation_timeout_ms": 60000,   # detached job: safety ceiling, never a turn budget
+        # RF-AUTO-PROMOTION (requirement R2): a behavior that PASSES every gate is promoted by the
+        # pipeline itself. Leaving it inert until a human remembers to call promote() is what made
+        # the learner produce artifacts nobody used. This is the kill switch, not a nudge.
+        "auto_promote": True,
+        # RF-AUTO-INVOCATION (requirement R3): a promoted behavior is USED when the context matches.
+        # The arm is `surface` unless the artifact declares itself executable AND proves equivalence
+        # (see learning/invoke.py) — executing today's echo-template would be a confident no-op.
+        "auto_invoke": True,
         "auto_consolidate": True,       # clustering runs on every turn, regardless of the agent
         "auto_min_interval_s": 300,     # cooldown for the detached background run
         "lock_ttl_s": 900,

@@ -73,12 +73,16 @@ class TestAutoEncoderTrainsOnce(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
-    # RF-573: a second pass with NEW pending turns must reuse the trained model, not retrain it.
-    def test_RF_573_second_pass_reuses_the_model_instead_of_retraining(self):
+    # RF-AE-OFFLINE (user requirement, 2026-09-19) + RF-573: NO pass trains. The auto-encoder is
+    # trained exactly ONCE, offline, and its weights SHIP with the project; consolidate() only ever
+    # loads the artifact for inference. (This supersedes the previous runtime-cache design, which
+    # trained on the first pass and persisted the payload into the store.)
+    def test_RF_573_no_pass_ever_trains_the_autoencoder(self):
         with _FitCounter() as c1:
             first = CO.consolidate(self.root)
         self.assertEqual(first["status"], "ok", first)
-        self.assertEqual(c1.n, 1, "the first pass must train exactly once")
+        self.assertEqual(first["ae"], "artifact", "the shipped artifact must be the model source")
+        self.assertEqual(c1.n, 0, "the shipped artifact must be used, never trained")
 
         for i in range(24, 36):             # 12 genuinely NEW turns -> pending on the 2nd pass
             T.append(self.jsonl, row(i, "df" if i % 2 == 0 else "sh",
@@ -89,24 +93,24 @@ class TestAutoEncoderTrainsOnce(unittest.TestCase):
             second = CO.consolidate(self.root)
         self.assertEqual(second["status"], "ok", second)
         self.assertGreater(second["embedded_this_run"], 0, "the new turns must still be embedded")
-        self.assertEqual(c2.n, 0, "inference-only pass must NOT retrain the auto-encoder")
+        self.assertEqual(c2.n, 0, "inference-only pass must NOT train the auto-encoder either")
 
-    # RF-573 (correctness): both passes must land in the SAME latent space.
+    # RF-573 (correctness): both passes must land in the SAME latent space — guaranteed by the
+    # frozen artifact, which is byte-identical on every run.
     def test_RF_573_latents_stay_in_one_space_across_passes(self):
-        CO.consolidate(self.root)
-        st = S.Store(self.root)
-        probe = RD.AutoEncoderReducer.from_payload(st.get_model("ae"))
-        self.assertIsNotNone(probe, "the fitted model must be persisted for reuse")
+        from learning import train as TR
+        probe = TR.load_artifact()
+        self.assertIsNotNone(probe, "the shipped artifact must be loadable for inference")
         before = probe.transform([AE_embed(row(0, "df", "polars", "read"))])
 
+        CO.consolidate(self.root)
         for i in range(24, 36):
             T.append(self.jsonl, row(i, "df" if i % 2 == 0 else "sh",
                                      "polars" if i % 2 == 0 else "subprocess",
                                      "read" if i % 2 == 0 else "run"))
         CO.consolidate(self.root)
 
-        st2 = S.Store(self.root)
-        after_model = RD.AutoEncoderReducer.from_payload(st2.get_model("ae"))
+        after_model = TR.load_artifact()
         after = after_model.transform([AE_embed(row(0, "df", "polars", "read"))])
         self.assertEqual(len(before[0]), len(after[0]))
         for a, b in zip(before[0], after[0]):
@@ -125,32 +129,34 @@ class TestAutoEncoderTrainsOnce(unittest.TestCase):
         src.fit([[float(i % 5)] * 8 for i in range(12)])
         json.dumps(src.to_payload())      # must not raise
 
-    # RF-573: a changed architecture invalidates the cache -- reuse must not outlive its shape.
-    def test_RF_573_changed_architecture_forces_a_retrain(self):
-        CO.consolidate(self.root)
-        st = S.Store(self.root)
-        cached = st.get_model("ae")
-        self.assertIsNotNone(cached)
-        smaller = RD.AutoEncoderReducer(in_dim=cached["signature"]["in_dim"], out_dim=7, seed=1,
-                                        epochs=2, hidden_dim=6)
-        self.assertNotEqual(smaller.signature(), cached["signature"],
-                            "a different latent dimension must produce a different signature")
+    # RF-AE-OFFLINE: a changed architecture makes the SHIPPED artifact incompatible. The correct
+    # behaviour is an explicit refusal (degrade), NEVER a silent retrain inside the extension.
+    def test_RF_573_changed_architecture_rejects_the_artifact_instead_of_retraining(self):
+        from learning import config as C
+        from learning import train as TR
+        cfg = dict(C.ensure(self.root))
+        shipped = TR.load_artifact(cfg)
+        self.assertIsNotNone(shipped, "the shipped artifact must match the configured architecture")
+        changed = dict(cfg)
+        changed["latent_dim"] = int(cfg.get("latent_dim", 48)) + 7
+        self.assertIsNone(TR.load_artifact(changed),
+                          "a different latent dimension must invalidate the artifact (no retrain)")
 
-    # RNF-573: inference must not pay the training cost again.
-    def test_RNF_573_inference_only_pass_is_much_cheaper(self):
+    # RNF-573 + RF-AE-OFFLINE: a pass is INFERENCE-ONLY, so it must fit a flat budget instead of
+    # paying — and then beating — a training cost. The previous assertion compared two passes
+    # because the first one trained; with the shipped artifact neither pass trains.
+    def test_RNF_573_inference_only_pass_stays_within_budget(self):
         import time
-        t0 = time.time()
-        CO.consolidate(self.root)
-        first = time.time() - t0
         for i in range(24, 36):
             T.append(self.jsonl, row(i, "df" if i % 2 == 0 else "sh",
                                      "polars" if i % 2 == 0 else "subprocess",
                                      "read" if i % 2 == 0 else "run"))
         t0 = time.time()
-        CO.consolidate(self.root)
-        second = time.time() - t0
-        self.assertLess(second, max(0.25, first * 0.5),
-                        f"inference pass ({second:.2f}s) must be far cheaper than training ({first:.2f}s)")
+        report = CO.consolidate(self.root)
+        elapsed = time.time() - t0
+        self.assertEqual(report["status"], "ok", report)
+        self.assertEqual(report["ae"], "artifact", "the pass must be inference-only")
+        self.assertLess(elapsed, 5.0, f"inference-only pass took {elapsed:.2f}s (budget 5s)")
 
     def test_RF_573_store_model_degrades_on_a_missing_or_corrupt_row(self):
         st = S.Store(self.root)

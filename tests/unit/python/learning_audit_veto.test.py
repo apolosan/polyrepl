@@ -26,8 +26,10 @@ def rec(session, turn, pack, status="ok", helper_traceback=False, primitives=Non
 
 
 def cluster(records, **over):
+    # RF-SEPARATION: candidacy now also requires separation evidence (intra_sim - closest sibling);
+    # this suite isolates the audit-veto gate, so the cluster is explicitly well separated.
     base = {"id": "c1", "label": "df read", "size": len(records), "sessions": 6,
-            "intra_sim": 0.9, "stability": 0.9, "records": records}
+            "intra_sim": 0.9, "stability": 0.9, "separation": 0.5, "records": records}
     base.update(over)
     return base
 

@@ -31,6 +31,10 @@ MAX_CARD_BYTES = 900
 MAX_TOP_SKILLS = 3
 MAX_PROACTIVE = 1
 MAX_LABEL_CHARS = 48
+# RF-GATE-DIAGNOSIS: the diagnosis is bounded like every other card field — the envelope is charged
+# per byte, so the shortlist is capped and each label is truncated (audit F-07).
+MAX_BLOCKED_GATES = 6
+MAX_NEAR_MISSES = 5
 MAX_PARAM_CHARS = 24
 MAX_PARAMS = 4
 
@@ -96,6 +100,17 @@ def _healthy(row) -> bool:
     return bool(row.get("promoted")) and not row.get("superseded_by") and not row.get("demoted")
 
 
+def _miss_row(miss) -> dict:
+    """One bounded, ASCII near-miss row: what to fix, not just that something failed."""
+    miss = miss if isinstance(miss, dict) else {}
+    return {"gate": _ascii(miss.get("gate") or "?", 24),
+            "gap": round(float(miss.get("gap") or 0.0), 4),
+            "value": round(float(miss.get("value") or 0.0), 4),
+            "threshold": round(float(miss.get("threshold") or 0.0), 4),
+            "size": int(miss.get("size") or 0),
+            "label": _ascii(miss.get("label") or "", MAX_LABEL_CHARS)}
+
+
 def build_card(project_root: str, report: dict = None, duration_ms: int = 0) -> dict:
     """Assemble the card from the report of the run that just finished plus the live store."""
     report = report or {}
@@ -116,6 +131,19 @@ def build_card(project_root: str, report: dict = None, duration_ms: int = 0) -> 
         else:
             candidates = list(incoming)
             preserved_candidates = len(candidates)
+        # RF-GATE-DIAGNOSIS (audit F-07): `candidates=0` had four distinct causes and the card
+        # rendered all four identically. The named gate (F-02) now reaches the operator, and it
+        # follows the same silence rule as the candidates themselves (S4): a report that says
+        # nothing about gates must not erase the previous diagnosis.
+        incoming_blocked = report.get("blocked_by_gate")
+        incoming_misses = report.get("near_misses")
+        if incoming_blocked is None and incoming_misses is None:
+            previous = read_card(project_root) or {}
+            blocked_by_gate = dict(previous.get("blocked_by_gate") or {})
+            near_misses = list(previous.get("near_misses") or [])
+        else:
+            blocked_by_gate = dict(incoming_blocked or {})
+            near_misses = list(incoming_misses or [])
         status = report.get("status") or "unknown"
         if report.get("reason") == "insufficient_samples" or status == "insufficient_samples":
             last_status = "samples_insufficient"
@@ -156,6 +184,9 @@ def build_card(project_root: str, report: dict = None, duration_ms: int = 0) -> 
             "last": {"status": last_status, "k": clusters, "ms": int(duration_ms or 0)},
             "top": top,
             "proactive": proactive,
+            "blocked_by_gate": {_ascii(str(k), 24): int(v) for k, v in
+                                list(blocked_by_gate.items())[:MAX_BLOCKED_GATES]},
+            "near_misses": [_miss_row(m) for m in near_misses[:MAX_NEAR_MISSES]],
         }
     finally:
         try:

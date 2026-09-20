@@ -2,6 +2,11 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer 2.0.0](https://semver.org/).
 
+## [0.14.0] - 2026-09-19
+
+### Changed
+- Version bump 0.11.3 → 0.14.0 (pre-1.0 phase per SemVer rule 7). MINOR bump in the 0.x series (ceiling rule resets PATCH on MINOR per rules 7-8). Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96), propagates the new version through the test fixtures (`tests/unit/learning-section.test.ts`, `tests/unit/libs-segment.test.ts`), the requirements matrix (RF-96 example in `tests/REQUIREMENTS.md`), and the docs that describe the package as the currently-deployed release (`docs/POLYREPL_FEATURE_LIST.md`, `docs/PENDENCIES_02.md`).
+
 ## [0.10.5] - 2026-09-03
 
 ### Changed

@@ -39,17 +39,113 @@ def audit_veto(cluster: dict, cfg: dict) -> dict:
     return None
 
 
+def centroid_similarity(a, b) -> float:
+    """Cosine between two centroids — the scale-free similarity used by the separation gate.
+
+    RF-SEPARATION: `intra_sim` alone is encoder-dependent (cosine cohesion moves with the reducer),
+    so a cluster is judged by how much TIGHTER it is than it is similar to its closest sibling.
+    """
+    if not a or not b:
+        return 0.0
+    num = sum(float(x) * float(y) for x, y in zip(a, b))
+    da = sum(float(x) * float(x) for x in a) ** 0.5
+    db = sum(float(y) * float(y) for y in b) ** 0.5
+    return num / (da * db) if da and db else 0.0
+
+
+#: Ordered gate evaluation. The audit comes FIRST because it is evidence about the cluster's own
+#: turns (a demonstrated failure), which outranks any numeric shortfall.
+_GATES = (
+    ("size", "min_cluster", MIN_PATTERN_SAMPLES, int),
+    ("sessions", "min_sessions", 3, int),
+    ("intra_sim", "similarity_min", 0.35, float),
+    ("separation", "separation_min", 0.05, float),
+    ("stability", "stability_min", 0.6, float),
+)
+
+
+def candidate_verdict(cluster: dict, cfg: dict) -> dict:
+    """RF-GATE-VERDICT (audit F-02/F-07): WHY a cluster is (or is not) promotion-capable.
+
+    `is_candidate()` used to collapse six gates into a bare bool, so a zero-candidate run could not
+    be diagnosed: a broken corpus and a blocked gate looked identical. This returns the same
+    decision with its cause and its margin::
+
+        {"ok": bool, "gate": str|None, "value": num|None, "threshold": num|None, "gap": num|None}
+
+    `gap` is the distance to passing (always >= 0), so "how far from promoting" is quantifiable.
+    The verdict is PURE: it never mutates the cluster it judges.
+
+    ABSENCE vs MEASUREMENT: a caller that never measured `separation` must not be vetoed by it
+    (legacy callers predate the term), but an EXPLICIT -1.0 is a real veto — a lone cluster has no
+    sibling to separate from, and absence of siblings is absence of evidence.
+    """
+    cfg = cfg or {}
+    veto = audit_veto(cluster, cfg)
+    if veto is not None:
+        # The audit reports its own statistic; `gap` is how far ABOVE the ceiling it went.
+        value = float(veto.get("value") or 0.0)
+        threshold = float(veto.get("threshold") or 0.0)
+        return {"ok": False, "gate": "audit", "value": value, "threshold": threshold,
+                "gap": max(0.0, value - threshold), "stat": veto.get("stat")}
+
+    for name, key, fallback, cast in _GATES:
+        if name == "separation" and "separation" not in cluster:
+            continue                      # never measured -> not evidence against
+        threshold = cast(cfg.get(key, fallback))
+        value = cast(cluster.get(name, 0))
+        if value < threshold:
+            return {"ok": False, "gate": name, "value": value, "threshold": threshold,
+                    "gap": threshold - value}
+    return {"ok": True, "gate": None, "value": None, "threshold": None, "gap": None}
+
+
 def is_candidate(cluster: dict, cfg: dict) -> bool:
-    """A cluster is promotion-capable only when it is frequent, multi-session, tight, stable AND its
-    own audit evidence does not forbid it (S9)."""
-    if audit_veto(cluster, cfg) is not None:
+    """A cluster is promotion-capable only when it is frequent, multi-session, tight, SEPARATED from
+    its siblings, stable AND its own audit evidence does not forbid it (S9).
+
+    One rule, two views: this is exactly ``candidate_verdict(cluster, cfg)["ok"]``, so the bool and
+    its explanation can never drift apart.
+    """
+    return candidate_verdict(cluster, cfg)["ok"]
+
+
+def should_promote(cluster: dict, cfg: dict, demoted: bool = False) -> bool:
+    """RF-AUTO-PROMOTION: the promotion POLICY, extracted so it is testable on its own.
+
+    Defense in depth, deliberately redundant with the `candidates` filter upstream: the pipeline
+    must never promote a cluster whose verdict refuses it, even if a caller hands over an unfiltered
+    list. A demoted artifact is also never re-promoted automatically — demotion is a human decision
+    to revert, and the pipeline must not silently undo it.
+    """
+    if demoted:
         return False
-    return (
-        int(cluster.get("size", 0)) >= int(cfg.get("min_cluster", MIN_PATTERN_SAMPLES))
-        and int(cluster.get("sessions", 0)) >= int(cfg.get("min_sessions", 3))
-        and float(cluster.get("intra_sim", 0.0)) >= float(cfg.get("similarity_min", 0.72))
-        and float(cluster.get("stability", 0.0)) >= float(cfg.get("stability_min", 0.6))
-    )
+    return candidate_verdict(cluster, cfg)["ok"]
+
+
+def blocked_by_gate(clusters: list, cfg: dict) -> dict:
+    """{gate: count} over the clusters that were refused — the named cause of a zero-candidate run."""
+    counts = {}
+    for cluster in clusters or []:
+        verdict = candidate_verdict(cluster, cfg)
+        if not verdict["ok"]:
+            counts[verdict["gate"]] = counts.get(verdict["gate"], 0) + 1
+    return counts
+
+
+def near_misses(clusters: list, cfg: dict, limit: int = 5) -> list:
+    """The refused clusters closest to passing, nearest first — what to fix, not just what failed."""
+    rows = []
+    for cluster in clusters or []:
+        verdict = candidate_verdict(cluster, cfg)
+        if verdict["ok"]:
+            continue
+        rows.append({"id": cluster.get("id"), "label": cluster.get("label"),
+                     "gate": verdict["gate"], "value": verdict["value"],
+                     "threshold": verdict["threshold"], "gap": verdict["gap"],
+                     "size": int(cluster.get("size", 0))})
+    rows.sort(key=lambda r: (float(r["gap"]), int(r["id"] or 0)))
+    return rows[:max(0, int(limit))]
 
 
 def score(cluster: dict) -> float:

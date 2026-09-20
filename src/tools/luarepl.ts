@@ -18,6 +18,8 @@ import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
+import { createJevScoreProvider } from "../repl/jev_score_provider.js";
+import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { recallLocale } from "../i18n/index.js";
 import {
   buildContextReadSnippet,
@@ -140,6 +142,11 @@ export const luareplTool = {
     // RF-12: invariant — no agent turn runs with builtins active
     builtinGuard?.();
     const timeoutMs = params.timeout_ms ?? 120_000;
+    // RF-typesafeai-credential-ts: best-effort load of the TYPESAFE_API_KEY from the
+    // credential file so TS-side Jev entry points can see it. Safe to call repeatedly;
+    // subsequent calls are idempotent ("env_already_set").
+    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
+
     const t0 = Date.now();
     const session = await getSession(projectRoot);
     try {
@@ -355,7 +362,14 @@ export const luareplTool = {
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua", recallLocale(), undefined /* Lua mode: Jev hooks dormant */)),
+      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua", recallLocale(),
+        // RF-typesafeai-toggle-reflect (round 4): wire jevDeps so the Jev score
+        // overrides the sub-LLM's [reinforcement] line when /polyrepl typesafeai
+        // is on. We load the credential from disk first so process.env.TYPESAFE_API_KEY
+        // is visible to the Jev Python helper before the kernel call.
+        undefined /* no PYREPL kernel in Lua mode */,
+        createJevScoreProvider(undefined), // graceful fallback (returns no_kernel if invoked)
+      )),
 
     });
     if (!result.ok) {

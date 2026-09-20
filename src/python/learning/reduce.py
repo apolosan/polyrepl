@@ -156,6 +156,14 @@ class AutoEncoderReducer:
     def transform(self, vectors):
         return self.ae.encode(self._standardize(vectors))
 
+    def architecture_signature(self):
+        """RF-AE-OFFLINE: the fields that decide whether a PRE-TRAINED artifact can serve this
+        reducer for INFERENCE. Training-only knobs (seed, epochs, max_fit_samples) are excluded:
+        they change how the weights were produced, not whether they can be applied."""
+        return {"in_dim": self.in_dim, "out_dim": self.out_dim,
+                "hidden_dim": int(self.ae.hidden_dim), "activation": str(self.ae.activation),
+                "denoise": float(self.ae.denoise)}
+
     def signature(self):
         """Architecture fingerprint: reuse is valid only while every shape still matches (RF-573)."""
         return {"in_dim": self.in_dim, "out_dim": self.out_dim,

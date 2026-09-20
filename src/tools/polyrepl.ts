@@ -90,6 +90,32 @@ export function resetLiveLanguageForTests(): void {
   liveLanguageByRoot.clear();
 }
 
+/**
+ * RF-polyrepl-state-preserve-siblings: read the SHARED Memento store
+ * (`.agent/polyrepl-state.json`). Returns {} when the file is absent or
+ * unreadable, and never throws — a corrupt file must not break the writer
+ * (RF-188: the corruption is still reported through `console.warn`).
+ */
+function readStateFile(statePath: string): Record<string, unknown> {
+  if (!fs.existsSync(statePath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
+  } catch (parseErr) {
+    console.warn("polyrepl: polyrepl-state.json is corrupt; preserving what we can", parseErr);
+    return {};
+  }
+}
+
+/**
+ * RF-polyrepl-state-preserve-siblings: write the state atomically (tmp + rename)
+ * so an interrupted process can never leave a half-written file behind.
+ */
+function writeStateFileAtomic(statePath: string, state: Record<string, unknown>): void {
+  const tmpPath = `${statePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(state));
+  fs.renameSync(tmpPath, statePath);
+}
+
 export function rememberLanguage(language: PolyreplLanguage, projectRoot?: string): void {
   // RF-CACHE: update cache FIRST so callers see the new value even if the
   // disk write throws. Caller-side consistency takes priority over durability.
@@ -98,8 +124,14 @@ export function rememberLanguage(language: PolyreplLanguage, projectRoot?: strin
   try {
     const dir = path.join(root, ".agent");
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "polyrepl-state.json"),
-      JSON.stringify({ [LAST_USED_KEY]: language }));
+    const statePath = path.join(dir, "polyrepl-state.json");
+    // RF-polyrepl-state-preserve-siblings: the state file is SHARED with the UI
+    // locale (RF-328), the learner flag (RF-630) and the tool-active flag
+    // (RF-189). Merging keeps the keys this writer does not own — writing a
+    // single-key object here silently reset the user's locale and learner flag.
+    const state = readStateFile(statePath);
+    state[LAST_USED_KEY] = language;
+    writeStateFileAtomic(statePath, state);
   } catch (e) {
     // RF-188: persistence errors MUST be visible (no silent swallow).
     // Log and continue — the cache is already set, so routing still works.
@@ -300,7 +332,7 @@ export const polyreplTool = {
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
-    ctx?: { cwd?: string },
+    ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     const projectRoot = ctx?.cwd ?? process.cwd();
     const hinted = recallLanguage(projectRoot);

@@ -13,10 +13,12 @@ def _rec(i, session="s1", ok=True, helper=False, packs=("fs",)):
 
 class TestCandidates(unittest.TestCase):
     def test_RF_556_thresholds_separate_candidates_from_noise(self):
-        good = {"size": 12, "sessions": 4, "intra_sim": 0.9, "stability": 0.8}
-        few = {"size": 3, "sessions": 4, "intra_sim": 0.9, "stability": 0.8}
-        one_session = {"size": 12, "sessions": 1, "intra_sim": 0.9, "stability": 0.8}
-        loose = {"size": 12, "sessions": 4, "intra_sim": 0.5, "stability": 0.8}
+        # RF-SEPARATION: `separation` (intra_sim - closest sibling) is part of the contract now; it is
+        # held constant here so this test keeps isolating the size/session/cohesion/stability gates.
+        good = {"size": 12, "sessions": 4, "intra_sim": 0.9, "stability": 0.8, "separation": 0.5}
+        few = {"size": 3, "sessions": 4, "intra_sim": 0.9, "stability": 0.8, "separation": 0.5}
+        one_session = {"size": 12, "sessions": 1, "intra_sim": 0.9, "stability": 0.8, "separation": 0.5}
+        loose = {"size": 12, "sessions": 4, "intra_sim": 0.5, "stability": 0.8, "separation": 0.5}
         cfg = {"min_cluster": 4, "min_sessions": 3, "similarity_min": 0.72, "stability_min": 0.6}
         self.assertTrue(cl.is_candidate(good, cfg))
         self.assertFalse(cl.is_candidate(few, cfg))

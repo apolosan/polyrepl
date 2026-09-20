@@ -31,6 +31,7 @@ import { takeProactiveProposal } from "../repl/learning-proactive.js";
 import {
   appendTelemetryIfLearning,
   buildTelemetryRecord,
+  resolveSessionId,
   triggerConsolidationIfLearning,
   triggerSurfaceMark,
 } from "../repl/learning-telemetry.js";
@@ -42,6 +43,8 @@ import {
   suggestHelperForError,
 } from "../repl/capabilities.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
+import { createJevScoreProvider } from "../repl/jev_score_provider.js";
+import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { recallLocale } from "../i18n/index.js";
 import {
   buildContextReadSnippet,
@@ -157,14 +160,18 @@ export const pyreplTool = {
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
-    ctx?: { cwd?: string },
+    ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: PyreplDetails }> {
     if (signal?.aborted) {
       throw new Error("[CANCELLED] pyrepl turn aborted before start");
     }
     const projectRoot = ctx?.cwd ?? process.cwd();
     const timeoutMs = params.timeout_ms ?? 120_000;
-    const t0 = Date.now();
+        // RF-typesafeai-credential-ts: best-effort load of TYPESAFE_API_KEY from disk
+    // so TS-side Jev entry points can see it. Idempotent.
+    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
+
+const t0 = Date.now();
     const session = await getSession(projectRoot);
     try {
     // RF-66/RF-67: catalog text comes from the Python helper registry itself
@@ -448,7 +455,8 @@ function effectiveCardForProactive(
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, llmQueryForTurn, "python", recallLocale(), {
+      }, llmQueryForTurn, "python", recallLocale(),
+      {
         // B.3.1: real PYREPL kernel — session.execute() routes Python code to
         // the Python child process. The Jev gate/escalate hooks activate.
         execute: async (code: string, _timeoutMs?: number): Promise<unknown> => {
@@ -461,15 +469,35 @@ function effectiveCardForProactive(
             return JSON.stringify({ error: String(e) });
           }
         },
-      })), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
+      },
+      // RF-typesafeai-toggle-reflect (round 4): wire the Jev score provider so the
+      // [reinforcement] line is sourced from Jev when /polyrepl typesafeai is on. The
+      // provider routes score_reflection() through the same PYREPL kernel used by
+      // the B.3/B.5 gate/escalate hooks above.
+      createJevScoreProvider({
+        execute: async (code: string, _timeoutMs?: number): Promise<unknown> => {
+          try {
+            const res = await session.execute(code, { timeoutMs: _timeoutMs ?? 30_000 });
+            return (res && typeof (res as { output?: unknown }).output === "string")
+              ? (res as { output: string }).output.trim()
+              : "";
+          } catch (e) {
+            return JSON.stringify({ error: String(e) });
+          }
+        },
+      }),
+      )), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
 
     });
     const envelopeBytes = Buffer.byteLength(envelope);
     // RF-580/581/582: AUTOMATIC learning telemetry for EVERY turn (independent of what the model
     // did) plus the DETACHED consolidation trigger. Failures here never affect the turn.
     try {
-      const sessionId =
-        (ctx as { sessionId?: string } | undefined)?.sessionId ?? `proc-${process.pid}`;
+      // RF-SESSION-ID: pi hands the real session over `sessionManager`, NOT over a `sessionId`
+      // field on this context. Reading the phantom field made the `proc-<pid>` fallback win every
+      // turn, so the learner's `sessions` gate counted pi restarts instead of work sessions.
+      const identity = resolveSessionId(ctx, process.pid);
+      const sessionId = identity.session;
       const turnKey = `${projectRoot}::${sessionId}`;
       const turnIndex = (learningTurnCounters.get(turnKey) ?? 0) + 1;
       learningTurnCounters.set(turnKey, turnIndex);
@@ -478,6 +506,7 @@ function effectiveCardForProactive(
         buildTelemetryRecord({
           script: params.code,
           session: sessionId,
+          sessionSource: identity.source,
           turnIndex,
           status: result.ok ? "ok" : "err",
           durationMs,

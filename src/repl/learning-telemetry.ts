@@ -25,6 +25,8 @@ export interface CapsFingerprint {
 export interface TelemetryRecord {
   ts: string;
   session: string;
+  /** RF-SESSION-ID provenance; absent on records written before the fix. */
+  session_source?: SessionSource;
   turn_index: number;
   code_hash: string;
   status: string;
@@ -46,9 +48,73 @@ export function codeHash(script: string): string {
   return createHash("blake2b512").update(script, "utf8").digest("hex").slice(0, 16);
 }
 
+/**
+ * RF-SESSION-ID — resolve the host session identity for a turn.
+ *
+ * pi's tool-execute context does NOT carry `sessionId`; it carries `sessionManager` (a
+ * ReadonlySessionManager whose Pick includes `getSessionId`). Reading the phantom field made the
+ * `proc-<pid>` fallback win on EVERY turn, and because the polyrepl kernel is persistent that
+ * value changes only when the pi host restarts — silently turning the learner's `sessions` gate
+ * into a restart counter. This resolver reads the real path, keeps the process-scoped fallback for
+ * the degraded case, and makes that degradation machine-readable: a silent fallback is exactly
+ * what hid the defect for 154 turns.
+ */
+export type SessionSource = "host" | "fallback";
+
+/** Why the process-scoped fallback was used. Empty string means "the host answered". */
+export type SessionDegradeReason =
+  | ""
+  | "no-context"
+  | "no-session-manager"
+  | "no-getter"
+  | "getter-threw"
+  | "empty"
+  | "not-a-string";
+
+/** The slice of pi's ExtensionContext this module needs (structurally typed on purpose). */
+export interface HostSessionContext {
+  sessionManager?: { getSessionId?: () => unknown } | null;
+}
+
+export interface SessionIdResolution {
+  /** Identity to record for this turn. */
+  session: string;
+  source: SessionSource;
+  /** Non-empty exactly when `source === "fallback"`. */
+  reason: SessionDegradeReason;
+}
+
+function degraded(pid: number, reason: Exclude<SessionDegradeReason, "">): SessionIdResolution {
+  return { session: `proc-${pid}`, source: "fallback", reason };
+}
+
+/** Pure: no I/O, no clock, no globals beyond the injected `pid`. Never throws. */
+export function resolveSessionId(
+  ctx: HostSessionContext | null | undefined,
+  pid: number = process.pid,
+): SessionIdResolution {
+  if (ctx === null || ctx === undefined) return degraded(pid, "no-context");
+  const manager = ctx.sessionManager;
+  if (manager === null || manager === undefined) return degraded(pid, "no-session-manager");
+  const getter = manager.getSessionId;
+  if (typeof getter !== "function") return degraded(pid, "no-getter");
+  let raw: unknown;
+  try {
+    raw = getter.call(manager);
+  } catch {
+    return degraded(pid, "getter-threw");
+  }
+  if (typeof raw !== "string") return degraded(pid, "not-a-string");
+  const id = raw.trim();
+  if (id === "") return degraded(pid, "empty");
+  return { session: id, source: "host", reason: "" };
+}
+
 export function buildTelemetryRecord(input: {
   script: string;
   session: string;
+  /** RF-SESSION-ID: "host" when pi supplied the real session, "fallback" when it degraded. */
+  sessionSource?: SessionSource;
   turnIndex: number;
   status: string;
   durationMs: number;
@@ -69,6 +135,7 @@ export function buildTelemetryRecord(input: {
     ...(input.outputBytes !== undefined ? { output_bytes: input.outputBytes } : {}),
     ...(input.envelopeBytes !== undefined ? { envelope_bytes: input.envelopeBytes } : {}),
     ...(input.indexRendered !== undefined ? { index_rendered: input.indexRendered } : {}),
+    ...(input.sessionSource !== undefined ? { session_source: input.sessionSource } : {}),
     caps,
     classes: capabilityClass(input.script),
   };

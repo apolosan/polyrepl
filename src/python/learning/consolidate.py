@@ -5,7 +5,8 @@ Pipeline (runs with no agent in the loop; usable as `python3 -m learning.consoli
   2. HARD GATE: below MIN_PATTERN_SAMPLES (20) samples the pipeline stops — no clustering and
      no generalization happen at all (status `ok`, reason `insufficient_samples`);
   3. rebuild the 1024-dim capability fingerprints from the stored rows (no raw text anywhere);
-  4. train the REAL auto-encoder and store the latent code of every turn;
+  4. load the PRE-TRAINED auto-encoder (shipped artifact) and store the latent code of every
+     turn — RF-AE-OFFLINE: INFERENCE ONLY, the extension never trains;
   5. cluster the latents with X-Means (kmax = sqrt(n), calibrated penalty factor);
   6. compute per-cluster sessions / intra-similarity / stability (Jaccard vs the previous run)
      and mark candidates with the same rules used at promotion time;
@@ -20,7 +21,7 @@ import os
 import sys
 import time
 
-from . import clusters as CL, config, embed as EB, reduce as RD, skills as SK, store as ST, telemetry as TL, xmeans as XM
+from . import clusters as CL, config, embed as EB, reduce as RD, skills as SK, store as ST, telemetry as TL, train as TR, xmeans as XM
 
 LOCK_NAME = ".consolidate.lock"
 
@@ -115,7 +116,8 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
     report = {"status": "ok", "reason": None, "turns": 0, "embedded_this_run": 0, "clusters": 0,
               "candidates": 0, "skills_created": 0, "skills_reused": 0,
               "suppressed_by_similarity": 0, "proactive_candidates": [], "max_stability": 0.0,
-              "embed_dim": cfg.get("embed_dim", EB.EMBED_DIM), "latent_dim": 0,
+              "blocked_by_gate": {}, "near_misses": [], "promoted": 0, "promoted_slugs": [],
+              "embed_dim": cfg.get("embed_dim", EB.EMBED_DIM), "latent_dim": 0, "ae": None,
               "aborted_runs_24h": 0,
               "min_pattern_samples": config.MIN_PATTERN_SAMPLES, "duration_ms": 0}
     if not acquire_lock(project_root):
@@ -141,29 +143,22 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
         report["embedded_this_run"] = len(pending)
         latent_dim = int(cfg.get("latent_dim", 48))
         report["latent_dim"] = latent_dim
-        ae_reducer = RD.AutoEncoderReducer(
-            in_dim=int(cfg.get("embed_dim", EB.EMBED_DIM)), out_dim=latent_dim, seed=1,
-            epochs=int(cfg.get("ae_epochs", 20)), hidden_dim=int(cfg.get("ae_hidden_dim", 128)),
-            max_fit_samples=int(cfg.get("ae_max_fit_samples", 1024)))
-
-        # RF-573: an auto-encoder is trained ONCE and afterwards only used for INFERENCE. Rebuilding
-        # and refitting it on every pass was expensive AND wrong -- vectors written by different passes
-        # then live in different latent spaces, so knn/centroid comparisons stop being meaningful.
-        ae_fitted = False
-        try:
-            cached = store.get_model("ae")
-            if cached and cached.get("signature") == ae_reducer.signature():
-                ae_reducer = RD.AutoEncoderReducer.from_payload(cached)
-                ae_fitted = True
-        except Exception:  # noqa: BLE001 - a bad cache must fall back to training, never abort
-            ae_fitted = False
+        # RF-AE-OFFLINE (user requirement, 2026-09-19): the auto-encoder is trained exactly ONCE,
+        # OUTSIDE the polyrepl execution scope, on fully random samples, and its weights SHIP WITH
+        # THE PROJECT (learning/artifacts/ae_mlp.json). This layer runs INFERENCE ONLY — there is no
+        # fit() and no runtime training anywhere below. A missing or architecture-incompatible
+        # artifact degrades EXPLICITLY instead of silently training: that silent training is what
+        # made every slow host hang and what made the test suite non-deterministic.
+        ae_reducer = TR.load_artifact(cfg)
+        report["ae"] = "artifact" if ae_reducer is not None else "artifact_unavailable"
 
         if pending:
-            if not ae_fitted:
-                train_rows = store.all_turns()[-ae_reducer.max_fit_samples:]
-                ae_reducer.fit(_fingerprints(train_rows))
-                store.put_model("ae", ae_reducer.to_payload())
-                store.set_meta("ae_trained_at", now or time.strftime("%Y-%m-%dT%H:%M:%S"))
+            if ae_reducer is None:
+                report["status"] = "degraded"
+                report["reason"] = "ae_artifact_unavailable"
+                report["latent_dim"] = 0
+                report["duration_ms"] = int((time.time() - t0) * 1000)
+                return report
             # RNF-570: build the batch and persist it in ONE transaction. Calling put_vector() per
             # pending turn cost one fsync each, which hung the suite on slow-sync hosts.
             batch = [(int(row[0]), ae_reducer.transform([EB.embed(_turn_record(row))])[0])
@@ -233,7 +228,7 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
             # rows (tuples), and every audit helper is key-based.
             entry["records"] = [_turn_record(row) for row in member_rows]
             veto = CL.audit_veto(entry, cfg)
-            entry["is_candidate"] = CL.is_candidate(entry, cfg)
+            # candidacy is decided AFTER the sibling centroids are known (see the separation pass)
             if veto is not None:
                 audit_suppressed.append(veto)
                 try:  # S17 journal: a suppressed candidate is an event, not a silence
@@ -245,13 +240,40 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
                     pass
             built.append(entry)
 
+        # RF-SEPARATION: `separation = intra_sim - max cosine to a sibling centroid` — a relative,
+        # scale-free criterion, so the verdict does not move when the encoder's cosine scale moves.
+        for entry in built:
+            rivals = [CL.centroid_similarity(entry.get("centroid") or [], other.get("centroid") or [])
+                      for other in built if other is not entry]
+            # A LONE cluster carries no separation evidence at all: defaulting to `intra_sim` would
+            # label it "perfectly separated" and promote it (measured: separation 0.9999 for a single
+            # cluster). Absence of siblings is absence of evidence -> not promotable (-1.0).
+            entry["separation"] = (float(entry.get("intra_sim", 0.0)) - max(rivals)) if rivals else -1.0
+        for entry in built:
+            # RF-GATE-VERDICT (audit F-02/F-03): one rule, two views — the stored row carries the
+            # verdict AND the gate that produced it, so a past zero-candidate run stays diagnosable.
+            verdict = CL.candidate_verdict(entry, cfg)
+            entry["is_candidate"] = verdict["ok"]
+            entry["gate"] = verdict["gate"]
+            entry["gate_value"] = verdict["value"]
+            entry["gate_threshold"] = verdict["threshold"]
+            entry["gate_gap"] = verdict["gap"]
+
         store.save_clusters(run_id, built)
         report["clusters"] = len(built)
         candidates = [c for c in built if c["is_candidate"]]
         report["candidates"] = len(candidates)
+        report["separation_min"] = float(cfg.get("separation_min", 0.05))
+        report["max_separation"] = max([float(c.get("separation", 0.0)) for c in built] or [0.0])
+        report["suppressed_by_separation"] = sum(
+            1 for c in built if float(c.get("separation", 0.0)) < float(cfg.get("separation_min", 0.05)))
         report["suppressed_by_audit"] = len(audit_suppressed)
         report["suppressed_audit"] = audit_suppressed
         report["max_stability"] = round(max_stability, 4)
+        # RF-GATE-VERDICT (audit F-02/F-07): a zero-candidate run must NAME its cause and rank the
+        # closest misses, otherwise "bad corpus" and "one gate blocked" look identical.
+        report["blocked_by_gate"] = CL.blocked_by_gate(built, cfg)
+        report["near_misses"] = CL.near_misses(built, cfg, limit=5)
 
         # ---- generalization with the MINIMUM SIMILARITY CRITERION -------------------
         # A candidate that matches an existing skill (signature / centroid >= dedup_similarity_min
@@ -302,6 +324,52 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
         report["skills_reused"] = reused
         report["suppressed_by_similarity"] = suppressed
 
+        # RF-AUTO-PROMOTION (requirement R2): the pipeline — not the store primitive — promotes.
+        # `write_skill()` stays inert on purpose (pinned by RF-574), and the DECISION belongs here
+        # because only here is the full gate evidence known. `auto_promote=false` restores the old
+        # behaviour without touching a single artifact.
+        promoted_slugs = []
+        if bool(cfg.get("auto_promote", True)):
+            for cluster in CL.rank(candidates):
+                slug = SK.slug_for(cluster)
+                try:
+                    # One policy, one place: `should_promote` re-checks the verdict (defense in
+                    # depth) and refuses to undo a demotion.
+                    if CL.should_promote(cluster, cfg, demoted=SK.is_demoted(project_root, slug)) \
+                            and not SK.is_promoted(project_root, slug):
+                        SK.promote(project_root, slug)
+                        promoted_slugs.append(slug)
+                        try:  # auditability: an automatic action must be as visible as a manual one
+                            from . import journal as _journal
+
+                            _journal.append_event(
+                                project_root, "promote", outcome="auto", slug=slug,
+                                sig=SK.signature_for(cluster), source="py",
+                                size=int(cluster.get("size") or 0))
+                        except Exception:
+                            pass
+                except Exception:
+                    pass                           # promotion must never break the pipeline
+        report["promoted"] = len(promoted_slugs)
+        report["promoted_slugs"] = promoted_slugs
+
+        # RF-AUTO-INVOCATION (requirement R3): the behavior that was just promoted is IMMEDIATELY
+        # reusable, so the run reports how to use it. The arm comes from `invoke.plan` — `surface`
+        # unless the artifact declares itself executable AND proves equivalence.
+        reuse = []
+        try:
+            from . import invoke as _invoke
+
+            rows = store.skill_rows()
+            for cluster in CL.rank(candidates):
+                decision = _invoke.plan(_turn_record_from_cluster(cluster), rows, cfg)
+                line = _invoke.report_line(decision)
+                if line:
+                    reuse.append(line)
+        except Exception:
+            pass
+        report["reuse"] = reuse
+
         # Proactive surface: only behaviors with NO healthy skill covering them AND never shown.
         proactive = []
         for cluster in built:
@@ -331,6 +399,22 @@ def consolidate(project_root: str, *, force_synthesis: bool = False, synthesis: 
                 pass
         report["duration_ms"] = int((time.time() - t0) * 1000)
         release_lock(project_root)
+
+
+def _turn_record_from_cluster(cluster: dict) -> dict:
+    """The capability identity of a CLUSTER, in the same shape `_turn_record` gives a turn.
+
+    `invoke.plan` matches an incoming turn against stored skills, so the caller needs the cluster in
+    the record notation (packs/verbs) rather than the cluster notation (stages).
+    """
+    packs, verbs = [], []
+    for stage in cluster.get("stages") or []:
+        if isinstance(stage, dict):
+            if stage.get("pack") and stage["pack"] not in packs:
+                packs.append(stage["pack"])
+            if stage.get("verb"):
+                verbs.append(stage["verb"])
+    return {"packs": sorted(packs), "verbs": verbs, "centroid": cluster.get("centroid") or []}
 
 
 def _stages(member_rows: list) -> list:

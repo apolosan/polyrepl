@@ -173,7 +173,10 @@ class Store:
             "skills": [("signature", "TEXT"), ("centroid", "TEXT"), ("members", "TEXT"),
                        ("origin_run", "INTEGER"), ("support_runs", "INTEGER DEFAULT 1"),
                        ("last_seen_at", "TEXT"), ("superseded_by", "TEXT")],
-            "clusters": [("surfaced_at", "TEXT")],
+            # RF-GATE-VERDICT (audit F-03): the DECIDING evidence must outlive the run. Without these
+            # columns a zero-candidate run left no trace of WHY, and the report died with the process.
+            "clusters": [("surfaced_at", "TEXT"), ("separation", "REAL"), ("stability", "REAL"),
+                         ("gate", "TEXT")],
         }
         for table, columns in wanted.items():
             present = self._columns(self.conn, table)
@@ -323,12 +326,15 @@ class Store:
     def save_clusters(self, run_id: int, clusters: list) -> int:
         for cluster in clusters:
             cur = self.conn.execute(
-                "INSERT INTO clusters (run_id, label, centroid, dim, size, intra_sim, is_candidate, created_at)"
-                " VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO clusters (run_id, label, centroid, dim, size, intra_sim, is_candidate,"
+                " created_at, separation, stability, gate) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, cluster.get("label"), json.dumps(cluster.get("centroid") or []),
                  int(cluster.get("dim") or 0), int(cluster.get("size") or 0),
                  float(cluster.get("intra_sim") or 0.0), 1 if cluster.get("is_candidate") else 0,
-                 cluster.get("created_at")),
+                 cluster.get("created_at"),
+                 None if cluster.get("separation") is None else float(cluster.get("separation")),
+                 None if cluster.get("stability") is None else float(cluster.get("stability")),
+                 cluster.get("gate")),
             )
             cid = int(cur.lastrowid)
             for turn_id in cluster.get("members") or []:
@@ -348,6 +354,28 @@ class Store:
                 "SELECT cluster_id, turn_id FROM cluster_members WHERE run_id = (SELECT run_id FROM clusters WHERE id = ?)",
                 (prev_run,)):
             out.setdefault(cid, set()).add(int(turn_id))
+        return out
+
+    def cluster_rows(self) -> list:
+        """RF-GATE-VERDICT (audit F-03): read back the stored clusters WITH their gate evidence.
+
+        `save_clusters` used to be write-only: the separation/stability verdict was computed, used
+        once, and lost. This is the accessor that makes a past run auditable after the fact.
+        """
+        out = []
+        cols = self._columns(self.conn, "clusters")
+        extra = ", separation, stability, gate" if {"separation", "stability", "gate"} <= cols else ""
+        for row in self.conn.execute(
+                "SELECT id, run_id, label, dim, size, intra_sim, is_candidate, created_at" + extra
+                + " FROM clusters ORDER BY id"):
+            entry = {"id": row[0], "run_id": row[1], "label": row[2], "dim": row[3], "size": row[4],
+                     "intra_sim": row[5], "is_candidate": bool(row[6]), "created_at": row[7],
+                     "separation": None, "stability": None, "gate": None}
+            if extra:
+                entry["separation"] = row[8]
+                entry["stability"] = row[9]
+                entry["gate"] = row[10]
+            out.append(entry)
         return out
 
     def count_clusters(self) -> int:

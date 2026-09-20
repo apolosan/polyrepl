@@ -77,19 +77,33 @@ class TestReducerIntegration(unittest.TestCase):
         from learning import reduce as R
         red = R.auto_reducer(in_dim=1024, out_dim=48)
         self.assertIsInstance(red, R.AutoEncoderReducer, "the default reducer must be the auto-encoder")
-        out = red.fit_transform([[0.5] * 1024 for _ in range(24)])
+
+    def test_RF_563_shipped_artifact_drives_inference_without_training(self):
+        """RF-AE-OFFLINE (user requirement): the production reducer is the PRE-TRAINED, shipped
+        artifact. Tests never train it — training happens once, offline, in the trainer."""
+        from unittest import mock
+        from learning import train as TR
+        with mock.patch.object(AE.AutoEncoder, "fit", side_effect=AssertionError("tests must not train")):
+            red = TR.load_artifact()
+            self.assertIsNotNone(red, "the shipped artifact must load without training")
+            out = red.transform([[0.5] * 1024 for _ in range(24)])
         self.assertEqual(len(out[0]), 48)
         self.assertEqual(len(red.transform([[0.25] * 1024])[0]), 48)
 
-    def test_RNF_560_training_budget_on_realistic_dimensions(self):
+    def test_RNF_560_inference_budget_on_realistic_dimensions(self):
+        """RF-AE-OFFLINE: at polyrepl time only INFERENCE runs, so the budget is an inference one.
+        The former 60 s TRAINING budget no longer applies — nobody trains in this path."""
+        from learning import train as TR
         rnd = random.Random(5)
         x = [[rnd.gauss(0, 1) for _ in range(1024)] for _ in range(256)]
-        model = AE.AutoEncoder(in_dim=1024, latent_dim=48, hidden_dim=64, epochs=20, seed=1)
+        red = TR.load_artifact()
+        self.assertIsNotNone(red, "the shipped artifact is required for inference")
         t0 = time.perf_counter()
-        model.fit(x)
+        latents = red.transform(x)
         elapsed = time.perf_counter() - t0
-        self.assertLessEqual(elapsed, 60.0, f"AE training took {elapsed:.1f}s (budget 60s)")
-        self.assertEqual(len(model.encode(x)[0]), 48)
+        self.assertLessEqual(elapsed, 5.0, f"AE inference took {elapsed:.1f}s (budget 5s)")
+        self.assertEqual(len(latents[0]), 48)
+        self.assertEqual(len(latents), 256)
 
 
 if __name__ == "__main__":

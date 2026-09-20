@@ -54,7 +54,29 @@ export interface LearningCard {
    * so a quiet pipeline never produces a false alarm.
    */
   aborted_runs_24h?: number;
+  /**
+   * RF-GATE-DIAGNOSIS (2026-09-20, audit F-02/F-07): {gate: count} over the clusters this run
+   * REFUSED. `candidates=0` had four distinct causes and the section rendered all four the same, so
+   * the operator could not tell a broken corpus from one blocked gate. The named cause is computed
+   * by `learning.clusters.candidate_verdict` and persisted by the pipeline.
+   */
+  blocked_by_gate?: Record<string, number>;
+  /**
+   * RF-GATE-DIAGNOSIS: the refused clusters CLOSEST to passing, nearest first, with the margin that
+   * would have to close. Ranked by the Python side; rendered bounded here.
+   */
+  near_misses?: Array<{
+    gate?: string;
+    gap?: number;
+    value?: number;
+    threshold?: number;
+    size?: number;
+    label?: string;
+  }>;
 }
+
+/** RF-GATE-DIAGNOSIS: the shortlist is bounded — the envelope is charged per byte. */
+const NEAR_MISS_MAX = 5;
 
 function ascii(value: unknown, limit: number): string {
   return String(value ?? "")
@@ -120,6 +142,36 @@ export function formatLearningBody(card: LearningCard): string {
   const abortedRuns = num(card.aborted_runs_24h);
   if (abortedRuns > 0) {
     lines.push(`aborted=${abortedRuns} in last 24h`);
+  }
+  // RF-GATE-DIAGNOSIS (audit F-07): the named cause and the closest miss are rendered BEFORE the
+  // (potentially huge) top row, so clip() preserves them under load — the same ordering rule the
+  // degraded-mode line already follows (P-14). An empty diagnosis renders NOTHING: a run that
+  // promoted must never report a blocker it did not have.
+  const blocked = card.blocked_by_gate;
+  if (blocked && typeof blocked === "object") {
+    const entries = Object.entries(blocked)
+      .map(([gate, count]) => [ascii(gate, 24), num(count)] as [string, number])
+      .filter(([gate, count]) => gate && count > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (entries.length) {
+      const total = entries.reduce((sum, [, count]) => sum + count, 0);
+      // `by=<gate>` names the cause; the count leads when more than one gate fired, so the
+      // operator sees both the total and WHICH gate, in the order that matters most.
+      const names = entries.map(([gate, count]) => (entries.length > 1 ? `${gate}x${count}` : gate));
+      lines.push(`blocked=${total} by=${names.join(",")}`);
+    }
+  }
+  const misses = (card.near_misses ?? []).filter((m) => m && typeof m === "object");
+  if (misses.length) {
+    const rendered = misses
+      .slice(0, NEAR_MISS_MAX)
+      .map((m) => {
+        const gate = ascii(m.gate ?? "?", 24);
+        const gap = num(m.gap);
+        return `${gate}/gap=${gap.toFixed(3)}`;
+      })
+      .join(" ");
+    lines.push(`near=${rendered}`);
   }
   const top = (card.top ?? []).filter((skill) => ascii(skill?.slug, 1));
   if (top.length) {

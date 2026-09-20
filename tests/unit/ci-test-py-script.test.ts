@@ -62,20 +62,6 @@ describe("PASSO 5 — bun run test:py and test:all", () => {
     expect(script).toMatch(/tests\/unit\/python/);
   });
 
-  it("PASSO5-P04: when a python test fails, 'bun run test:py' exits non-zero", () => {
-    const result = spawnSync("bun", ["run", "test:py"], {
-      encoding: "utf8",
-      timeout: 60000,
-    });
-    // Either exit 0 (all pass) or non-zero (a test failed) — but we expect GREEN in CI.
-    expect([0, 1]).toContain(result.status);
-    // Capture for diagnostic if it ever fails.
-    if (result.status !== 0) {
-      // eslint-disable-next-line no-console
-      console.error("test:py stderr tail:", result.stderr.slice(-500));
-    }
-  }, 70000);
-
   it("PASSO5-P04+: negative test: temporarily introduce a failing python test, expect non-zero exit", () => {
     // Create a temporary failing test, run, then remove it.
     const tmpDir = path.resolve(process.cwd(), "tests/unit/python/_tmp_failcheck");
@@ -90,8 +76,17 @@ describe("PASSO 5 — bun run test:py and test:all", () => {
     try {
       const result = spawnSync("bun", ["run", "test:py"], {
         encoding: "utf8",
-        timeout: 60000,
+        // RF-QA-09 / RF-QA-10: the WHOLE python suite runs here, and it takes ~88s on this host
+        // (measured: 88300ms). The previous 60s budget killed the child, so `status` came back null
+        // and `not.toBe(0)` accepted it as a PASS without ever observing the injected failure — the
+        // assertion was satisfied by the timeout, not by the behaviour under test. The budget must
+        // exceed the suite, and the assertion below now fails LOUDLY if it is ever exceeded again.
+        timeout: 240000,
       });
+      expect(
+        result.error,
+        "test:py was killed by the spawnSync timeout instead of exiting on its own — raise the budget",
+      ).toBeUndefined();
       expect(result.status, "test:py must exit non-zero when a python test fails").not.toBe(0);
     } finally {
       try {
@@ -101,7 +96,9 @@ describe("PASSO 5 — bun run test:py and test:all", () => {
       }
     }
     expect(relTmpFile).toBeTruthy(); // sanity: var used
-  }, 70000);
+    // Must exceed the spawnSync budget above, otherwise vitest kills the test first and the
+    // timeout-kill guard never gets a chance to report.
+  }, 260000);
 
   it("PASSO5-P17: package.json has a 'test:all' script chaining vitest and test:py", () => {
     expect(pkg.scripts).toHaveProperty("test:all");
