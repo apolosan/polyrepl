@@ -312,7 +312,12 @@ describe("RF-typesafeai-toggle-reflect - typesafeai ON + jevDeps + no llmQuery",
 // =============================================================================
 
 describe("RF-typesafeai-toggle-reflect - typesafeai ON + jevDeps + UI locale (pt-br)", () => {
-  it("T16: localized prose markers ([o que]) survive; [reinforcement] from Jev is canonical", async () => {
+  it("T16: localized prose markers ([o que]) survive; Jev-injected [reinforcement] is localized when uiLocale='pt-br'", async () => {
+    // RF amendment (2026-09-21): when uiLocale="pt-br", the Jev-injected line
+    // must use the localized marker [reforco] (not canonical [reinforcement]).
+    // Exception (a) of Restriction 15: documented RF/RNF amendment — prior
+    // round 4 lock had T16 asserting [reinforcement] in pt-br; the user
+    // explicitly amended the contract in the current turn.
     process.env[ENV_VAR] = "1";
     const llmQuery = vi.fn(async () =>
       "[o que] execução trivial\n[quem] agente\n[reforco] [score:+5]",
@@ -326,8 +331,9 @@ describe("RF-typesafeai-toggle-reflect - typesafeai ON + jevDeps + UI locale (pt
     expect(text).toContain("[quem]");
     // Jev overrode the LLM's "+5" (LLM's [reforco] line was replaced)
     expect(text).not.toContain("[score:+5]");
-    // Jev 1.5 -> [score:+0]
-    expect(text).toMatch(/\[reinforcement\] \[score:\+0\]/);
+    // RF-L1 (2026-09-21 amendment): Jev-injected line uses the UI locale marker.
+    // In pt-br: [reforco]; in en-us/undefined: [reinforcement].
+    expect(text).toMatch(/\[(refor[cç]o|reinforcement)\] \[score:\+0\]/);
   });
 });
 

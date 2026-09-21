@@ -40,6 +40,10 @@ export interface JevScoreProviderInput {
   outputTruncated?: boolean;
   stateKeys?: string[];
   prevStateKeys?: string[];
+  /** RF-J1: literal script text, minified + sent to Jev for execution-quality scoring. */
+  input?: string;
+  /** RF-J2: literal REPL output, minified + sent to Jev for execution-quality scoring. */
+  output?: string;
 }
 
 /** Failure / null outcome returned by scoreReflection. */
@@ -217,6 +221,11 @@ export function createJevScoreProvider(
           outputTruncated: !!input.outputTruncated,
           stateKeys: Array.isArray(input.stateKeys) ? input.stateKeys : [],
           prevStateKeys: Array.isArray(input.prevStateKeys) ? input.prevStateKeys : [],
+          // RF-J1 + RF-J2: pass the literal script + REPL output to the Python
+          // helper so it can minify them and embed in the Jev rubric state.
+          // The Python helper does the minification; we just transport.
+          input: typeof input.input === "string" ? input.input : "",
+          output: typeof input.output === "string" ? input.output : "",
         });
       } catch {
         return { score: null, reason: "invalid_json" };

@@ -81,6 +81,19 @@ const NOTICE_NO_LLM = "(analysis unavailable — sub-LLM not active this turn)";
  * `uiLocale` is omitted, emit nothing — the existing canonical English
  * axes list in the prompt above is sufficient.
  */
+/**
+ * RF-L1/RF-L2: resolve the localized subsection marker for [reinforcement]
+ * (or its pt-br equivalent) based on the active UI locale. Falls back to
+ * the canonical English marker when the locale is undefined or "en-us".
+ */
+function getReinforcementMarker(uiLocale?: LocaleId): string {
+  if (uiLocale && CATALOGS[uiLocale]) {
+    const m = CATALOGS[uiLocale]?.["subsection.marker.reinforcement"];
+    if (typeof m === "string" && m.length > 0) return m;
+  }
+  return "reinforcement";
+}
+
 function buildMarkerDirective(uiLocale?: LocaleId): string[] {
   if (uiLocale === undefined) return [];
   const localized = (_CANONICAL as readonly string[]).map(
@@ -284,12 +297,13 @@ export async function generateReflection(
 async function generateReflectionJevOnly(
   inp: ReflectionInput,
   jevDeps?: JevScoreDeps,
+  uiLocale?: LocaleId,
 ): Promise<ReflectionResult> {
   if (!jevDeps) {
     // Toggle ON but no provider — fail-closed to a degradation notice.
     return {
       ok: inp.ok,
-      actionSummary: `[reinforcement] (Jev provider not configured)`,
+      actionSummary: `[${getReinforcementMarker(uiLocale)}] (Jev provider not configured)`,
       analysis: "",
       llmUsed: false,
       jevOnly: true,
@@ -300,7 +314,7 @@ async function generateReflectionJevOnly(
     if (result.score === null) {
       return {
         ok: inp.ok,
-        actionSummary: `[reinforcement] (Jev unavailable: ${result.reason ?? "unknown"})`,
+        actionSummary: `[${getReinforcementMarker(uiLocale)}] (Jev unavailable: ${result.reason ?? "unknown"})`,
         analysis: "",
         llmUsed: false,
         jevOnly: true,
@@ -312,7 +326,7 @@ async function generateReflectionJevOnly(
     const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;  // +0 included for canonical RF-160 format
     return {
       ok: inp.ok,
-      actionSummary: `[reinforcement] [score:${signed}]`,
+      actionSummary: `[${getReinforcementMarker(uiLocale)}] [score:${signed}]`,
       analysis: "",
       llmUsed: false,
       jevOnly: true,
@@ -321,7 +335,7 @@ async function generateReflectionJevOnly(
     const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: inp.ok,
-      actionSummary: `[reinforcement] (Jev error: ${msg})`,
+      actionSummary: `[${getReinforcementMarker(uiLocale)}] (Jev error: ${msg})`,
       analysis: "",
       llmUsed: false,
       jevOnly: true,
@@ -418,7 +432,7 @@ async function generateReflectionHybrid(
         const raw = (result.score / 3) * 20 - 10;
         const clamped = Math.max(-10, Math.min(10, Math.round(raw)));
         const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;
-        const jevLine = `[reinforcement] [score:${signed}]`;
+        const jevLine = `[${getReinforcementMarker(uiLocale)}] [score:${signed}]`;
         // Legacy collapse: no llmQuery available -> emit ONLY the reinforcement
         // line (no action: prefix, no analysis: block). formatReflection recognizes
         // this by checking `analysis.length === 0 && jevOnly`.
@@ -433,15 +447,15 @@ async function generateReflectionHybrid(
       // Jev returned null: preserve LLM prose + LLM score (graceful).
       const notice = `(Jev unavailable: ${result.reason ?? "unknown"})`;
       const fallbackReinforcement = Number.isNaN(llmScore)
-        ? `${proseWithoutReinforcement}\n[reinforcement] ${notice}`
-        : `${proseWithoutReinforcement}\n[reinforcement] [score:${llmScore >= 0 ? "+" : ""}${llmScore}] ${notice}`;
+        ? `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] ${notice}`
+        : `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] [score:${llmScore >= 0 ? "+" : ""}${llmScore}] ${notice}`;
       return { ok: inp.ok, actionSummary, analysis: fallbackReinforcement, llmUsed, jevOnly: false };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const notice = `(Jev error: ${msg})`;
       const fallbackReinforcement = Number.isNaN(llmScore)
-        ? `${proseWithoutReinforcement}\n[reinforcement] ${notice}`
-        : `${proseWithoutReinforcement}\n[reinforcement] [score:${llmScore >= 0 ? "+" : ""}${llmScore}] ${notice}`;
+        ? `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] ${notice}`
+        : `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] [score:${llmScore >= 0 ? "+" : ""}${llmScore}] ${notice}`;
       return { ok: inp.ok, actionSummary, analysis: fallbackReinforcement, llmUsed, jevOnly: false };
     }
   }
