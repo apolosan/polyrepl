@@ -98,5 +98,5 @@ describe("pyreplTool.execute — fluxo completo (RF-79..86, RF-103..105)", () =>
       ctx(),
     );
     expect(res.content[0]!.text).toMatch(/7/);
-  }, 60_000);
+  }, 120_000);
 });

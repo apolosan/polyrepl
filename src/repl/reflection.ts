@@ -172,7 +172,7 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python",
   ].join("\n");
 }
 /**
- * RF-typesafeai-toggle-reflect: continuous score in [0, 3], or null when Jev unavailable.
+ * RF-typesafeai-toggle-reflect: expected value in [-10, +10], or null when Jev unavailable.
  */
 export interface JevScoreResult {
   score: number | null;
@@ -320,9 +320,9 @@ async function generateReflectionJevOnly(
         jevOnly: true,
       };
     }
-    // RF-160: map continuous [0, 3] -> integer reinforcement band in [-10, +10].
-    const raw = (result.score / 3) * 20 - 10;
-    const clamped = Math.max(-10, Math.min(10, Math.round(raw)));
+    // RF-typesafeai-score-direct-scale: the Jev score is ALREADY on the integer
+    // [-10, +10] scale (RF-160 band); round + clamp are defensive only — no remap.
+    const clamped = Math.max(-10, Math.min(10, Math.round(result.score)));
     const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;  // +0 included for canonical RF-160 format
     return {
       ok: inp.ok,
@@ -428,9 +428,9 @@ async function generateReflectionHybrid(
     try {
       const result = await jevDeps.scoreReflection(inp);
       if (result.score !== null && result.score !== undefined) {
-        // RF-160: map continuous [0, 3] -> integer reinforcement band in [-10, +10].
-        const raw = (result.score / 3) * 20 - 10;
-        const clamped = Math.max(-10, Math.min(10, Math.round(raw)));
+        // RF-typesafeai-score-direct-scale: the Jev score is ALREADY on the integer
+        // [-10, +10] scale (RF-160 band); round + clamp are defensive only — no remap.
+        const clamped = Math.max(-10, Math.min(10, Math.round(result.score)));
         const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;
         const jevLine = `[${getReinforcementMarker(uiLocale)}] [score:${signed}]`;
         // Legacy collapse: no llmQuery available -> emit ONLY the reinforcement

@@ -17,8 +17,8 @@
  *   T3.  invalid JSON output             → { score: null, reason: "invalid_json" }
  *   T4.  valid JSON with score           → { score: X }
  *   T5.  empty stdout                    → { score: null, reason: "empty_output" }
- *   T6.  score > 3                       → clamped to 3
- *   T7.  score < 0                       → clamped to 0
+ *   T6.  score > +10                     → clamped to +10
+ *   T7.  score < -10                     → clamped to -10
  *   T8.  null score field                → { score: null, reason: <echoed> }
  *   T9.  evidence is passed as JSON arg  → kernel receives a snippet containing it
  *   T10. never throws                    → always returns a result object
@@ -99,22 +99,31 @@ describe("RF-typesafeai-score-provider — TS adapter over helpers.jev_score", (
     expect(r.reason).toBe("empty_output");
   });
 
-  it("T6: score > 3 → clamped to 3", async () => {
+  it("T6: score > +10 → clamped to +10", async () => {
     const kernel: JevScoreProviderKernel = {
-      execute: vi.fn(async () => JSON.stringify({ score: 5.0 })),
+      execute: vi.fn(async () => JSON.stringify({ score: 99.0 })),
     };
     const provider = createJevScoreProvider(kernel);
     const r = await provider.scoreReflection(baseEvidence);
-    expect(r.score).toBe(3);
+    expect(r.score).toBe(10);
   });
 
-  it("T7: score < 0 → clamped to 0", async () => {
+  it("T7: score < -10 → clamped to -10", async () => {
+    const kernel: JevScoreProviderKernel = {
+      execute: vi.fn(async () => JSON.stringify({ score: -99.0 })),
+    };
+    const provider = createJevScoreProvider(kernel);
+    const r = await provider.scoreReflection(baseEvidence);
+    expect(r.score).toBe(-10);
+  });
+
+  it("T24: negative score inside the band is preserved (direct scale)", async () => {
     const kernel: JevScoreProviderKernel = {
       execute: vi.fn(async () => JSON.stringify({ score: -1.0 })),
     };
     const provider = createJevScoreProvider(kernel);
     const r = await provider.scoreReflection(baseEvidence);
-    expect(r.score).toBe(0);
+    expect(r.score).toBe(-1.0);
   });
 
   it("T8: null score field with reason → { score: null, reason: <echoed> }", async () => {
@@ -260,9 +269,9 @@ describe("RF-typesafeai-score-stream-parse — payload recovered from a merged s
     expect(r.reason).toBe("invalid_json");
   });
 
-  it("T20: out-of-range score inside a noisy stream -> clamped to 3", async () => {
-    const r = await withOutput(`${REAL_NOISE}${JSON.stringify({ score: 9.5 })}\n`).scoreReflection(baseEvidence);
-    expect(r.score).toBe(3);
+  it("T20: out-of-range score inside a noisy stream -> clamped to +10", async () => {
+    const r = await withOutput(`${REAL_NOISE}${JSON.stringify({ score: 99.5 })}\n`).scoreReflection(baseEvidence);
+    expect(r.score).toBe(10);
   });
 
   it("T21: the LAST scored payload wins when diagnostics also print JSON", async () => {

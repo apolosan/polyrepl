@@ -27,7 +27,8 @@
  *   T5.  typesafeai ON + Jev returns null  — prose preserved + degradation notice
  *   T6.  typesafeai ON + Jev throws        — prose preserved + degradation notice
  *   T7.  typesafeai ON with jevDeps — jevOnly=true (Jev scored this turn)
- *   T8.  typesafeai ON with jevDeps — score mapping band [0,3] -> integer [-10,+10]
+ *   T8.  typesafeai ON with jevDeps — the [-10,+10] score is used DIRECTLY (no remap)
+ *   T17. typesafeai ON with jevDeps — out-of-band score clamped defensively (+10 / -10)
  *   T9.  typesafeai OFF clamps sub-LLM positive score to +10
  *   T10. typesafeai OFF clamps sub-LLM negative score to -10
  *   T11. typesafeai ON WITHOUT jevDeps — graceful fallback to sub-LLM (no collapse)
@@ -140,8 +141,9 @@ describe("RF-typesafeai-toggle-reflect - typesafeai ON (hybrid: sub-LLM prose + 
     );
     expect(scoreReflection).toHaveBeenCalledTimes(1);
     const text = formatReflection(result);
-    // score 2.0 -> (2.0/3)*20 - 10 = +3 (rounded); LLM "+9" must be gone
-    expect(text).toContain("[score:+3]");
+    // score 2.0 is already on the [-10, +10] scale (RF-typesafeai-score-direct-scale);
+    // LLM "+9" must be gone
+    expect(text).toContain("[score:+2]");
     expect(text).not.toContain("[score:+9]");
   });
 
@@ -191,12 +193,29 @@ describe("RF-typesafeai-toggle-reflect - typesafeai ON (hybrid: sub-LLM prose + 
     expect(result.jevOnly).toBe(true);
   });
 
-  it("T8: typesafeai ON + jevDeps - score mapping covers the [0, 3] band into integer reinforcement", async () => {
+  it("T8: typesafeai ON + jevDeps - the [-10, +10] score is used DIRECTLY (no remap)", async () => {
     process.env[ENV_VAR] = "1";
     const cases: Array<[number, string]> = [
-      [0.0, "[score:-10]"],  // far-left
-      [1.5, "[score:+0]"],   // midpoint
-      [3.0, "[score:+10]"],  // far-right
+      [0.0, "[score:+0]"],   // neutral midpoint
+      [1.5, "[score:+2]"],   // rounds to the nearest integer band
+      [3.0, "[score:+3]"],   // positive band
+      [-7.0, "[score:-7]"],  // negative bands are legitimate on the direct scale
+    ];
+    for (const [score, expected] of cases) {
+      const jevDeps: JevScoreDeps = { scoreReflection: async () => ({ score }) };
+      const result = await generateReflection(
+        baseInput, vi.fn(), "lua", undefined, undefined, jevDeps,
+      );
+      const text = formatReflection(result);
+      expect(text).toContain(expected);
+    }
+  });
+
+  it("T17: typesafeai ON + jevDeps - out-of-band score is clamped defensively (99 -> +10, -99 -> -10)", async () => {
+    process.env[ENV_VAR] = "1";
+    const cases: Array<[number, string]> = [
+      [99, "[score:+10]"],
+      [-99, "[score:-10]"],
     ];
     for (const [score, expected] of cases) {
       const jevDeps: JevScoreDeps = { scoreReflection: async () => ({ score }) };
@@ -283,8 +302,8 @@ describe("RF-typesafeai-toggle-reflect - typesafeai ON + Jev error during scorin
       baseInput, llmQuery, "lua", undefined, undefined, jevDeps,
     );
     const text = formatReflection(result);
-    // Jev 1.5 -> +0 (midpoint), LLM +9 must NOT appear
-    expect(text).toContain("[score:+0]");
+    // Jev 1.5 -> +2 (direct [-10, +10] scale), LLM +9 must NOT appear
+    expect(text).toContain("[score:+2]");
     expect(text).not.toContain("[score:+9]");
     expect(text).toContain("[o que] prose");
   });
@@ -333,7 +352,7 @@ describe("RF-typesafeai-toggle-reflect - typesafeai ON + jevDeps + UI locale (pt
     expect(text).not.toContain("[score:+5]");
     // RF-L1 (2026-09-21 amendment): Jev-injected line uses the UI locale marker.
     // In pt-br: [reforco]; in en-us/undefined: [reinforcement].
-    expect(text).toMatch(/\[(refor[cç]o|reinforcement)\] \[score:\+0\]/);
+    expect(text).toMatch(/\[(refor[cç]o|reinforcement)\] \[score:\+2\]/);
   });
 });
 

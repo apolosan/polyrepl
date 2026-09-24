@@ -4,8 +4,12 @@
 //
 // Subcommands (mirrors the existing handleExtensionSubcommand / handleLibrariesSubcommand
 // pattern in builtin-toggle.ts):
-//   on       → set POLYREPL_JEV_ALL=1 in process.env
+//   on       → set POLYREPL_JEV_ALL=1 in process.env (the ONLY opt-in)
 //   off      → set POLYREPL_JEV_ALL=0 in process.env (kill switch, wired)
+//
+// Default (RF-typesafeai-default-off, 2026-09-19, explicit user instruction):
+//   the kill switch is OFF — `/polyrepl typesafeai off` is the shipped default, so an
+//   absent/empty POLYREPL_JEV_ALL resolves to disabled. Only the literal "1" enables.
 //   api-key  → capture TYPESAFE_API_KEY masked in the TUI, persist to credential store
 //              with atomic 0o600 write (via a self-contained Python subprocess that does
 //              NOT import helpers.credentials_store — see "Noise elimination" below).
@@ -59,12 +63,13 @@ const ENV_KEY = "TYPESAFE_API_KEY";
 const FILE_MODE = 0o600;
 
 /**
- * RF-330 / RF-typesafeai-menu: live read of the kill switch state. The menu
- * status line consumes this on every bare `/polyrepl` call (no stale cache).
- * Default-on: absent env var OR "1" => enabled; only the explicit "0" disables.
+ * RF-330 / RF-typesafeai-menu + RF-typesafeai-default-off: live read of the kill
+ * switch state. The menu status line consumes this on every bare `/polyrepl` call
+ * (no stale cache). Default-OFF: ONLY the literal "1" enables; an absent, empty or
+ * non-canonical value means disabled (fail-closed to the shipped default).
  */
 export function isTypesafeaiEnabled(): boolean {
-  return process.env[ENV_ENABLE] !== "0";
+  return process.env[ENV_ENABLE] === "1";
 }
 
 /** Resolve the credentials.json path under $HOME/.config/polyrepl/. */
@@ -81,7 +86,7 @@ export interface TypesafeaiResult {
   key_present?: boolean;
   /** Source of the key: "env" | "credential-store" | "none". */
   source?: "env" | "credential-store" | "none";
-  /** Whether the kill switch is enabled (POLYREPL_JEV_ALL=1 or unset default-on). */
+  /** Whether the kill switch is enabled (only POLYREPL_JEV_ALL === "1"; unset = default-off). */
   enabled?: boolean;
   /** Free-form message for the user (i18n key OR plain English). */
   message?: string;
@@ -142,7 +147,7 @@ export function handleTypesafeaiSubcommand(
 
 /** Compute the current state for the status subcommand. */
 function _status(): TypesafeaiResult {
-  const enabled = process.env[ENV_ENABLE] !== "0"; // absent or "1" → enabled
+  const enabled = isTypesafeaiEnabled(); // RF-typesafeai-default-off: only "1" enables
   const cred = _credPath();
   const fileExists = fs.existsSync(cred);
   let fileValid = false;
@@ -175,7 +180,7 @@ function _status(): TypesafeaiResult {
   //   - bounded (≤ 1500 chars)                  (T14g)
   //   - NEVER echoes the key value, env or file (T15a/b — Secrets Management
   //     pattern, design-patterns MCP, 99%)
-  //   - when POLYREPL_JEV_ALL is absent, mentions "default-on" (T16a)
+  //   - when POLYREPL_JEV_ALL is absent, mentions "default-off" (T16a, amended 2026-09-19)
   //   - when POLYREPL_JEV_ALL=0, signals disabled (T16b — regex matches "disabled")
   //   - when source=credential-store, mentions the credentials.json path (T17a)
   //   - when key_present=false, the next-action line mentions api-key (T18a)
@@ -184,10 +189,10 @@ function _status(): TypesafeaiResult {
   const envRaw = process.env[ENV_ENABLE];
   const killSwitchLine =
     envRaw === undefined || envRaw === ""
-      ? "unset, default-on"
-      : envRaw === "0"
-        ? `${envRaw}, disabled`
-        : `${envRaw}, enabled`;
+      ? "unset, default-off"
+      : envRaw === "1"
+        ? `${envRaw}, enabled`
+        : `${envRaw}, disabled`;
 
   const lines: string[] = [
     "typesafeai status",
@@ -213,7 +218,7 @@ function _status(): TypesafeaiResult {
     "  - credential store      : ~/.config/polyrepl/credentials.json (atomic 0o600 write by api-key)",
   );
   lines.push(
-    '  - env POLYREPL_JEV_ALL  : kill switch (default-on when absent; "0" disables)',
+    '  - env POLYREPL_JEV_ALL  : kill switch (default-off when absent; only "1" enables)',
   );
   lines.push(
     "  - env TYPESAFE_API_KEY  : alt source (env wins over credential store)",

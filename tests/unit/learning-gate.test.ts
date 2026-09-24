@@ -42,7 +42,8 @@ describe("learning gate (RF-631/RF-632)", () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it("RF-631: the learner records by default and stops the instant it is turned off", () => {
+  it("RF-631: the learner records once opted in and stops the instant it is turned off", () => {
+    rememberLearningActive(true, root); // RF-636 amended 2026-09-19: OFF is the shipped default
     expect(appendTelemetryIfLearning(root, record())).toBe(true);
     expect(lines(root)).toHaveLength(1);
     rememberLearningActive(false, root);

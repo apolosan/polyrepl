@@ -347,7 +347,9 @@ class SyncInstallCliTest(unittest.TestCase):
         proc, payload = self._run("--install")
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(payload["action"], "dry_run")
-        self.assertIn("torch", payload["missing"])
+        # The plan is probe-driven: exactly the targets THIS interpreter cannot import.
+        expected = sorted(row["pip"] for row in A.plan(self.root)["missing"])
+        self.assertEqual(payload["missing"], expected)
         self.assertFalse(os.path.exists(A.paths(self.root)["state"]))
 
     def test_RF_903_install_refuses_under_the_kill_switch(self):

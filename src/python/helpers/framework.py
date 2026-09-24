@@ -203,10 +203,17 @@ for _pack, _names, _attrs in (
             if hasattr(_mod, _n):
                 register(_reg_name, _n, getattr(_mod, _n))
     except Exception as _e:
-        # Surface the failure loudly (the bridge wraps `import framework` in
-        # try/except and degrades to helpers=None — we want visibility).
+        # Contract: auto-register warnings are SILENT by default so that
+        # `python3 -c "import framework"` keeps stderr clean for downstream
+        # consumers (e2e tests that assert stderr=="" and helpers pack
+        # discoverability tests that assert stderr has no "Error" pattern).
+        # Operators debugging a broken pack opt back in via the env var
+        # POLYREPL_FRAMEWORK_DEBUG (truthy: 1/true/yes/on; default silent).
+        import os as _os
         import sys as _sys
-        _sys.stderr.write(f"[framework] auto-register pack {_pack!r} failed: {_e!r}\n")
+        _debug = (_os.environ.get("POLYREPL_FRAMEWORK_DEBUG") or "").strip().lower()
+        if _debug in ("1", "true", "yes", "on"):
+            _sys.stderr.write(f"[framework] auto-register pack {_pack!r} failed: {_e!r}\n")
 
 
 

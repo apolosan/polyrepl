@@ -13,15 +13,24 @@
  */
 import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 describe("agents.md i18n carve-out (RF-760)", () => {
   it("RF-760 en-US is the default for authored artifacts", () => {
     // The carve-out is opt-in; without a configured locale, en-US wins.
-    const statePath = path.join(rootDir(), ".agent", "polyrepl-state.json");
-    fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    fs.writeFileSync(statePath, "{}");
-    expect(fs.readFileSync(statePath, "utf8")).toBe("{}");
+    // Isolation (Restriction 15 exception (c), infrastructure-only): the probe MUST NOT be
+    // the project's own .agent/polyrepl-state.json — a test run may never mutate the user's
+    // real state (it wiped the learner/locale keys and broke the shipped default).
+    const probeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agents-md-i18n-"));
+    try {
+      const statePath = path.join(probeRoot, ".agent", "polyrepl-state.json");
+      fs.mkdirSync(path.dirname(statePath), { recursive: true });
+      fs.writeFileSync(statePath, "{}");
+      expect(fs.readFileSync(statePath, "utf8")).toBe("{}");
+    } finally {
+      fs.rmSync(probeRoot, { recursive: true, force: true });
+    }
   });
 
   it("RF-760 the carve-out applies only to envelope + reflection, not to source files", () => {

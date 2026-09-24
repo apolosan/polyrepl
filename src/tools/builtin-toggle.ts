@@ -208,7 +208,8 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-510 (R2): `/polyrepl caps` and `/polyrepl learn <sub>` are READ-ONLY diagnostics and
       // are routed before the language/tool/subdomain dispatch. Unknown input falls through to
       // the existing menu path (no side effects, no new writer of tool state).
-      // RF-630: `/polyrepl learning on|off` - the unsupervised learner toggle. ON by default;
+      // RF-630: `/polyrepl learning on|off` - the unsupervised learner toggle. OFF by default
+      // (RF-636 amended 2026-09-19);
       // the choice is persisted in .agent/polyrepl-state.json and applies to the VERY NEXT
       // polyrepl invocation (the file is the single source of truth - no cache, RF-631).
       // RF-902/RF-903: `/polyrepl libraries install|status` — synchronous provisioning. `install`

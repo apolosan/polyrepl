@@ -37,7 +37,7 @@ const baseInput: ReflectionInput = {
 };
 
 const stubJev: JevScoreDeps = {
-  scoreReflection: async () => ({ score: 1.5 }),  // maps to [score:+0]
+  scoreReflection: async () => ({ score: 1.5 }),  // maps to [score:+2] (direct [-10, +10] scale)
 };
 
 beforeEach(() => { process.env[ENV_VAR] = "1"; });
@@ -49,7 +49,7 @@ describe("RF-L1 - Jev-injected [reinforcement] line uses the UI locale marker", 
       baseInput, undefined, "python", "pt-br", undefined, stubJev,
     );
     const text = formatReflection(result);
-    expect(text).toMatch(/\[reforco\] \[score:\+0\]/);
+    expect(text).toMatch(/\[reforco\] \[score:\+2\]/);
     expect(text).not.toContain("[reinforcement]");
   });
 
@@ -59,8 +59,8 @@ describe("RF-L1 - Jev-injected [reinforcement] line uses the UI locale marker", 
       baseInput, llmQuery, "python", "pt-br", undefined, stubJev,
     );
     const text = formatReflection(result);
-    // Jev overrode the LLM [reforco]: must show [score:+0] (Jev 1.5 -> +0)
-    expect(text).toMatch(/\[reforco\] \[score:\+0\]/);
+    // Jev overrode the LLM [reforco]: must show [score:+2] (Jev 1.5 -> +2)
+    expect(text).toMatch(/\[reforco\] \[score:\+2\]/);
     expect(text).not.toContain("[score:+5]");
     expect(text).toContain("[o que] prosa");  // LLM prose preserved
   });
@@ -70,7 +70,7 @@ describe("RF-L1 - Jev-injected [reinforcement] line uses the UI locale marker", 
       baseInput, undefined, "python", "en-us", undefined, stubJev,
     );
     const text = formatReflection(result);
-    expect(text).toMatch(/\[reinforcement\] \[score:\+0\]/);
+    expect(text).toMatch(/\[reinforcement\] \[score:\+2\]/);
     expect(text).not.toContain("[reforco]");
   });
 
@@ -79,7 +79,7 @@ describe("RF-L1 - Jev-injected [reinforcement] line uses the UI locale marker", 
       baseInput, undefined, "python", undefined, undefined, stubJev,
     );
     const text = formatReflection(result);
-    expect(text).toMatch(/\[reinforcement\] \[score:\+0\]/);
+    expect(text).toMatch(/\[reinforcement\] \[score:\+2\]/);
     expect(text).not.toContain("[reforco]");
   });
 

@@ -1,8 +1,15 @@
-"""src/python/helpers/jev_score.py — Score primitive for the per-turn reflection Jev call.
+"""src/python/helpers/jev_score.py — Choice primitive for the per-turn reflection Jev call.
 
-RF-typesafeai-score-provider: Python wrapper around jev.system_one_safe(state, questions)
-that asks Jev for a single Score [0, 3] over reflection evidence (Plan §6 hybrid
-reflection path, round 4 amendment).
+RF-typesafeai-score-rubric (amended, round 6) + RF-typesafeai-score-direct-scale:
+Python wrapper around jev.system_one_safe(state, questions) that asks Jev for a single
+Choice on the integer [-10, +10] reinforcement scale — 21 named options
+("-10".."+10"; "+10" is the target) — and returns the expected value over the option
+probabilities, requested DIRECTLY on the final scale (no [0, 3] remap, no [0, 3] clamp).
+
+Why Choice (not Score): the TypeSafe Score primitive is zero-based (level positions
+from 0; the API accepts at most 10 levels), so it cannot express negative values.
+Choice accepts up to 255 named options and sends the option NAMES to the model, so the
+21 signed labels ARE the [-10, +10] scale requested directly.
 
 API:
     score_reflection(evidence: dict) -> {"score": float | None, "reason": str | None}
@@ -24,10 +31,10 @@ Failure modes (all returned as {score: None, reason: "<code>"}):
     sdk_missing        — typesafe_sdk not installed
     unavailable        — JevUnavailable (circuit-breaker open, connection, etc.)
     missing_answer     — response has no 'score' answer
-    invalid_score_type — answer.score is not a number
+    invalid_score_type — answer carries neither a usable label nor probabilities
 
 Design patterns (D6):
-    - Adapter    : wrap jev.system_one_safe with the rubric + Score primitive
+    - Adapter    : wrap jev.system_one_safe with the rubric + Choice primitive
     - Decorator  : (future) could redact evidence before sending
     - Façade     : single function exposes the contract to the TS adapter
 
@@ -45,21 +52,20 @@ from typing import Any, Mapping, Optional
 
 LOG = logging.getLogger("helpers.jev_score")
 
-# Rubric — same shape as jev_escalate / jev_gate but oriented toward "quality score".
-# Jev picks a value in [0, 3]: 0 = turn is pathological, 1 = below average,
-# 2 = average, 3 = excellent (no anomalies, all heuristics satisfied).
+# Rubric — the direct [-10, +10] scale: "+10" is the target, "0" is neutral,
+# "-10" is the worst. The option names are sent to the model, so the labels carry the
+# scale; the per-option descriptions separate adjacent levels.
 _RUBRIC = (
-    "You are scoring the per-turn reflection quality of one polyrepl REPL turn on a "
-    "continuous [0, 3] scale. 0 = the turn failed in a way that warrants attention "
-    "(crash, silent failure, leaked state, unexpected output shape, etc.). 1 = below "
-    "average but functional (slow, wasteful, slightly off). 2 = average, nothing "
-    "to highlight. 3 = excellent — fast, minimal, on-target, no waste. Your score "
-    "feeds the [reinforcement] axis of the [REFLECTION] block in the user-visible "
-    "envelope."
+    "You are scoring the per-turn reflection quality of one polyrepl REPL turn on the "
+    "integer [-10, +10] scale. +10 is the target: all gates green on the first attempt, "
+    "zero rework, no waste, no residual risk. -10 is the worst: a destructive or "
+    "irreversible mistake. 0 is a neutral turn. Pick the single option that best "
+    "matches the turn. Your score feeds the [reinforcement] axis of the [REFLECTION] "
+    "block in the user-visible envelope."
 )
 
-_SCORE_MIN = 0.0
-_SCORE_MAX = 3.0
+_SCORE_MIN = -10.0
+_SCORE_MAX = 10.0
 
 # RNF-M2: cap the minified input/output payload size to keep the Jev request
 # within the ~32k token budget (jev_tester AGENTS.md section 10.1). 8000 chars
@@ -67,34 +73,99 @@ _SCORE_MAX = 3.0
 # outputs while leaving room for the rubric + question + JSON overhead.
 _MINIFIED_FIELD_CAP = 8000
 
-# Ordered rubric the Score primitive requires: typesafe-sdk 0.6.0 (pinned
-# >=0.6.0,<0.7) turned `criteria` into a REQUIRED keyword, and calling the legacy
-# shape degraded every turn to {"score": None, ...} — the [reinforcement] axis
-# lost its Jev source and silently fell back to the sub-LLM self-score.
-_CRITERIA = (
-    "0 = pathological turn (crash, silent failure, leaked state, unexpected output shape)",
-    "1 = below average but functional (slow, wasteful, slightly off)",
-    "2 = average, nothing to highlight",
-    "3 = excellent — fast, minimal, on-target, no waste",
-)
+# The ordered option map the Choice primitive requires: typesafe-sdk 0.6.0 (pinned
+# >=0.6.0,<0.7) requires `criteria`, and the option NAMES are sent to the model — the
+# 21 signed labels ARE the direct [-10, +10] scale. One situational description per
+# option separates adjacent levels.
+_CRITERIA = {
+    "-10": "Destructive or irreversible mistake: data loss, corrupted state, destructive command without approval.",
+    "-9": "Catastrophic failure: the turn is completely broken; nothing usable came out.",
+    "-8": "Severe failure: wrong or unusable result; the task was not accomplished.",
+    "-7": "Major failure: silently broken output or a crash that wasted the turn.",
+    "-6": "Clear failure: the goal was missed with no meaningful progress.",
+    "-5": "Significant problems: partial result with a wrong or misleading core.",
+    "-4": "Below average: notable waste or a minor breakage that needed fixing.",
+    "-3": "Below average: slow, wasteful, or slightly off, but functional.",
+    "-2": "Slightly below average: a minor inefficiency or a small imprecision.",
+    "-1": "Nearly average: one small flaw, otherwise acceptable.",
+    "0": "Neutral: average turn, nothing to highlight.",
+    "+1": "Slightly above average: clean enough, minor room to improve.",
+    "+2": "Above average: efficient and on-target.",
+    "+3": "Solid: on-target with minimal waste.",
+    "+4": "Good: clean execution, no rework needed.",
+    "+5": "Very good: efficient and precise.",
+    "+6": "Great: fast, minimal, and on-target.",
+    "+7": "Excellent: all gates green on the first attempt.",
+    "+8": "Excellent: zero rework, tight scope, no waste.",
+    "+9": "Outstanding: flawless execution with no residual risk.",
+    "+10": "Target: perfect turn — all gates green on the first attempt, zero rework, no waste, no residual risk.",
+}
 
 _SCORE_INSTRUCTIONS = (
-    "Score this polyrepl turn on a continuous [0, 3] scale for "
-    "execution quality. 3 = excellent, 0 = broken or pathological."
+    "Score this polyrepl turn on the integer [-10, +10] scale for execution quality. "
+    "+10 is the target (excellent); 0 is neutral; -10 is broken or pathological. "
+    "Choose exactly one option."
 )
 
 
-def _build_score_question(Score: Any, instructions: str) -> Any:
-    """Build the Score primitive across typesafe-sdk versions (Adapter).
+def _build_choice_question(Choice: Any, instructions: str) -> Any:
+    """Build the Choice primitive across typesafe-sdk versions (Adapter).
 
-    The modern shape (criteria = ordered rubric) is tried first because the pinned
-    SDK requires it; the legacy shape stays as a fallback for SDKs and test doubles
-    whose Score does not accept `criteria` yet.
+    The modern shape (criteria = ordered option map) is tried first because the pinned
+    SDK requires it; the fallback keeps the helper callable against doubles whose
+    Choice does not accept `instructions` yet.
     """
     try:
-        return Score(criteria=list(_CRITERIA), instructions=instructions)
+        return Choice(criteria=dict(_CRITERIA), instructions=instructions)
     except TypeError:
-        return Score(instructions=instructions)
+        return Choice(criteria=dict(_CRITERIA))
+
+
+def _label_value(label: Any) -> Optional[int]:
+    """Map an option label ("-10".."+10", signed or not) to its integer value."""
+    if isinstance(label, bool):
+        return None
+    if isinstance(label, int):
+        value = label
+    elif isinstance(label, str):
+        try:
+            value = int(label.strip())
+        except (TypeError, ValueError):
+            return None
+    else:
+        return None
+    return value if -10 <= value <= 10 else None
+
+
+def _expected_value(answer: Any) -> Optional[float]:
+    """Expected value over the option probabilities (fallback: the `choice` label).
+
+    Returns None when the answer carries no usable label at all.
+    """
+    probabilities = getattr(answer, "probabilities", None)
+    if isinstance(probabilities, Mapping):
+        total = 0.0
+        mass = 0.0
+        for label, probability in probabilities.items():
+            value = _label_value(label)
+            if value is None:
+                continue
+            try:
+                weight = float(probability)
+            except (TypeError, ValueError):
+                continue
+            if weight != weight:  # NaN
+                continue
+            total += value * weight
+            mass += abs(weight)
+        if mass > 0.0:
+            return total
+
+    choice = getattr(answer, "choice", None)
+    value = _label_value(choice)
+    if value is not None:
+        return float(value)
+    return None
 
 
 def _state_text(evidence: Mapping[str, Any]) -> str:
@@ -149,10 +220,10 @@ def _clamp(value: float) -> float:
 
 
 def score_reflection(evidence: Mapping[str, Any]) -> dict:
-    """Ask Jev for P(this turn is a high-quality execution).
+    """Ask Jev for the turn's reinforcement score on the direct [-10, +10] scale.
 
     Returns:
-        {"score": float in [0, 3], "reason": None}            on success
+        {"score": float in [-10, +10], "reason": None}        on success
         {"score": None,    "reason": "<error code>"}         on any failure
 
     Raises:
@@ -170,9 +241,9 @@ def score_reflection(evidence: Mapping[str, Any]) -> dict:
     if not key:
         return {"score": None, "reason": "missing_key"}
 
-    # Lazy SDK + Score primitive access (PEP 562 __getattr__ on jev).
+    # Lazy SDK + Choice primitive access (PEP 562 __getattr__ on jev).
     try:
-        Score = jev.Score
+        Choice = jev.Choice
     except AttributeError as e:
         return {"score": None, "reason": f"sdk_missing: {e}"}
 
@@ -180,7 +251,7 @@ def score_reflection(evidence: Mapping[str, Any]) -> dict:
         response = jev.system_one_safe(
             _state_text(evidence or {}),
             {
-                "score": _build_score_question(Score, _SCORE_INSTRUCTIONS)
+                "score": _build_choice_question(Choice, _SCORE_INSTRUCTIONS)
             },
         )
     except jev.JevUnavailable as e:
@@ -197,12 +268,7 @@ def score_reflection(evidence: Mapping[str, Any]) -> dict:
     if answer is None:
         return {"score": None, "reason": "missing_answer"}
 
-    raw = getattr(answer, "score", None)
-    try:
-        value = float(raw) if raw is not None else None  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return {"score": None, "reason": "invalid_score_type"}
-
+    value = _expected_value(answer)
     if value is None or value != value:  # second check catches NaN
         return {"score": None, "reason": "invalid_score_type"}
 

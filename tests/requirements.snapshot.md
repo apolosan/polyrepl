@@ -767,7 +767,7 @@ IDs are unique: RF-500…RF-589 and RNF-500…RNF-529 were verified free before 
 - RF-633 (R6): the status report reflects the value read from disk at that instant.
 - RF-634 (R6): toggling merges — the language hint (RF-184), the tool-active flag (RF-189) and the UI locale survive every write.
 - RF-635 (R6): the [LEARNING] envelope section states `off - /polyrepl learning on` while disabled (never a stale card) and returns to the full card view once re-enabled.
-- RF-636 (R6): the learner is ON by default — a missing file, a missing key, a corrupt file or a read error all mean ON (fail-open to the documented default).
+- RF-636 (R6; AMENDED 2026-09-19 by explicit user instruction — "O mesmo modo '/polyrepl learning off' deve ser aplicado como PADRÃO/DEFAULT p/ o unsupervised learning"): the learner is OFF by default — a missing file, a missing key, a corrupt file or a read error all mean OFF (fail-CLOSED to the documented default); only the boolean `true` opts in. Restriction 15 exception (a): assertions that encoded the pre-amendment default were amended under this documented RF amendment. Covered by `tests/unit/defaults-off.test.ts` (C1-C7) + `tests/unit/learning-toggle.test.ts` (RF-636/RF-633/RNF-631) + `tests/unit/polyrepl-menu-learning.test.ts` (status line).
 - RNF-630 (R6): the toggle adds no cache and no extra process; recall is a single small file read per polyrepl turn.
 - RNF-631 (R6): the command notices are ASCII and exist in both i18n catalogs (`notice.learning.on|off|invalid`: `learning: on` / `aprendizado: ativado`).
 

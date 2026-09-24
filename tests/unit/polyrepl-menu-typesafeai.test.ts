@@ -11,7 +11,7 @@
 // users had no way to discover the toggle from the bare `/polyrepl` command.
 // This battery mirrors polyrepl-menu-learning.test.ts but targets the
 // typesafeai subdomain, including a Status line that reflects the
-// POLYREPL_JEV_ALL kill switch (default-on) and the credential-store key
+// POLYREPL_JEV_ALL kill switch (default-off since RF-typesafeai-default-off) and the credential-store key
 // presence.
 //
 // Test categories (per AGENTS.md §5 / I-5):
@@ -273,13 +273,13 @@ describe("RF-330: the Status section reflects the live typesafeai state", () => 
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  it("RF-330: with the kill switch unset/1, the status reports typesafeai as ON (default-on)", async () => {
+  it("RF-330: with the kill switch unset, the status reports typesafeai as OFF (default-off)", async () => {
     const pi = makeFakePi();
     delete process.env[ENV_ENABLE];
     const out = await runBare(pi);
     const label = escapeForRegex(catalogKey("en-us", "menu.status.typesafeai"));
-    const yes = escapeForRegex(catalogKey("en-us", "menu.status.yes"));
-    expect(out).toMatch(new RegExp(label + "[^\\n]*?" + yes));
+    const no = escapeForRegex(catalogKey("en-us", "menu.status.no"));
+    expect(out).toMatch(new RegExp(label + "[^\\n]*?" + no));
   });
 
   it("RF-330: after `typesafeai off`, the status reports OFF on the next bare /polyrepl", async () => {
@@ -305,13 +305,13 @@ describe("RF-330: the Status section reflects the live typesafeai state", () => 
     const pi = makeFakePi();
     delete process.env[ENV_ENABLE];
     let out = await runBare(pi);
-    expect(out).toContain(catalogKey("en-us", "menu.status.yes"));
-    process.env[ENV_ENABLE] = "0";
-    out = await runBare(pi);
     expect(out).toContain(catalogKey("en-us", "menu.status.no"));
+    process.env[ENV_ENABLE] = "1";
+    out = await runBare(pi);
+    expect(out).toContain(catalogKey("en-us", "menu.status.yes"));
     delete process.env[ENV_ENABLE];
     out = await runBare(pi);
-    expect(out).toContain(catalogKey("en-us", "menu.status.yes"));
+    expect(out).toContain(catalogKey("en-us", "menu.status.no"));
   });
 });
 

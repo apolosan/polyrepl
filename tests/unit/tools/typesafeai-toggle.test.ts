@@ -775,12 +775,12 @@ describe(`${TYPESAFE_SUBDOMAIN} subcommand (Plan Passo 0.0c, sub-task 3/3)`, () 
 
     // ---- T16: kill-switch env var visibility (correlated env var) ----
 
-    it("T16a POLYREPL_JEV_ALL unset -> message reports default-on (absence means enabled)", () => {
+    it("T16a POLYREPL_JEV_ALL unset -> message reports default-off (absence means disabled)", () => {
       delete process.env.POLYREPL_JEV_ALL;
       mockExistsSync.mockReturnValue(false);
       const r = handleTypesafeaiSubcommand(["status"]);
-      expect(r.enabled).toBe(true);
-      expect(r.message).toMatch(/POLYREPL_JEV_ALL\s*[:=]?\s*(unset|absent|default-on)/i);
+      expect(r.enabled).toBe(false);
+      expect(r.message).toMatch(/POLYREPL_JEV_ALL\s*[:=]?\s*(unset|absent|default-off)/i);
     });
 
     it("T16b POLYREPL_JEV_ALL=0 -> message reports disabled (kill switch off)", () => {

@@ -1,15 +1,17 @@
 /**
  * RF-630/633/634/636 + RNF-631: the `/polyrepl learning on|off` toggle.
  *
- * The unsupervised learner is ON by default (RF-636) and the user may turn it off at any moment.
+ * The unsupervised learner is OFF by default (RF-636, AMENDED 2026-09-19 by explicit user
+ * instruction: `/polyrepl learning off` is the shipped default) and the user may opt in at any
+ * moment with `/polyrepl learning on`.
  * The choice is persisted in `.agent/polyrepl-state.json` — the SAME file that holds the language
  * hint (RF-184) and the polyrepl tool-active flag (RF-189) — and every write merges, so toggling
  * never clobbers the other keys (RF-634).
  *
  * There is deliberately NO in-memory cache: the file is the single source of truth, which is what
  * makes the toggle take effect on the VERY NEXT polyrepl invocation, in this process and in any
- * other (RF-631/RNF-631). A read failure fails OPEN to the documented default (ON) so a corrupted
- * state file can never silently disable the learner.
+ * other (RF-631/RNF-631). A read failure fails CLOSED to the documented default (OFF) so a corrupted
+ * state file can never silently ENABLE the learner (RF-636 amended).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -65,19 +67,20 @@ export function rememberLearningActive(active: boolean, projectRoot?: string): v
 }
 
 /**
- * Read the flag. Defaults to `true` (learner ON) when the file is missing, unreadable, the key is
- * absent or its value is not `false` — disabling the learner must always be a deliberate act.
+ * Read the flag. Defaults to `false` (learner OFF) when the file is missing, unreadable, the key is
+ * absent or its value is not the boolean `true` — ENABLING the learner must always be a deliberate
+ * act (RF-636, amended 2026-09-19).
  */
 export function recallLearningActive(projectRoot?: string): boolean {
   try {
     const root = projectRoot ?? process.cwd();
     const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-    if (!fs.existsSync(p)) return true;
+    if (!fs.existsSync(p)) return false;
     const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    return data[LEARNING_ACTIVE_KEY] !== false;
+    return data[LEARNING_ACTIVE_KEY] === true;
   } catch (e) {
-    // RF-188: read errors MUST be visible (no silent swallow) — and they fail OPEN to ON.
+    // RF-188: read errors MUST be visible (no silent swallow) — and they fail CLOSED to OFF.
     console.warn("polyrepl: failed to read learning active state", e);
-    return true;
+    return false;
   }
 }

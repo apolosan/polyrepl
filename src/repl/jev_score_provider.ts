@@ -14,13 +14,17 @@
 //   input  : JevScoreProviderInput (subset of ReflectionInput)
 //   output : { score: number | null, reason?: string }   — never throws
 //
+// Scale (RF-typesafeai-score-direct-scale): the score is the expected value the Python
+// helper computed DIRECTLY on the integer [-10, +10] scale; this adapter only clamps
+// defensively to that band — there is no [0, 3] remap here.
+//
 // Failure modes (all returned, never raised):
 //   "no_kernel"     — kernel handle is undefined (Lua mode / no PYREPL)
 //   "kernel_error"  — kernel.execute() threw
 //   "empty_output"  — kernel returned "" or whitespace
 //   "invalid_json"  — kernel returned non-JSON or non-string
 //   "null_score"    — JSON has score=null (passes reason through if present)
-//   "out_of_range"  — score < 0 or > 3 before clamping is a defensive check
+//   "out_of_range"  — score < -10 or > +10 before clamping is a defensive check
 //
 // Design patterns:
 //   - Adapter : wraps PYREPL kernel.execute(code) into a typed async function
@@ -74,8 +78,8 @@ export interface JevScoreProvider {
   scoreReflection: (input: JevScoreProviderInput) => Promise<JevScoreProviderResult>;
 }
 
-const SCORE_MIN = 0;
-const SCORE_MAX = 3;
+const SCORE_MIN = -10;
+const SCORE_MAX = 10;
 
 /**
  * Build the Python snippet that imports helpers.jev_score and prints a single

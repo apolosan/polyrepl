@@ -2,7 +2,8 @@
 /**
  * RF-630/633/634/636 + RNF-631/632: the `/polyrepl learning on|off` toggle.
  *
- * The learner is ON by default and the user can turn it off at any time; the choice lives in
+ * The learner is OFF by default (RF-636 amended 2026-09-19: `/polyrepl learning off` is the shipped
+ * default) and the user opts in at any time; the choice lives in
  * `.agent/polyrepl-state.json` (same file as the language hint and the tool-active flag, without
  * clobbering them) and the FILE is the single source of truth — no cache — so the very next
  * polyrepl invocation (and any other process) observes the new value.
@@ -70,14 +71,14 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it("RF-636: the learner is ON by default — absent file, absent key and corrupt file all mean ON", () => {
-    expect(recallLearningActive(root)).toBe(true);
-    expect(recallLearningActive(path.join(root, "nonexistent"))).toBe(true);
+  it("RF-636: the learner is OFF by default — absent file, absent key and corrupt file all mean OFF", () => {
+    expect(recallLearningActive(root)).toBe(false);
+    expect(recallLearningActive(path.join(root, "nonexistent"))).toBe(false);
     fs.mkdirSync(path.dirname(stateFile(root)), { recursive: true });
     fs.writeFileSync(stateFile(root), JSON.stringify({ __polyrepl_last_used_language__: "python" }));
-    expect(recallLearningActive(root)).toBe(true);
+    expect(recallLearningActive(root)).toBe(false);
     fs.writeFileSync(stateFile(root), "{ corrupt");
-    expect(recallLearningActive(root)).toBe(true);
+    expect(recallLearningActive(root)).toBe(false);
   });
 
   it("RF-634: toggling preserves every other persisted key (language hint, tool flag, locale)", () => {
@@ -94,8 +95,10 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
   });
 
   it("RNF-631: no in-memory cache — an out-of-band write is honoured by the very next read", () => {
-    expect(recallLearningActive(root)).toBe(true);
+    expect(recallLearningActive(root)).toBe(false); // amended default: OFF
     fs.mkdirSync(path.dirname(stateFile(root)), { recursive: true });
+    fs.writeFileSync(stateFile(root), JSON.stringify({ [LEARNING_ACTIVE_KEY]: true }));
+    expect(recallLearningActive(root)).toBe(true);
     fs.writeFileSync(stateFile(root), JSON.stringify({ [LEARNING_ACTIVE_KEY]: false }));
     expect(recallLearningActive(root)).toBe(false);
     fs.writeFileSync(stateFile(root), JSON.stringify({ [LEARNING_ACTIVE_KEY]: true }));
@@ -117,12 +120,12 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
   it("RF-633: bare `/polyrepl learning` reports the current state without changing it", async () => {
     const h = harness(root);
     await h.run("learning");
-    expect(recallLearningActive(root)).toBe(true);
-    expect(h.notices[0]).toMatch(/on|ativado/i);
-    await h.run("learning off");
-    await h.run("learning");
     expect(recallLearningActive(root)).toBe(false);
-    expect(h.notices[2]).toMatch(/off|desativado/i);
+    expect(h.notices[0]).toMatch(/off|desativado/i);
+    await h.run("learning on");
+    await h.run("learning");
+    expect(recallLearningActive(root)).toBe(true);
+    expect(h.notices[2]).toMatch(/on|ativado/i);
   });
 
   it("RF-630: an invalid argument explains the usage and leaves the state untouched", async () => {
