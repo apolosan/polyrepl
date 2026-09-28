@@ -1,0 +1,439 @@
+"""RF-2005..RF-2009 / RNF-2003 / RNF-2006 / RNF-2007: the v3 recommendation engine.
+
+Pipeline (once the pair floor is reached): X-Means over ENVIRONMENT_UNIVERSE -> classify the CURRENT
+environment -> select the top-K pairs of that cluster ranked by (score desc, frequency desc, ts desc)
+-> render each ACTION side as its stored narrative. Below the floor the engine ONLY reports the
+progress; it never clusters and never recommends. Every failure degrades to `active: False`.
+"""
+import json
+import math
+import os
+import time
+import base64
+
+from . import keras_ae
+from . import keras_xmeans as kx
+from . import pairs as pv
+from . import textvec
+from . import universes as uni
+from .store import Store
+
+MIN_SAMPLES_DEFAULT = 20
+MIN_SAMPLES_MIN, MIN_SAMPLES_MAX = 5, 500
+TOP_K_DEFAULT = 3
+TOP_K_MIN, TOP_K_MAX = 1, 10
+RECOMMENDATION_TEXT_CAP = 400
+STATUS_FILE = "v3_status.json"
+STATE_FILE = os.path.join(".agent", "polyrepl-state.json")
+STATE_TOP_K = "__polyrepl_learning_top_k__"
+STATE_MIN_SAMPLES = "__polyrepl_learning_min_samples__"
+
+k_max_for = kx.k_max_for
+
+
+def _clamp(value, lo, hi, default):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, number))
+
+
+def _state_knob(project_root, key):
+    try:
+        path = os.path.join(os.path.abspath(project_root or "."), STATE_FILE)
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh).get(key)
+    except Exception:
+        return None
+
+
+def resolve_top_k(value=None, project_root=None) -> int:
+    """Explicit argument > `.agent/polyrepl-state.json` > default; clamped to [1, 10] (RF-2007)."""
+    if value is None:
+        value = _state_knob(project_root, STATE_TOP_K)
+    return _clamp(value, TOP_K_MIN, TOP_K_MAX, TOP_K_DEFAULT)
+
+
+def resolve_min_samples(value=None, project_root=None) -> int:
+    """Explicit argument > state file > default; clamped to [5, 500] (RF-2005)."""
+    if value is None:
+        value = _state_knob(project_root, STATE_MIN_SAMPLES)
+    return _clamp(value, MIN_SAMPLES_MIN, MIN_SAMPLES_MAX, MIN_SAMPLES_DEFAULT)
+
+
+def status_path(project_root) -> str:
+    return os.path.join(uni.learning_dir(project_root), STATUS_FILE)
+
+
+def read_v3_status(project_root) -> dict:
+    default = {"action_universe_size": 0, "env_universe_size": 0, "pair_count": 0,
+               "clusters": 0, "cluster_id": None, "top_k": TOP_K_DEFAULT,
+               "min_samples": MIN_SAMPLES_DEFAULT, "recommendations_count": 0,
+               "active": False, "reason": "no-data", "updated_at": None, "degraded": None}
+    try:
+        with open(status_path(project_root), encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            default.update(data)
+    except Exception:
+        pass
+    return default
+
+
+def _write_status(project_root, snap) -> None:
+    try:
+        os.makedirs(uni.learning_dir(project_root), exist_ok=True)
+        tmp = status_path(project_root) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(snap, fh, ensure_ascii=False)
+        os.replace(tmp, status_path(project_root))
+    except Exception:
+        pass
+
+
+def _classify(env_latent, centroids) -> int:
+    best, best_d = 0, float("inf")
+    for idx, c in enumerate(centroids):
+        d = sum((float(a) - float(b)) ** 2 for a, b in zip(env_latent, c))
+        if d < best_d:
+            best, best_d = idx, d
+    return best
+
+
+def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samples=None) -> dict:
+    """Recommend up to K actions for the current environment. NEVER raises (RNF-2006)."""
+    started = time.perf_counter()
+    out = {"active": False, "reason": "no-data", "floor": {"current": 0, "required": MIN_SAMPLES_DEFAULT},
+           "clusters": 0, "cluster_id": None, "recommendations": [], "k_max": 0,
+           "runtime_ms": 0.0, "degraded": None}
+    try:
+        k_resolved = resolve_top_k(top_k, project_root)
+        m_resolved = resolve_min_samples(min_samples, project_root)
+        pairs = pv.load_pairs(project_root)
+        env_rows = uni.load_env_universe(project_root)
+        action_rows = {row.get("id"): row for row in uni.load_action_universe(project_root)
+                       if row.get("id")}
+        out["floor"] = {"current": len(pairs), "required": m_resolved}
+        out["top_k"] = k_resolved
+
+        if env_latent is None:
+            if env_text:
+                latent, info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(env_text))
+                env_latent = latent
+                out["degraded"] = info.get("degraded")
+            else:
+                out["reason"] = "no-current-vector"
+                return _finish(project_root, out, started)
+
+        if len(pairs) < m_resolved:
+            out["reason"] = "below-floor"
+            return _finish(project_root, out, started)
+        if not env_rows:
+            out["reason"] = "empty-environment-universe"
+            return _finish(project_root, out, started)
+
+        # RF-AE-KERAS-SPACE: cluster ONLY the rows whose latent belongs to the encoder currently in
+        # force. A row that recorded a DIFFERENT encoder (e.g. the deterministic fallback written
+        # while no artifact existed) lives in another latent space, so mixing it would corrupt the
+        # geometry. Rows without an identity (explicitly supplied latents, legacy rows) stay
+        # eligible — that is what keeps pre-existing stores usable.
+        current = keras_ae.encoder_identity(project_root)
+        usable, foreign = [], 0
+        for row in env_rows:
+            latent = row.get("latent") or []
+            if len(latent) != len(env_latent):
+                continue
+            meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+            owner = (meta or {}).get("encoder")
+            if owner and owner != current:
+                foreign += 1
+                continue
+            usable.append((row, latent))
+        if not usable:
+            out["reason"] = "no-vectors-in-current-space" if foreign else "no-usable-env-vectors"
+            return _finish(project_root, out, started)
+        out["space"] = {"current": current, "used": len(usable), "foreign": foreign}
+        latents = [latent for _row, latent in usable]
+
+        k_cap = k_max_for(len(latents))
+        res = kx.xmeans(latents, k_max=k_cap, seed=0)
+        out["clusters"] = res["k"]
+        out["k_max"] = k_cap
+        out["degraded"] = out["degraded"] or res.get("degraded")
+        if res["k"] == 0 or not res["centroids"]:
+            out["reason"] = "clustering-empty"
+            return _finish(project_root, out, started)
+        cluster_id = _classify(env_latent, res["centroids"])
+        out["cluster_id"] = cluster_id
+
+        # Labels are 1:1 with `latents`, which is 1:1 with `usable`; pairing on the ORIGINAL
+        # env_rows (as before) shifted every label as soon as one row was filtered out.
+        label_by_env = {}
+        for (row, _latent), label in zip(usable, res["labels"]):
+            label_by_env[row.get("id")] = label
+
+        grouped = {}
+        for pair in pairs:
+            if label_by_env.get(pair.get("env_id")) != cluster_id:
+                continue
+            key = pair.get("action_id")
+            entry = grouped.setdefault(key, {"action_id": key, "score": pair.get("score", 0.0),
+                                             "freq": 0, "ts": pair.get("ts", 0.0)})
+            entry["freq"] += 1
+            if float(pair.get("score", 0.0)) > float(entry["score"]):
+                entry["score"] = float(pair.get("score", 0.0))
+            # `or 0.0` (not just a default): a JSONL/SQL producer may carry an explicit None.
+            entry["ts"] = max(float(entry["ts"]), float(pair.get("ts") or 0.0))
+
+        ranked = sorted(grouped.values(), key=lambda e: (-float(e["score"]), -int(e["freq"]), -float(e["ts"])))
+        for rank, entry in enumerate(ranked[:k_resolved], start=1):
+            row = action_rows.get(entry["action_id"]) or {}
+            text = str(row.get("text") or "")[:RECOMMENDATION_TEXT_CAP]
+            out["recommendations"].append({"rank": rank, "score": round(float(entry["score"]), 1),
+                                           "text": text, "action_id": entry["action_id"],
+                                           "freq": int(entry["freq"])})
+        out["active"] = len(out["recommendations"]) > 0
+        out["reason"] = "ok" if out["active"] else "no-pairs-in-cluster"
+        return _finish(project_root, out, started)
+    except Exception as exc:                                   # pragma: no cover - degraded path
+        out["reason"] = "degraded"
+        out["degraded"] = f"{type(exc).__name__}"
+        return _finish(project_root, out, started)
+
+
+def _finish(project_root, out, started) -> dict:
+    out["runtime_ms"] = (time.perf_counter() - started) * 1000.0
+    _write_recommendations(project_root, out)
+    snap = {"action_universe_size": len(uni.load_action_universe(project_root)),
+            "env_universe_size": len(uni.load_env_universe(project_root)),
+            "pair_count": pv.pair_count(project_root),
+            "clusters": out.get("clusters", 0), "cluster_id": out.get("cluster_id"),
+            "top_k": out.get("top_k", TOP_K_DEFAULT),
+            "min_samples": out.get("floor", {}).get("required", MIN_SAMPLES_DEFAULT),
+            "recommendations_count": len(out.get("recommendations") or []),
+            "active": bool(out.get("active")), "reason": out.get("reason"),
+            "updated_at": time.time(), "degraded": out.get("degraded"),
+            "runtime_ms": out["runtime_ms"]}
+    _write_status(project_root, snap)
+    return out
+
+
+def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent=None, action_latent=None) -> dict:
+    """One-call turn registration: env + action + pair (RF-2001/RF-2002/RF-2004).
+
+    Writes to BOTH:
+    - SQL (vectors, bodies, pairs) via uni.write + pv.append_pair
+    - JSONL (cold fallback) via uni.record_env/action + pv.append_pair JSONL half
+
+    Returns the integer turn_ids (from uni.write) as the canonical env/action IDs,
+    with the legacy UUID jsonl_id preserved as a sibling field for backward compat.
+    """
+    if env_latent is None:
+        env_latent, env_info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(env_text))
+    else:
+        env_info = {"degraded": None}
+    if action_latent is None:
+        action_latent, act_info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(action_text))
+    else:
+        act_info = {"degraded": None}
+    # Cold fallback: legacy JSONL writes (preserved for backward compat with pre-CR pairs.jsonl consumers)
+    env_jsonl = uni.record_env(project_root, env_text, latent=env_latent, meta=meta)
+    act_jsonl = uni.record_action(project_root, action_text, latent=action_latent, meta=meta)
+    env = {"ok": env_jsonl.get("ok", False), "id": None, "jsonl_id": env_jsonl.get("id")}
+    act = {"ok": act_jsonl.get("ok", False), "id": None, "jsonl_id": act_jsonl.get("id")}
+    pair = {"ok": False, "error": "environment not recorded"}
+    if env["ok"] and act["ok"]:
+        # SQL path: write latents + bodies + pairs via Store. CRIT-3 of REDESIGN_NEW_UNSUPERVISED_LEARNING.
+        store = Store(project_root)
+        try:
+            env_turn_id = uni.write(store, kind="environment", text=env_text, latent=env_latent)
+            act_turn_id = uni.write(store, kind="action", text=action_text, latent=action_latent)
+            pv.append_pair(store, env_id=env_turn_id, action_id=act_turn_id,
+                           score=float(score), freq=1)
+            env["id"] = int(env_turn_id)
+            act["id"] = int(act_turn_id)
+            pair = {"ok": True, "env_id": env_turn_id, "action_id": act_turn_id,
+                    "score": float(score), "freq": 1}
+        finally:
+            store.close()
+    return {"env": env, "action": act, "pair": pair,
+            "degraded": env_info.get("degraded") or act_info.get("degraded") or None}
+
+
+def recommendations_path(project_root) -> str:
+    return os.path.join(uni.learning_dir(project_root), "recommendations.json")
+
+
+
+
+def _serialize_line(r, *, body_zstd=None, store=None, project_root=None):
+    """T-rec-04 wire: include body_zstd_b64 alongside text for downstream TS decompression.
+
+    MED-5/6 of REDESIGN_NEW_UNSUPERVISED_LEARNING.md: accept optional injected sources for
+    body_zstd so we don't reopen Store per line and don't rely on a __file__-based heuristic.
+
+    Precedence: body_zstd > store.get_body() > new Store(project_root).
+    """
+    line = {"rank": r.get("rank"), "score": r.get("score"),
+            "text": r.get("text"), "freq": r.get("freq"),
+            "action_id": r.get("action_id")}
+    action_id = r.get("action_id")
+    if action_id is None or action_id == "":
+        return line
+    raw = None
+    try:
+        if body_zstd is not None:
+            raw = body_zstd
+        elif store is not None:
+            try:
+                raw = store.get_body(int(action_id))
+            except Exception:
+                raw = None
+        elif project_root is not None:
+            try:
+                _db = Store(project_root)
+                try:
+                    raw = _db.get_body(int(action_id))
+                finally:
+                    _db.close()
+            except Exception:
+                raw = None
+        if raw is not None:
+            line["body_zstd_b64"] = base64.b64encode(raw).decode("ascii")
+    except Exception:
+        pass
+    return line
+
+
+def _write_recommendations(project_root, out) -> None:
+    """Persist the last computed recommendation payload for the TS [RECOMMENDED_ACTIONS] renderer.
+
+    MED-5: opens Store ONCE per call (not per line) and passes it to _serialize_line.
+    """
+    try:
+        store = Store(project_root)
+        try:
+            payload = {"ts": time.time(), "active": bool(out.get("active")),
+                       "reason": out.get("reason"), "floor": out.get("floor"),
+                       "clusters": out.get("clusters", 0), "cluster_id": out.get("cluster_id"),
+                       "top_k": out.get("top_k", TOP_K_DEFAULT),
+                       "degraded": out.get("degraded"),
+                       "lines": [_serialize_line(r, store=store)
+                                 for r in (out.get("recommendations") or [])]}
+        finally:
+            store.close()
+        os.makedirs(uni.learning_dir(project_root), exist_ok=True)
+        tmp = recommendations_path(project_root) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False)
+        os.replace(tmp, recommendations_path(project_root))
+    except Exception:
+        pass
+
+
+# ============================================================================
+# CLI entry point (RF-2006/RF-2004): ONE process invocation per polyrepl turn.
+#
+#   python3 -m learning.recommend --project-root <root> --env-text <text> [--top-k N]
+#   python3 -m learning.recommend --project-root <root> --record-turn \
+#           --env-text <t> --action-text <t> --score <n> [--turn <id>]
+#
+# Both modes print ONE JSON line and never raise: the host treats any failure as a degradation.
+# ============================================================================
+def _cli_argv(argv):
+    opts = {"project_root": ".", "env_text": None, "action_text": None, "score": None,
+            "top_k": None, "turn": None, "record_turn": False}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--record-turn":
+            opts["record_turn"] = True
+        elif a == "--project-root" and i + 1 < len(argv):
+            i += 1; opts["project_root"] = argv[i]
+        elif a == "--env-text" and i + 1 < len(argv):
+            i += 1; opts["env_text"] = argv[i]
+        elif a == "--action-text" and i + 1 < len(argv):
+            i += 1; opts["action_text"] = argv[i]
+        elif a == "--score" and i + 1 < len(argv):
+            i += 1
+            try:
+                opts["score"] = float(argv[i])
+            except ValueError:
+                opts["score"] = None
+        elif a == "--top-k" and i + 1 < len(argv):
+            i += 1; opts["top_k"] = argv[i]
+        elif a == "--turn" and i + 1 < len(argv):
+            i += 1; opts["turn"] = argv[i]
+        i += 1
+    return opts
+
+
+def main(argv=None) -> int:
+    import sys as _sys
+    opts = _cli_argv(_sys.argv[1:] if argv is None else argv)
+    root = opts["project_root"]
+    try:
+        if opts["record_turn"]:
+            res = learn_turn(root, opts.get("env_text") or "", opts.get("action_text") or "",
+                             opts.get("score"), meta={"turn": opts.get("turn")})
+            _sys.stdout.write(json.dumps({"ok": bool(res.get("pair", {}).get("ok")),
+                                          "mode": "record-turn",
+                                          "pair": res.get("pair"),
+                                          "degraded": res.get("degraded")}) + "\n")
+            return 0
+        out = recommend(root, env_text=opts.get("env_text"), top_k=opts.get("top_k"))
+        _sys.stdout.write(json.dumps({"ok": True, "mode": "recommend", "active": out.get("active"),
+                                      "reason": out.get("reason"), "floor": out.get("floor"),
+                                      "clusters": out.get("clusters"),
+                                      "recommendations": out.get("recommendations"),
+                                      "degraded": out.get("degraded")}) + "\n")
+        return 0
+    except Exception as exc:                                   # RNF-2006: never traceback at the host
+        _sys.stdout.write(json.dumps({"ok": False, "degraded": f"{type(exc).__name__}: {exc}"}) + "\n")
+        return 0
+
+
+# L4 / Passo 4: SQL JOIN reader — top-K pairs for env_id, with bodies (zstd) joined.
+import zstandard as _zstd_rec
+
+
+def topk_for_env(store, env_id: int, k: int = 3) -> list:
+    """T-rec-01..03: return top-K pairs for env_id, ordered by (score DESC, freq DESC).
+
+    Each entry is a dict with keys: action_id, score, freq, body_zstd (bytes or None),
+    body_text (str), body_missing (bool). body_status='missing' → placeholder text.
+    """
+    env_id, k = int(env_id), int(k)
+    rows = store.conn.execute(
+        "SELECT p.action_id, p.score, p.freq, b.body_zstd, v.body_status "
+        "FROM pairs p "
+        "LEFT JOIN vectors v ON v.turn_id = p.action_id "
+        "LEFT JOIN bodies  b ON b.turn_id = p.action_id "
+        "WHERE p.env_id = ? "
+        "ORDER BY p.score DESC, p.freq DESC LIMIT ?",
+        (env_id, k),
+    ).fetchall()
+    out = []
+    for action_id, score, freq, body_zstd, body_status in rows:
+        entry = {
+            "action_id": int(action_id),
+            "score": float(score),
+            "freq": int(freq),
+            "body_zstd": bytes(body_zstd) if body_zstd is not None else None,
+            "body_missing": (body_status == "missing") or (body_zstd is None),
+        }
+        if entry["body_missing"]:
+            entry["body_text"] = "[no saved context — pre-bodies migration]"
+        else:
+            try:
+                entry["body_text"] = _zstd_rec.decompress(entry["body_zstd"]).decode("utf-8")
+            except Exception:
+                entry["body_text"] = "[corrupted body]"
+                entry["body_missing"] = True
+        out.append(entry)
+    return out
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

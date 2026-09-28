@@ -145,3 +145,94 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
     }
   });
 });
+
+
+// RF-2005/RF-2007 (v3): parametrizable learner knobs — top-k / min-samples.
+import {
+  clampTopK,
+  clampMinSamples,
+  recallLearningTopK,
+  recallLearningMinSamples,
+  rememberLearningKnob,
+  TOP_K_KEY,
+  MIN_SAMPLES_KEY,
+  TOP_K_DEFAULT,
+  MIN_SAMPLES_DEFAULT,
+} from "../../src/repl/learning-flag.js";
+
+describe("parseLearningToggle knobs (RF-2005/RF-2007)", () => {
+  it("RF-2007: parses `learning top-k <N>` and `learning min-samples <N>` with aliases", () => {
+    expect(parseLearningToggle("learning top-k 5")).toEqual({ kind: "learning", state: "top-k", value: 5 });
+    expect(parseLearningToggle("learning topk 2")).toEqual({ kind: "learning", state: "top-k", value: 2 });
+    expect(parseLearningToggle("learning min-samples 25")).toEqual({ kind: "learning", state: "min-samples", value: 25 });
+    expect(parseLearningToggle("learning min_samples 7")).toEqual({ kind: "learning", state: "min-samples", value: 7 });
+  });
+
+  it("RF-2007: a non-integer knob argument is invalid, never silently coerced", () => {
+    for (const raw of ["learning top-k abc", "learning top-k 3.5", "learning min-samples x", "learning min-samples -"]) {
+      expect(parseLearningToggle(raw), raw).toEqual({ kind: "learning", state: "invalid" });
+    }
+  });
+
+  it("RF-2007: unknown three-token verbs stay invalid", () => {
+    expect(parseLearningToggle("learning foo 3")).toEqual({ kind: "learning", state: "invalid" });
+  });
+});
+
+describe("learner knob clamping (RF-2005/RF-2007)", () => {
+  it("RF-2007: top-K clamps to [1, 10] and defaults to 3 when unparsable", () => {
+    expect(clampTopK(0)).toBe(1);
+    expect(clampTopK(99)).toBe(10);
+    expect(clampTopK(4)).toBe(4);
+    expect(clampTopK("abc")).toBe(TOP_K_DEFAULT);
+    expect(clampTopK(undefined)).toBe(TOP_K_DEFAULT);
+  });
+
+  it("RF-2005: min-samples clamps to [5, 500] and defaults to 20 when unparsable", () => {
+    expect(clampMinSamples(1)).toBe(5);
+    expect(clampMinSamples(9000)).toBe(500);
+    expect(clampMinSamples(30)).toBe(30);
+    expect(clampMinSamples("abc")).toBe(MIN_SAMPLES_DEFAULT);
+    expect(clampMinSamples(null)).toBe(MIN_SAMPLES_DEFAULT);
+  });
+});
+
+describe("learner knob persistence (RF-2005/RF-2007/RF-634)", () => {
+  let root: string;
+  beforeEach(() => {
+    root = tmpRoot();
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("RF-2007: knob defaults apply on a fresh project", () => {
+    expect(recallLearningTopK(root)).toBe(TOP_K_DEFAULT);
+    expect(recallLearningMinSamples(root)).toBe(MIN_SAMPLES_DEFAULT);
+  });
+
+  it("RF-2007: persist + recall round-trips and clamps on write", () => {
+    expect(rememberLearningKnob(TOP_K_KEY, 8, root)).toBe(8);
+    expect(recallLearningTopK(root)).toBe(8);
+    expect(rememberLearningKnob(TOP_K_KEY, 99, root)).toBe(10);
+    expect(recallLearningTopK(root)).toBe(10);
+  });
+
+  it("RF-634: writing a knob preserves the learner flag, the language hint and the other knob", () => {
+    rememberLanguage("python", root);
+    rememberLearningActive(true, root);
+    rememberLearningKnob(MIN_SAMPLES_KEY, 12, root);
+    rememberLearningKnob(TOP_K_KEY, 2, root);
+    const state = readState(root);
+    expect(state[TOP_K_KEY]).toBe(2);
+    expect(state[MIN_SAMPLES_KEY]).toBe(12);
+    expect(state[LEARNING_ACTIVE_KEY]).toBe(true);
+    expect(state.__polyrepl_last_used_language__).toBe("python");
+    expect(recallLanguage(root)).toBe("python");
+  });
+
+  it("RF-2007: an out-of-band knob write is honoured by the very next read (file is the truth)", () => {
+    fs.mkdirSync(path.dirname(stateFile(root)), { recursive: true });
+    fs.writeFileSync(stateFile(root), JSON.stringify({ [TOP_K_KEY]: 6, [MIN_SAMPLES_KEY]: 9 }));
+    expect(recallLearningTopK(root)).toBe(6);
+    expect(recallLearningMinSamples(root)).toBe(9);
+  });
+});

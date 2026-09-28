@@ -111,6 +111,11 @@ def test_rf_fix_lib_12_recursive_pack_fails_fast():
     stderr. The test asserts BOTH: (1) the import finishes fast, and
     (2) at least one RecursionError surfaces.
     """
+    # RF-FIX-LIB-12 (amended 2026-09-26): the framework's per-pack defensive net is SILENT by
+    # design (framework.py:206-215) and surfaces the captured exception only on the documented
+    # opt-in path POLYREPL_FRAMEWORK_DEBUG. The assertion is unchanged (the RecursionError must be
+    # visible and the import must finish fast); the observation point moves to that debug channel.
+    os.environ["POLYREPL_FRAMEWORK_DEBUG"] = "1"
     # We simulate the recursive pack by monkey-patching
     # importlib.util.spec_from_file_location to recurse. The framework's
     # auto-register loop catches the per-pack RecursionError and continues

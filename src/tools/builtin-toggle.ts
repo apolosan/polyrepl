@@ -32,6 +32,11 @@ import { recallLanguage } from "./polyrepl.js";
 import * as fs from "node:fs";
 import {
   parseLearningToggle,
+  rememberLearningKnob,
+  recallLearningTopK,
+  recallLearningMinSamples,
+  TOP_K_KEY,
+  MIN_SAMPLES_KEY,
   recallLearningActive,
   rememberLearningActive,
 } from "../repl/learning-flag.js";
@@ -173,6 +178,8 @@ export function buildMenu(api: BuiltinToggleApi): string {
     `  ${t("menu.status.activeRepl")}: ${replLang}`,
     `  ${t("menu.status.tool")}: ${polyreplActive ? t("menu.status.yes") : t("menu.status.no")}`,
     `  ${t("menu.status.learning")}: ${recallLearningActive() ? t("menu.status.yes") : t("menu.status.no")}`,
+    `  ${t("menu.status.learningTopK")}: ${recallLearningTopK()}`,
+    `  ${t("menu.status.learningMinSamples")}: ${recallLearningMinSamples()}`,
     `  ${t("menu.status.typesafeai")}: ${isTypesafeaiEnabled() ? t("menu.status.yes") : t("menu.status.no")}`,
     `  ${t("menu.status.builtins")}: ${builtinActiveCount}`,
     `  ${t("menu.status.extensions")}: ${otherActiveCount}`,
@@ -185,6 +192,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     `  /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
     `  /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
     `  /polyrepl ${t("menu.cmd.learning")}   — ${t("menu.cmd.learning.detail")}`,
+    `  /polyrepl ${t("menu.cmd.learning.knobs")}   — ${t("menu.cmd.learning.knobs.detail")}`,
     `  /polyrepl ${t("menu.cmd.typesafeai")} — ${t("menu.cmd.typesafeai.detail")}`,
     `  /polyrepl ${t("menu.cmd.libraries")}  — ${t("menu.cmd.libraries.detail")}`,
     `  /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
@@ -248,6 +256,16 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         const learningRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
         if (learningCmd.state === "on" || learningCmd.state === "off") {
           rememberLearningActive(learningCmd.state === "on", learningRoot);
+        }
+        if (learningCmd.state === "top-k") {
+          const applied = rememberLearningKnob(TOP_K_KEY, learningCmd.value, learningRoot);
+          notify(t("learning.topK.set", { n: String(applied) }), "info");
+          return;
+        }
+        if (learningCmd.state === "min-samples") {
+          const applied = rememberLearningKnob(MIN_SAMPLES_KEY, learningCmd.value, learningRoot);
+          notify(t("learning.minSamples.set", { n: String(applied) }), "info");
+          return;
         }
         if (learningCmd.state === "invalid") {
           notify(t("notice.learning.invalid"), "info");

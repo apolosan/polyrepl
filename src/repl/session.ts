@@ -83,6 +83,12 @@ export class LuaReplSession {
   public pyBoot: BootInfo | null = null;
   /** Binário do interpretador resolvido (rótulo [ENV] verídico). */
   public interpreterBin = "";
+  /** RF-2015: [bin, ...discoveryArgs] — the learner CLI must run under THIS interpreter. */
+  get interpreterArgv(): string[] {
+    if (!this.interpreterBin) return [];
+    const args = (this.discovery as { args?: string[] } | null)?.args ?? [];
+    return [this.interpreterBin, ...args];
+  }
   public agentVersion = 1;
   constructor(
     public readonly projectRoot: string,

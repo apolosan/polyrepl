@@ -15,6 +15,10 @@ import { t, CATALOGS as _CATALOGS_LABELS } from "../i18n/index.js";
 export const ENV_MAX_BYTES = 240;
 
 export interface EnvelopeInput {
+  /** RF-2003: [SITUATION] body (RLM interpretation of the execution environment, <= 2000 chars). */
+  situation?: string;
+  /** RF-2008: [RECOMMENDED_ACTIONS] body (top-K pairs + advisory notice). */
+  recommendedActions?: string;
   env: {
     /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */
     libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string };
@@ -43,7 +47,7 @@ export interface EnvelopeInput {
 }
 export interface EnvelopeSection {
   /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "HELPERS" | "SUBTASKS" | "LEARNING" | "STATE" | "INPUT" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
+  label: "ENV" | "HELPERS" | "SITUATION" | "SUBTASKS" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
@@ -180,6 +184,10 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       lang: "text",
     });
   }
+  // RF-2003: [SITUATION] between [HELPERS] and [SUBTASKS], only when captured.
+  if (input.situation !== undefined && input.situation !== "") {
+    sections.push({ label: "SITUATION", body: input.situation, lang: "text" });
+  }
   // RF-164: [SUBTASKS] between [HELPERS] and [STATE], only when there is at least one task.
   if (input.subtasks && input.subtasks.tasks.length > 0) {
     sections.push({
@@ -199,6 +207,9 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     // "lua" here made every Python turn render as Lua (the recurring "invokes
     // the Lua REPL" complaint was this lie; routing was already correct).
     { label: "INPUT", body: input.input, lang: "lua" in input.env ? "lua" : "python" },
+    ...(input.recommendedActions !== undefined && input.recommendedActions !== ""
+      ? [{ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const }]
+      : []),
     { label: "OUTPUT", body: input.output, lang: "text" },
     ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice()}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
@@ -415,3 +426,6 @@ export function renderIntelligenceSection(
   }
   return `[INTELLIGENCE]\n${body}`;
 }
+
+// Re-export t() for tests + downstream consumers (T-i18n-03).
+export { t } from "../i18n/index.js";

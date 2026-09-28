@@ -13,6 +13,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { buildLearningV3Lines } from "./learning-v3.js";
 
 /** Location of the status card, relative to the project root (written by the Python side). */
 export const LEARNING_STATUS_REL = path.join(".agent", "learning", "status.json");
@@ -191,6 +192,55 @@ export function formatLearningBody(card: LearningCard): string {
   return clip(lines);
 }
 
+
+import { recallLearningActive } from "./learning-flag.js";
+
+// --- RF-2014 / RNF-2010: single decision point for learning-owned envelope sections -----------
+//
+// RF-2014: the [SITUATION] (RF-2003), [RECOMMENDED_ACTIONS] (RF-2008) and [LEARNING] (RF-614..617)
+// sections exist ONLY while the learner flag is ON; a stale card on disk MUST NOT surface while off.
+// RNF-2010: the decision lives in one pure function and the tool wiring performs NO independent
+// visibility logic.
+
+/**
+ * Reads the learner flag and, while active, the status card. The card read is skipped when the flag
+ * is off so stale artifacts left on disk by an earlier ON period never enter the envelope while off.
+ */
+export function readLearningState(projectRoot: string): { active: boolean; card?: LearningCard } {
+  const active = recallLearningActive(projectRoot);
+  return { active, ...(active ? { card: readLearningStatus(projectRoot) } : {}) };
+}
+
+/** Decision result for the learning-owned envelope fields. Undefined fields are not rendered. */
+export interface LearningSectionDecision {
+  learning?: string;
+  situation?: string;
+  recommendedActions?: string;
+}
+
+/**
+ * RF-2014 / RNF-2010: pure decision for the learning-owned envelope sections.
+ *  - active === false ⇒ every field is undefined (no section rendered) and the caller MUST skip
+ *    capture, processing and persistence — the flag is the single source of visibility.
+ *  - active === true ⇒ SITUATION and RECOMMENDED_ACTIONS pass through verbatim (with empty/whitespace
+ *    bodies suppressed, RNF-2007 analogue); LEARNING is rendered only when a status card exists
+ *    (RF-616 — a project that has never consolidated an insight sees no new section at all).
+ */
+export function learningSectionsFor(opts: {
+  active: boolean;
+  card?: LearningCard;
+  situationBody?: string;
+  recommendedActionsBody?: string;
+  projectRoot?: string;
+}): LearningSectionDecision {
+  if (!opts.active) return {};
+  const out: LearningSectionDecision = {};
+  if (opts.card) out.learning = learningBodyFor(true, opts.card, opts.projectRoot);
+  if (opts.situationBody) out.situation = opts.situationBody;
+  if (opts.recommendedActionsBody) out.recommendedActions = opts.recommendedActionsBody;
+  return out;
+}
+
 /** Convenience wrapper used by the tool wiring — a missing card yields a truthful minimal body. */
 export function learningBodyFromCard(card: LearningCard | undefined): string {
   return formatLearningBody(card ?? {});
@@ -201,7 +251,22 @@ export function learningBodyFromCard(card: LearningCard | undefined): string {
  * RF-635: pick the section body for the current toggle state. Off wins over the card: a stale card
  * rendered while the learner is off would describe a pipeline that is not running.
  */
-export function learningBodyFor(active: boolean, card: LearningCard | undefined): string {
+export function learningBodyFor(active: boolean, card: LearningCard | undefined, projectRoot?: string): string {
   if (!active) return LEARNING_OFF_BODY;
-  return learningBodyFromCard(card);
+  const base = learningBodyFromCard(card);
+  // RF-2001/RF-2002/RF-2005: the v3 counters (universes, pairs, clusters, top-K, floor) are DATA
+  // published by the Python learner in `v3_status.json`; they extend the same body and obey the same
+  // LEARNING_BODY_MAX budget (clip() drops what does not fit).
+  const v3 = projectRoot ? v3Lines(projectRoot) : [];
+  return v3.length === 0 ? base : clip([base, ...v3]);
+}
+
+/** RF-2001/RF-2002: the v3 counters published by the Python learner (no static cycle: the v3
+ * renderer depends on i18n only, never on this module). */
+function v3Lines(projectRoot: string): string[] {
+  try {
+    return buildLearningV3Lines(projectRoot);
+  } catch {
+    return [];
+  }
 }

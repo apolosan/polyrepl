@@ -176,3 +176,113 @@ def status_card(project_root: str = None):
         return _status.read_card(_root(project_root))
     except Exception:
         return None
+
+
+# ============================================================================
+# RF-2001..RF-2009 (v3): ACTION_UNIVERSE x ENVIRONMENT_UNIVERSE recommendation API
+# ============================================================================
+
+def embed_env(record: dict, project_root: str = None) -> list:
+    """helpers.learn.embed_env(record) -> list[float]
+
+    1024-dim deterministic fingerprint of a [SITUATION] environment record (RF-2002)."""
+    from learning import textvec as _tv
+    return _tv.embed_env(record or {}, project_root=_root(project_root))
+
+
+def learn_turn(project_root: str = None, env_text: str = "", action_text: str = "",
+               score=None, meta: dict = None, env_latent=None, action_latent=None) -> dict:
+    """Register one turn: environment + action latents and the (env, action, SCORE) pair (RF-2004).
+
+    The SCORE is mandatory and must lie in [-10, +10]; when it is missing the pair is REJECTED and
+    the reason travels back to the caller (the universes still receive their vectors)."""
+    from learning import recommend as _rc
+    return _rc.learn_turn(_root(project_root), env_text, action_text, score,
+                          meta=meta, env_latent=env_latent, action_latent=action_latent)
+
+
+def recommend(project_root: str = None, env_text: str = None, env_latent=None, top_k: int = None) -> dict:
+    """Top-K recommendations for the current environment (RF-2005..RF-2008).
+
+    Below the sample floor the result is explicitly inactive and carries the progress."""
+    from learning import recommend as _rc
+    return _rc.recommend(_root(project_root), env_latent=env_latent, env_text=env_text, top_k=top_k)
+
+
+def top_k(project_root: str = None) -> int:
+    """Resolved top-K for this project (state file > default 3), clamped to [1, 10]."""
+    from learning import recommend as _rc
+    return _rc.resolve_top_k(None, _root(project_root))
+
+
+def set_top_k(value, project_root: str = None) -> int:
+    """Persist the top-K knob in `.agent/polyrepl-state.json` (merge, never clobbering siblings)."""
+    from learning import recommend as _rc
+    root = _root(project_root)
+    resolved = _rc.resolve_top_k(value, root)
+    _merge_state(root, _rc.STATE_TOP_K, resolved)
+    return resolved
+
+
+def min_samples(project_root: str = None) -> int:
+    """Resolved minimum-sample floor for this project (state file > default 20), clamped to [5, 500]."""
+    from learning import recommend as _rc
+    return _rc.resolve_min_samples(None, _root(project_root))
+
+
+def set_min_samples(value, project_root: str = None) -> int:
+    """Persist the min-samples floor in `.agent/polyrepl-state.json` (merge, atomic replace)."""
+    from learning import recommend as _rc
+    root = _root(project_root)
+    resolved = _rc.resolve_min_samples(value, root)
+    _merge_state(root, _rc.STATE_MIN_SAMPLES, resolved)
+    return resolved
+
+
+def universes_status(project_root: str = None) -> dict:
+    """helpers.learn.universes_status() -> dict — v3 counters for the [LEARNING] card (RF-2001/2002)."""
+    from learning import universes as _uni, recommend as _rc, pairs as _pv
+    root = _root(project_root)
+    return {"action_universe_size": len(_uni.load_action_universe(root)),
+            "env_universe_size": len(_uni.load_env_universe(root)),
+            "pair_count": _pv.pair_count(root),
+            "top_k": _rc.resolve_top_k(None, root),
+            "min_samples": _rc.resolve_min_samples(None, root),
+            "v3_status": _rc.read_v3_status(root)}
+
+
+def _merge_state(project_root: str, key: str, value) -> None:
+    """Merge one key into `.agent/polyrepl-state.json` (RF-634 discipline: never rewrite siblings)."""
+    import json as _json
+    path = os.path.join(project_root, ".agent", "polyrepl-state.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            loaded = _json.load(fh)
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+    data[key] = value
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        _json.dump(data, fh)
+    os.replace(tmp, path)
+
+
+# ============================================================================
+# RF-AE-KERAS-CLI: the ONE offline training execution of the v3 Keras auto-encoder.
+# ============================================================================
+
+def train_ae(project_root: str = None, *, epochs=None, samples=None, seed=None, force: bool = False,
+             in_dim=None, hidden_dim=None, latent_dim=None) -> dict:
+    """helpers.learn.train_ae() -> dict
+
+    Train the v3 Keras auto-encoder ONCE (offline) and report the provenance. Idempotent: a healthy
+    artifact of the requested architecture is reused unless ``force=True``. Never raises; every
+    outcome carries ``status`` (ok / already_trained / failed) and ``verified`` (RF-AE-KERAS-ONCE).
+    """
+    from learning import ae_train as _at
+    return _at.train_once(_root(project_root), epochs=epochs, samples=samples, seed=seed,
+                          force=force, in_dim=in_dim, hidden_dim=hidden_dim, latent_dim=latent_dim)

@@ -40,9 +40,12 @@ describe("AGENTS.md i18n exception amendment (Restriction 13)", () => {
     expect(md).toMatch(/source code, comments, documentation, commit messages, logs/);
   });
 
-  it("RF-I18N-EXC-05: bumped version 1\.6\.0 \u2192 1\.7\.0 in the header", () => {
+  it("RF-I18N-EXC-05: current header version is **Version**: 1.8.0", () => {
     const md = readAgentsMd();
-    expect(md).toMatch(/\*\*Version\*\*:\s*1\.7\.0/);
+    // AGENTS.md jumped straight from 1.6.0 (prior header) to 1.8.0 (rev. 2026-09-25, FAZER MAIS COM MENOS);
+    // there was never a published 1.7.0 header. This assertion is the live contract — it tracks the
+    // current header verbatim and must be bumped in tandem with any future AGENTS.md rev bump.
+    expect(md).toMatch(/\*\*Version\*\*:\s*1\.8\.0/);
   });
 
   it("RF-I18N-EXC-06: Glossary entry for en-US mentions the locale carve-out", () => {

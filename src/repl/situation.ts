@@ -1,0 +1,130 @@
+/**
+ * RF-2003 / RF-2012 / RNF-2003: the [SITUATION]/[SITUACAO] sub-LLM capture.
+ *
+ * Mirrors `context.ts`: the RLM interprets the EXECUTION ENVIRONMENT of the current turn in natural
+ * language (<= 2000 chars) and the result is published to `.agent/learning/situation.json`, which
+ * `learning-v3.ts` renders as the [SITUATION] section and the Python side embeds into
+ * ENVIRONMENT_UNIVERSE.
+ *
+ * Deliberately DIFFERENT from the pre-existing [ENV]/[AMBIENTE] section (runtime facts: lang, py,
+ * ipykernel, rep, libs), which is never created, modified or replaced by this module. The [ENV] body
+ * is passed to the prompt as CONTEXT ONLY.
+ *
+ * Degradation (RNF-2006): no sub-LLM, a generation failure or an unreadable answer all publish an
+ * empty capture carrying a machine-readable reason — the turn never breaks.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { withLocaleDirective } from "../i18n/prompts.js";
+import { type LocaleId } from "../i18n/index.js";
+
+export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
+/** RNF-2003: same cap as [CONTEXT]. */
+export const SITUATION_CAP = 2000;
+/** Prompt-side cap for the runtime facts handed over as context (print-gating discipline). */
+const PROMPT_ENV_CAP = 600;
+const PROMPT_CONTEXT_CAP = 1200;
+
+export interface SituationEvidence {
+  /** The [ENV]/[AMBIENTE] body already rendered this turn (context only, never re-emitted). */
+  envBody: string;
+  /** Rolling session context ([CONTEXT] general), when available. */
+  contextGeneral?: string;
+  /** Active REPL language. */
+  language: "lua" | "python";
+  /** 1-based turn counter, when known. */
+  turn?: number;
+  /** Whether the executed script succeeded. */
+  ok?: boolean;
+}
+
+export interface SituationState {
+  text: string;
+  ts: string;
+  section: "SITUATION";
+  locale: LocaleId;
+  degraded?: string;
+}
+
+export interface SituationResult {
+  state: SituationState | null;
+  llmUsed: boolean;
+  notice?: string;
+}
+
+/** Pure: the locale-aware prompt (RF-IO-09). Exported for tests. */
+export function buildSituationPrompt(evidence: SituationEvidence, locale: LocaleId = "en-us"): string {
+  const body = [
+    "SITUATION CAPTURE - interpret the EXECUTION ENVIRONMENT of the current turn and describe it in",
+    "natural language, exactly as the [CONTEXT] section describes the action.",
+    "Cover: the state of the repository/working copy, the active tooling and runtime, recent failures",
+    "or green results, open blockers, and anything that should change how the next action is chosen.",
+    `Answer with plain prose only: no code fences, no lists, at most ${SITUATION_CAP} characters.`,
+    "",
+    `Active REPL language: ${evidence.language}.`,
+    `Turn outcome: ${evidence.ok === false ? "the script FAILED" : "the script succeeded"}.`,
+    evidence.turn !== undefined ? `Turn: ${evidence.turn}.` : "",
+    evidence.envBody
+      ? `Runtime facts already reported by [ENV] (context only, do NOT repeat verbatim):\n${evidence.envBody.slice(0, PROMPT_ENV_CAP)}`
+      : "",
+    evidence.contextGeneral
+      ? `Rolling context so far:\n${evidence.contextGeneral.slice(0, PROMPT_CONTEXT_CAP)}`
+      : "",
+  ].filter((line) => line !== "");
+  return withLocaleDirective(body.join("\n"), locale);
+}
+
+/** Pure: strip fences/control chars, trim, cap — mirrors `learning/envcapture.normalize_capture`. */
+export function normalizeSituation(raw: string | undefined | null): string {
+  if (!raw) return "";
+  let body = String(raw);
+  body = body.replace(/^\s*```.*$/gm, "");
+  body = body.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+  return body.trim().slice(0, SITUATION_CAP);
+}
+
+/** Publish the situation record for the current project (atomic replace, 0600 file). */
+export function writeSituation(projectRoot: string, state: SituationState): void {
+  const target = path.join(projectRoot, SITUATION_REL);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = `${target}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, target);
+  try {
+    fs.chmodSync(target, 0o600);
+  } catch {
+    /* best effort (non-POSIX filesystems) */
+  }
+}
+
+/**
+ * Capture the environment interpretation. `llmQuery` is the per-turn RLM bridge (undefined when the
+ * host has no model — graceful degradation, mirroring context.ts).
+ */
+export async function generateSituation(
+  evidence: SituationEvidence,
+  llmQuery: ((prompt: string) => Promise<string>) | undefined,
+  locale: LocaleId = "en-us",
+): Promise<SituationResult> {
+  if (!llmQuery) {
+    return { state: null, llmUsed: false, notice: "situation unavailable - no sub-LLM" };
+  }
+  try {
+    const prompt = buildSituationPrompt(evidence, locale);
+    const raw = await llmQuery(prompt);
+    const text = normalizeSituation(raw);
+    if (text === "") {
+      return { state: null, llmUsed: true, notice: "situation unavailable - empty answer" };
+    }
+    return {
+      state: { text, ts: new Date().toISOString(), section: "SITUATION", locale },
+      llmUsed: true,
+    };
+  } catch (err) {
+    return {
+      state: null,
+      llmUsed: true,
+      notice: `situation unavailable - ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}

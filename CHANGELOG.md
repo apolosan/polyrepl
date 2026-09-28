@@ -2,6 +2,49 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer 2.0.0](https://semver.org/).
 
+## [0.15.0] - 2026-09-26
+
+### Changed
+- Version bump 0.14.0 → 0.15.0 (pre-1.0 phase per SemVer rule 7). MINOR bump in the 0.x series. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the docs that describe the currently-deployed release (`docs/POLYREPL_FEATURE_LIST.md`, `docs/PENDENCIES_02.md`) and the test fixtures (`tests/unit/learning-section.test.ts`, `tests/unit/libs-segment.test.ts`, `tests/unit/learning-off-suppression.test.ts`) — non-behavioral fixture propagation (Restriction 15 exception (c), registered in `AGENT_STATE.tests_modified`).
+- **Offline training contract for every auto-encoder (2026-09-26)** — see `Added → Unsupervised learning v3`.
+
+### Added
+
+#### Unsupervised learning v3 — ACTION_UNIVERSE x ENVIRONMENT_UNIVERSE (RF-2001..RF-2014)
+- **Two co-evolving latent universes** (RF-2001/RF-2002): every `[CONTEXT]` narrative is embedded (`textvec.embed_text`) and AE-compressed into the project-scoped `ACTION_UNIVERSE` (`.agent/learning/action_universe.jsonl`); the `[SITUATION]` narrative feeds `ENVIRONMENT_UNIVERSE` (`.agent/learning/env_universe.jsonl`). Project-isolated, 2000-char cap, 0600/0700.
+- **Pair index** (RF-2004): each turn registers `(env_id, action_id, score)` in `pairs.jsonl`. The score is the `[reinforcement] [score:±N]` value and is MANDATORY (finite, `[-10, +10]`); a missing/out-of-range score REJECTS the pair instead of coercing it.
+- **Recommendation engine** (RF-2005..RF-2008): below the 20-pair floor the learner only vectorizes and registers; at or above it, Keras X-Means runs over `ENVIRONMENT_UNIVERSE`, the current environment is classified into the partition and the top-K pairs of that cluster are rendered as their stored ACTION narratives under `[RECOMMENDED_ACTIONS]` (between `[INPUT]` and `[OUTPUT]`), ranked by `(score desc, freq desc, ts desc)`, closed by the advisory notice (RF-2009) — recommendations are NOT obligations.
+- **`[SITUATION]` / `[SITUAÇÃO]` section** (RF-2003, amended 2026-09-26 by explicit user instruction): the execution environment is INTERPRETED by an RLM/sub-LLM as natural language, exactly like `[CONTEXT]`. The pre-existing `[ENV]`/`[AMBIENTE]` runtime section is never created, modified or replaced.
+- **Learner knobs**: `/polyrepl learning top-k <N>` (1..10) and `/polyrepl learning min-samples <N>` (5..500), persisted in `.agent/polyrepl-state.json` and read by both the host and the Python recommender.
+- **Keras backbone with graceful degradation** (RF-2011/RF-2012): `KERAS_BACKEND=torch` pinned before the first import; missing/broken Keras degrades to `ae: degraded` / `xmeans: degraded` — never an exception, never a disabled tool.
+- **`[LEARNING]` card extension**: universe/pair counters, cluster count, top-K, the floor progress (`min_samples: <current>/<required>`) and any degradation reason, on the same `LEARNING`/`APRENDIZADO` section.
+
+#### One-shot offline auto-encoder training (RF-AE-KERAS-*)
+- **`learning/ae_train.py`** — the ONE training execution of the v3 Keras auto-encoder, offline by construction: `python3 -m learning.ae_train --project-root <root> [--epochs N] [--samples N] [--seed N] [--force]` and the agent-facing `helpers.learn.train_ae()`. One JSON line on stdout; exit 0 for `ok`/`already_trained`, exit 1 otherwise; never raises.
+- **Idempotent** (RF-AE-KERAS-IDEMPOTENT): a healthy artifact of the requested architecture is REUSED (`status: already_trained`) and nothing is written; retraining requires `--force`. A missing, corrupt or architecture-incompatible artifact is replaced by a retrain instead of failing.
+- **Atomic and verified** (RF-AE-KERAS-ATOMIC/VERIFY): weights and sidecar are written via temp file + `os.replace` (0600 inside 0700) and success is reported ONLY after the artifact is reloaded and a probe vector reproduces the same latent (≤ 1e-5).
+- **Self-describing provenance** (RF-AE-KERAS-PROVENANCE): the sidecar carries `schema`, `in_dim`, `latent_dim`, `hidden_dim`, `seed`, `epochs`, `lr`, `n_train`, `n_val`, `val_mse`, `recon_mse`, `train_loss`, `corpus`, `n_corpus`, `trained_at`, `keras`, `backend` and `fingerprint`.
+- **Real corpus** (RF-AE-KERAS-CORPUS): the project's own turns (`telemetry.jsonl` → `embed`, 1024-dim capability fingerprints) sampled deterministically and padded with seeded synthetic vectors.
+- **Latent-space provenance** (RF-AE-KERAS-SPACE): every universe row records `meta.encoder` (`ae:<fingerprint>` or `fallback:<seed>`) and the recommender clusters ONLY one latent space at a time, so a degraded deterministic projection never mixes with real AE latents. Rows without an identity (explicitly supplied or legacy) stay eligible.
+- **Battery** `tests/unit/python/learning_ae_keras_once.test.py` K1-K30, written BEFORE the implementation (RED = missing `ae_train` import).
+
+#### Capability adoption, portability and provisioning
+- **Portable behavior bundle `polyrepl-skills/`** (RF-640..RF-649): visible, copyable bundle (`<slug>/skill.py`, `skill.json`, `README.md`, `index.json`), `POLYREPL_SKILLS_DIR` override, `cp -r` as a valid install, hostile-bundle guards (traversal slugs rejected), imported behaviors are first-class (they appear in the `[LEARNING]` card and are invocable by slug).
+- **Library manifest + `libs=` segment in `[ENV]`** (S14): the agent knows, every turn, which heavy libraries it can import right now; advisory, re-probed per session, byte-budgeted and sanitized.
+- **Synchronous library provisioning + agent orientation** (S19; S18 amended round 7, 2026-09-21): `/polyrepl libraries install|status` provisions the documented libraries synchronously (no background installation any more) and `helpers.libs.route/guide/roles` orient the choice before coding.
+- **Session hooks** (S5/S6/S7, RF-701..RF-706): a session start plans a bundle sync regardless of the learner flag; a shutdown plans an export and, with the learner ON, one consolidation attempt — both with argv arrays, never shell strings.
+- **Shared learning journal** (S17, RF-696..RF-700): the Python side writes the same `.agent/events.log` the turns use (`bundle_sync`, `proactive_surfaced`, `libs_probe`, `ae_trained`), bounded ASCII, sanitized, fire-and-forget.
+
+### Fixed
+- **RF-SESSION-ID — the learner's sessions gate was counting pi restarts**: the telemetry tagged every turn with `proc-<pid>` because the tool context has no `sessionId` field; the real identity lives in `ctx.sessionManager.getSessionId()`. Because the REPL kernel is persistent, 154 turns collapsed into 2 "sessions" and the promotion gates never fired. `resolveSessionId(ctx, pid)` now returns `source` + machine-readable degradation reason, and `TelemetryRecord` gained `session_source`.
+- **RF-2013 — the legacy v2 pipeline is no longer driven by production wiring**: `auto_consolidate` and `auto_invoke` ship OFF; persisted v2 configs are migrated ONCE (flipping both flags and writing the `v3_migrated` marker) so a deliberate re-enable stays respected; an invariants battery pins that no TypeScript under `src/repl` or `src/tools` references `auto_invoke`, `learning.invoke` or `invoke.execute`. The v1/v2 modules and batteries stay in the tree as the regression net and rollback path (no legacy test modified or deleted).
+- **RF-2014 — learning-owned sections only while the learner is ON**: `[SITUATION]`, `[RECOMMENDED_ACTIONS]` and `[LEARNING]` (including its `off - /polyrepl learning on` hint) are decided by ONE pure function (`learningSectionsFor`); with the flag OFF no capture, no processing and no persistence runs, and stale artifacts on disk never surface. The tool wiring performs no independent learning-visibility logic (RNF-2010).
+- **Gate explainability** (RF-GATE-VERDICT / RF-GATE-DIAGNOSIS): `candidate_verdict()` returns `{ok, gate, value, threshold, gap}` instead of a bare bool, and `blocked_by_gate` + `near_misses` reach the operator, so a zero-candidate run is diagnosable instead of silent (closed audit findings F-02/F-03/F-07).
+- **Recommendation label alignment**: the X-Means labels were paired with the UNFILTERED environment rows, so a single dropped row shifted every label; the labels are now paired with the rows that were actually clustered.
+- **`KerasAE.load` refused nothing**: an artifact without a sidecar was loaded with guessed dimensions (silently skipping every layer whose shape did not match — a wrong latent space that still "worked"). The loader now requires the sidecar dims, and a missing/corrupt/incompatible artifact degrades to the deterministic projection without training.
+- **Default OFF for `typesafeai` and unsupervised learning** (2026-09-19, explicit user instruction): `/polyrepl learning off` is the shipped default (RF-636 amended; `learning-flag.ts` fails CLOSED to OFF) and the Jev/TypeSafe score path requires the literal `POLYREPL_JEV_ALL=1`, so neither path can switch itself on.
+- **libhub battery reconciled with the synchronous contract** (`install_now`): the obsolete async tests were retired, the dry-run probe became synchronous and the cold-boot vitest budget was raised to 120 s — full suite green.
+
 ## [0.14.0] - 2026-09-19
 
 ### Changed

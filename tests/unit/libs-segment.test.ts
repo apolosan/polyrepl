@@ -106,7 +106,7 @@ describe("libs= segment (RF-734..RF-736)", () => {
         jc: "8.9.1",
         zmq: "27.2.0",
         rep: "python",
-        polyrepl: "0.14.0",
+        polyrepl: "0.15.0",
         libs: formatLibsSegment(MANIFEST),
       },
       stateKeys: ["a"],
@@ -125,6 +125,6 @@ describe("libs= segment (RF-734..RF-736)", () => {
     );
     expect(withoutLibs!.body).not.toContain("libs=");
     expect(withoutLibs!.body).toContain("lang=python");
-    expect(withoutLibs!.body).toContain("polyrepl=0.14.0");
+    expect(withoutLibs!.body).toContain("polyrepl=0.15.0");
   });
 });

@@ -207,6 +207,24 @@ export const enUs: Record<string, string> = {
   // tests under /plain|simple|non-technical|user/i still match.
   "context.prompt.specific.languageDirective": "Plain American English, user-facing; no code blocks, no jargon dump.",
   "context.prompt.merge.languageDirective": "Plain American English, user-facing; no code blocks.",
+  "menu.cmd.learning.knobs": "top-k <N> | min-samples <N>",
+  "menu.cmd.learning.knobs.detail": "Parametrize the learner: how many recommendations [RECOMMENDED_ACTIONS] surfaces (top-k, clamped to [1, 10]) and the pair floor that activates them (min-samples, clamped to [5, 500]). Both persist in .agent/polyrepl-state.json.",
+  "menu.status.learningTopK": "Learner top-K",
+  "menu.status.learningMinSamples": "Learner min-samples floor",
+  "learning.topK.set": "polyrepl learning: top-k set to {n} (clamped to [1, 10]).",
+  "learning.topK.invalid": "polyrepl learning: top-k must be an integer in [1, 10]; got '{raw}'.",
+  "learning.minSamples.set": "polyrepl learning: min-samples set to {n} (clamped to [5, 500]).",
+  "learning.minSamples.invalid": "polyrepl learning: min-samples must be an integer in [5, 500]; got '{raw}'.",
+  "env.section.SITUATION": "SITUATION",
+  "env.section.RECOMMENDED_ACTIONS": "RECOMMENDED_ACTIONS",
+  "learning.v3.counters": "universe: actions {actions} | environments {environments} | pairs {pairs}",
+  "learning.v3.clusters": "clusters: {k} (k_max {kmax})",
+  "learning.v3.topK": "top-K: {k}",
+  "learning.v3.floor": "min samples: {current}/{required}",
+  "learning.v3.degraded": "degraded: {reason}",
+  "learning.v3.line": "{rank}. [score {score} x{freq}] {text}",
+  "learning.recommendation.notice": "[notice] The items above are RECOMMENDATIONS, not obligations. Follow or ignore them at your discretion, ESPECIALLY when following them would cause regression or real harm (for example a critical-restriction violation, data loss or a destructive action), and also when you are not certain about what you are doing. Continue your task unless a recommendation reveals a real blocker.",
+  "learning.recommendation.framed": "Similar situation in the past: {past_context}. For {current_signal}, consider adapting. (score {score}, freq {freq})",
 };
 
 export type LocaleId = "en-us" | "pt-br";

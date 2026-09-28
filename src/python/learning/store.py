@@ -21,13 +21,47 @@ CREATE TABLE IF NOT EXISTS turns (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, session TEXT, turn_index INTEGER, project TEXT,
   code_hash TEXT, status TEXT, duration_ms INTEGER, script_bytes INTEGER, caps TEXT,
   UNIQUE(session, turn_index));
-CREATE TABLE IF NOT EXISTS vectors (turn_id INTEGER PRIMARY KEY, dim INTEGER NOT NULL, vec BLOB NOT NULL, norm REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS vectors (turn_id INTEGER PRIMARY KEY, dim INTEGER NOT NULL, vec BLOB NOT NULL, norm REAL NOT NULL, body_status TEXT DEFAULT 'present', kind TEXT);
+CREATE TABLE IF NOT EXISTS bodies (
+  turn_id INTEGER PRIMARY KEY,
+  body_zstd BLOB NOT NULL,
+  length INTEGER NOT NULL,
+  FOREIGN KEY(turn_id) REFERENCES vectors(turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bodies_length ON bodies(length);
+CREATE TABLE IF NOT EXISTS pairs (
+  env_id INTEGER NOT NULL,
+  action_id INTEGER NOT NULL,
+  score REAL NOT NULL,
+  freq INTEGER NOT NULL DEFAULT 1,
+  ts TEXT,
+  UNIQUE(env_id, action_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pairs_env ON pairs(env_id);
+CREATE INDEX IF NOT EXISTS idx_pairs_score_freq ON pairs(score DESC, freq DESC);
 CREATE TABLE IF NOT EXISTS clusters (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, label TEXT, centroid BLOB, dim INTEGER, size INTEGER, intra_sim REAL, is_candidate INTEGER DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS skills (slug TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL, docstring TEXT NOT NULL, created_at TEXT, promoted INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, started_at TEXT, finished_at TEXT, n_points INTEGER, k_found INTEGER, status TEXT, params TEXT);
 CREATE TABLE IF NOT EXISTS cluster_members (run_id INTEGER, cluster_id INTEGER, turn_id INTEGER, PRIMARY KEY (run_id, cluster_id, turn_id));
 CREATE TABLE IF NOT EXISTS models (name TEXT PRIMARY KEY, zlib BLOB NOT NULL, created_at TEXT);
 """
+
+
+def kind_from_preimage(turn_id, text):
+    """Inverse of `universes.write`'s id derivation: kind + "\x00" + text -> blake2b -> 63 bits.
+
+    Returns the exact kind when the stored text reproduces the stored id, else None. Used ONLY to
+    classify legacy rows (written before `vectors.kind` existed) — never to guess.
+    """
+    import hashlib
+    if text is None:
+        return None
+    for kind in ("environment", "action"):
+        payload = (kind + "\x00" + str(text)).encode("utf-8")
+        candidate = int(hashlib.blake2b(payload, digest_size=8).hexdigest(), 16) & 0x7FFFFFFFFFFFFFFF
+        if candidate == int(turn_id):
+            return kind
+    return None
 
 
 class Store:
@@ -46,6 +80,10 @@ class Store:
         # application (only an OS/power loss can drop the last transactions) at ~0 ms/commit.
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
+        # SQLite quirk: FK enforcement is OFF by default and must be enabled per-connection.
+        # Without this, bodies.turn_id REFERENCES vectors(turn_id) is parsed but ignored
+        # (T-store-03 regression guard).
+        self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
         self._migrate()
@@ -148,6 +186,42 @@ class Store:
         arr.frombytes(bytes(row[0]))
         return list(arr)
 
+    # ---- bodies (zstd lossless text, L1) --------------------------------------
+    def put_body(self, turn_id: int, body_zstd: bytes, length: int) -> None:
+        """T-store-01..03, T-univ-01..03: store the zstd-compressed original narrative.
+
+        Marks vectors.body_status='present' for this turn_id (the default for new bodies;
+        pre-existing vectors without a body are marked 'missing' by the backfill in _migrate).
+        """
+        self.conn.execute(
+            "INSERT OR REPLACE INTO bodies (turn_id, body_zstd, length) VALUES (?, ?, ?)",
+            (int(turn_id), bytes(body_zstd), int(length)),
+        )
+        self.conn.execute(
+            "UPDATE vectors SET body_status = 'present' WHERE turn_id = ?",
+            (int(turn_id),),
+        )
+        self.conn.commit()
+
+    def get_body(self, turn_id: int) -> bytes:
+        """T-store-01: return the stored zstd bytes (lossless roundtrip).
+
+        Raises RuntimeError on length mismatch (T-store-05).
+        """
+        row = self.conn.execute(
+            "SELECT body_zstd, length FROM bodies WHERE turn_id = ?",
+            (int(turn_id),),
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"no body stored for turn_id={turn_id}")
+        body_zstd, length = row
+        if len(body_zstd) != length:
+            raise RuntimeError(
+                f"body length mismatch for turn_id={turn_id}: "
+                f"stored length={length} but actual bytes={len(body_zstd)}"
+            )
+        return bytes(body_zstd)
+
     def knn(self, vec: list, k: int = 5) -> list:
         qn = sum(float(x) * float(x) for x in vec) ** 0.5 or 1.0
         out = []
@@ -177,13 +251,98 @@ class Store:
             # columns a zero-candidate run left no trace of WHY, and the report died with the process.
             "clusters": [("surfaced_at", "TEXT"), ("separation", "REAL"), ("stability", "REAL"),
                          ("gate", "TEXT")],
+            # L1 / Passo 1: vectors.body_status column for bodies-table backfill (T-backfill-01..03).
+            # RF-2001/RF-2002 (2026-09-27): `kind` keeps the two universes apart in SQL, the
+            # authoritative store while __polyrepl_bodies_enabled__ is true. Without it the SQL read
+            # projection cannot tell an ENVIRONMENT row from an ACTION row.
+            "vectors": [("body_status", "TEXT DEFAULT 'present'"), ("kind", "TEXT")],
         }
         for table, columns in wanted.items():
             present = self._columns(self.conn, table)
             for name, decl in columns:
                 if name not in present:
                     self.conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+        # L1 / Passo 1: bodies table (zstd-compressed text). Also created in _SCHEMA for fresh DBs;
+        # this IF NOT EXISTS handles the migration path for existing DBs that predate bodies.
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS bodies ("
+            "turn_id INTEGER PRIMARY KEY, "
+            "body_zstd BLOB NOT NULL, "
+            "length INTEGER NOT NULL, "
+            "FOREIGN KEY(turn_id) REFERENCES vectors(turn_id))"
+        )
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_bodies_length ON bodies(length)")
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS pairs ("
+            "env_id INTEGER NOT NULL, action_id INTEGER NOT NULL, "
+            "score REAL NOT NULL, freq INTEGER NOT NULL DEFAULT 1, "
+            "ts TEXT, UNIQUE(env_id, action_id))"
+        )
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_pairs_env ON pairs(env_id)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_pairs_score_freq ON pairs(score DESC, freq DESC)")
         self.conn.execute("CREATE TABLE IF NOT EXISTS surfaced (signature TEXT PRIMARY KEY, ts TEXT NOT NULL)")
+        # RF-2001/RF-2002 (2026-09-27): give pre-`kind` rows their universe back (risk #3).
+        self._backfill_vector_kinds()
+
+    def _backfill_vector_kinds(self) -> int:
+        """RF-2001/RF-2002 + RNF-2006: classify legacy `vectors` rows that predate `kind`.
+
+        Classification is EVIDENCE-BASED, never a guess:
+          1. the `pairs` table is authoritative — an id referenced as `env_id` IS an environment row,
+             and an id referenced as `action_id` IS an action row (that linkage is what `learn_turn`
+             wrote);
+          2. otherwise the id is a blake2b preimage of `kind + "\x00" + text` (exactly how
+             `universes.write` derives it), so the stored body text identifies the kind EXACTLY;
+          3. rows that neither link nor reproduce are marked `legacy` — explicitly unclassified,
+             visible for audit, and never retried.
+
+        Idempotent and total: rows that already carry a kind are untouched, and any failure rolls back
+        and returns 0 instead of breaking the Store open (RNF-2006).
+        """
+        try:
+            pending = [r[0] for r in self.conn.execute(
+                "SELECT turn_id FROM vectors WHERE kind IS NULL OR kind = ''").fetchall()]
+            if not pending:
+                return 0
+            self.conn.execute(
+                "UPDATE vectors SET kind = 'environment' WHERE (kind IS NULL OR kind = '') "
+                "AND turn_id IN (SELECT env_id FROM pairs)")
+            self.conn.execute(
+                "UPDATE vectors SET kind = 'action' WHERE (kind IS NULL OR kind = '') "
+                "AND turn_id IN (SELECT action_id FROM pairs)")
+            left = [r[0] for r in self.conn.execute(
+                "SELECT turn_id FROM vectors WHERE kind IS NULL OR kind = ''").fetchall()]
+            import zstandard as _zstd
+            for turn_id in left:
+                text = None
+                row = self.conn.execute(
+                    "SELECT body_zstd FROM bodies WHERE turn_id = ?", (int(turn_id),)).fetchone()
+                if row is not None and row[0] is not None:
+                    try:
+                        text = _zstd.decompress(bytes(row[0])).decode("utf-8")
+                    except Exception:
+                        text = None                     # corrupt body: fall through to `legacy`
+                kind = kind_from_preimage(turn_id, text)
+                self.conn.execute("UPDATE vectors SET kind = ? WHERE turn_id = ?",
+                                  (kind or "legacy", int(turn_id)))
+            self.conn.execute(
+                "UPDATE vectors SET kind = 'legacy' WHERE kind IS NULL OR kind = ''")
+            self.conn.commit()
+            return len(pending)
+        except Exception:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return 0
+        # L1.5 / Passo 1.5: backfill — vectors without a body row are explicitly marked 'missing'
+        # so the reader can render a placeholder (T-backfill-01..03). Idempotent: rows already
+        # 'missing' are skipped via the != 'missing' guard.
+        self.conn.execute(
+            "UPDATE vectors SET body_status = 'missing' "
+            "WHERE turn_id NOT IN (SELECT turn_id FROM bodies) "
+            "AND (body_status IS NULL OR body_status != 'missing')"
+        )
         self.conn.commit()
 
     # ---- skill registry + dedup support ----------------------------------

@@ -23,11 +23,19 @@ const extensionRootPath = resolveExtensionRoot();
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
-import { learningBodyFor, readLearningStatus } from "../repl/learning-status.js";
+import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
 import { formatLibsSegment, readLibsManifest } from "../repl/libs-segment.js";
-import { recallLearningActive } from "../repl/learning-flag.js";
+import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { takeProactiveProposal } from "../repl/learning-proactive.js";
+import {
+  buildSituationBody,
+  buildRecommendedActionsBody,
+  runRecommendCli,
+  runRecordTurnCli,
+  parseReinforcementScore,
+} from "../repl/learning-v3.js";
+import { generateSituation, writeSituation } from "../repl/situation.js";
 import {
   appendTelemetryIfLearning,
   buildTelemetryRecord,
@@ -389,8 +397,8 @@ const t0 = Date.now();
         };
     // RF-616: [LEARNING] — rendered only when the learner's status card exists, so a project that
   // has never consolidated an insight sees no new section at all.
-  const learningCard = readLearningStatus(projectRoot);
   const learningActive = recallLearningActive(projectRoot);
+  const { card: learningCard } = readLearningState(projectRoot);
   // S3: the proposal shown in [LEARNING] is recorded once (persisted) so it is never re-proposed;
   // the gate validates the untrusted signature and de-duplicates while the mark is in flight.
   const proposal = takeProactiveProposal(learningCard, { active: learningActive });
@@ -421,7 +429,43 @@ function effectiveCardForProactive(
   return { ...card, proactive: [...(card.proactive ?? []), { sig: proposal.sig, label: proposal.label ?? proposal.sig }] };
 }
 
-  const envelope = buildEnvelope({
+  // RF-2003/RF-2008: the v3 learner surfaces ONLY while the learner flag is ON (RF-2012).
+// (1) capture the environment interpretation for THIS turn (sub-LLM, natural language, <= 2000 chars).
+if (learningActive) {
+  const situationResult = await generateSituation(
+    { envBody: "", contextGeneral: contextSection, language: "python", ok: result.ok },
+    llmQueryForTurn,
+    recallLocale(),
+  );
+  if (situationResult.state) {
+    try {
+      writeSituation(projectRoot, situationResult.state);
+    } catch (err) {
+      appendEvent(journalPath, { event: "situation_write_failed", error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  appendEvent(journalPath, { event: "situation", llmUsed: situationResult.llmUsed, ...(situationResult.notice ? { notice: situationResult.notice } : {}) });
+  // (2) RF-2006/RF-2007: classify the CURRENT environment and refresh the recommendations BEFORE the
+  //     envelope renders them, so the section always reflects the latest pair universe.
+  runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
+    // RF-2015: the learner CLI runs under the interpreter THIS session resolved, never a bare
+    // `python3` from the host PATH (which lacked the learning dependencies and failed silently).
+    pythonBin: session.interpreterBin || undefined,
+    argvPrefix: session.interpreterArgv.slice(1),
+    // RNF-2011: a failure is recorded instead of disappearing into a silent catch.
+    onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+  });
+}
+const situationSection = learningActive ? buildSituationBody(projectRoot) : undefined;
+const recommendedActionsSection = learningActive ? buildRecommendedActionsBody(projectRoot) : undefined;
+const learningSections = learningSectionsFor({
+  active: learningActive,
+  card: effectiveCardForProactive(learningCard, proposal),
+  situationBody: situationSection,
+  recommendedActionsBody: recommendedActionsSection,
+  projectRoot,
+});
+const envelope = buildEnvelope({
       env,
       stateKeys,
       agentVersion: session.agentVersion,
@@ -430,10 +474,10 @@ function effectiveCardForProactive(
         ? `${buildToolText(result, null)}\n${helperSuggestion}`
         : buildToolText(result, null),
       helpers: helpersCatalog,
-      learning: learningActive && !learningCard
-        ? undefined
-        : learningBodyFor(learningActive, effectiveCardForProactive(learningCard, proposal)),
+      learning: learningSections.learning,
       context: contextSection,
+  situation: learningSections.situation,
+  recommendedActions: learningSections.recommendedActions,
       subtasks: subtasksState
         ? {
             tasks: subtasksState.subtasks,
@@ -489,6 +533,22 @@ function effectiveCardForProactive(
       )), // RF-94: language + llmQuery wiring; RF-IO-15: ui locale
 
     });
+
+// RF-2004: register the (environment, action, SCORE) pair of this turn. The score is the
+// [reinforcement] [score:+/-N] value carried by the reflection; it is MANDATORY and is
+// rejected by the Python validator when absent or outside [-10, +10] (RNF-2008).
+if (learningActive) {
+  const turnScore = parseReinforcementScore(envelope);
+  if (turnScore !== undefined) {
+    runRecordTurnCli(projectRoot, situationSection, contextSection, turnScore, undefined, {
+      pythonBin: session.interpreterBin || undefined,
+      argvPrefix: session.interpreterArgv.slice(1),
+      onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+    });
+  } else {
+    appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
+  }
+}
     const envelopeBytes = Buffer.byteLength(envelope);
     // RF-580/581/582: AUTOMATIC learning telemetry for EVERY turn (independent of what the model
     // did) plus the DETACHED consolidation trigger. Failures here never affect the turn.

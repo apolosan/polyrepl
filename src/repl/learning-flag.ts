@@ -23,6 +23,9 @@ export const LEARNING_STATE_FILE = "polyrepl-state.json";
 
 export type LearningToggle =
   | { kind: "learning"; state: "on" | "off" | "status" | "invalid" }
+  // RF-2005/RF-2007: parametrizable knobs — `/polyrepl learning top-k <N>` / `min-samples <N>`.
+  | { kind: "learning"; state: "top-k"; value: number }
+  | { kind: "learning"; state: "min-samples"; value: number }
   | { kind: "none" };
 
 /**
@@ -38,6 +41,22 @@ export function parseLearningToggle(raw: string | undefined): LearningToggle {
     const verb = tokens[1]!.toLowerCase();
     if (verb === "on") return { kind: "learning", state: "on" };
     if (verb === "off") return { kind: "learning", state: "off" };
+  }
+  if (tokens.length === 3) {
+    const knob = tokens[1]!.toLowerCase();
+    const raw = tokens[2]!;
+    if (knob === "top-k" || knob === "topk" || knob === "top_k") {
+      const value = Number.parseInt(raw, 10);
+      if (Number.isInteger(value) && String(value) === raw.trim()) {
+        return { kind: "learning", state: "top-k", value };
+      }
+    }
+    if (knob === "min-samples" || knob === "minsamples" || knob === "min_samples") {
+      const value = Number.parseInt(raw, 10);
+      if (Number.isInteger(value) && String(value) === raw.trim()) {
+        return { kind: "learning", state: "min-samples", value };
+      }
+    }
   }
   return { kind: "learning", state: "invalid" };
 }
@@ -83,4 +102,120 @@ export function recallLearningActive(projectRoot?: string): boolean {
     console.warn("polyrepl: failed to read learning active state", e);
     return false;
   }
+}
+
+
+// ============================================================================
+// RF-2005 / RF-2007: parametrizable learner knobs (top-K, min-samples)
+// ============================================================================
+/** Reserved key inside `.agent/polyrepl-state.json` (read by the Python recommender too). */
+export const TOP_K_KEY = "__polyrepl_learning_top_k__";
+export const MIN_SAMPLES_KEY = "__polyrepl_learning_min_samples__";
+export const BODIES_ENABLED_KEY = "__polyrepl_bodies_enabled__";
+export const TOP_K_DEFAULT = 3;
+export const TOP_K_MIN = 1;
+export const TOP_K_MAX = 10;
+export const MIN_SAMPLES_DEFAULT = 20;
+export const MIN_SAMPLES_MIN = 5;
+export const MIN_SAMPLES_MAX = 500;
+export const BODIES_ENABLED_DEFAULT = false;
+
+function clampInt(value: unknown, lo: number, hi: number, fallback: number): number {
+  const n = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, Math.trunc(n)));
+}
+
+/** Clamp a raw top-K to [1, 10]; unparsable input falls back to the default (RF-2007). */
+export function clampTopK(value: unknown): number {
+  return clampInt(value, TOP_K_MIN, TOP_K_MAX, TOP_K_DEFAULT);
+}
+
+/** Clamp a raw min-samples floor to [5, 500]; unparsable input falls back to the default (RF-2005). */
+export function clampMinSamples(value: unknown): number {
+  return clampInt(value, MIN_SAMPLES_MIN, MIN_SAMPLES_MAX, MIN_SAMPLES_DEFAULT);
+}
+
+function readState(root: string): Record<string, unknown> {
+  try {
+    const p = path.join(root, ".agent", LEARNING_STATE_FILE);
+    if (!fs.existsSync(p)) return {};
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as unknown;
+    return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+  } catch (e) {
+    console.warn("polyrepl: failed to read learner knobs", e);
+    return {};
+  }
+}
+
+/** Resolved top-K for this project: persisted knob > default 3, always clamped (RF-2007). */
+export function recallLearningTopK(projectRoot?: string): number {
+  const root = projectRoot ?? process.cwd();
+  return clampTopK(readState(root)[TOP_K_KEY]);
+}
+
+/** Resolved min-samples floor for this project: persisted knob > default 20, always clamped. */
+export function recallLearningMinSamples(projectRoot?: string): number {
+  const root = projectRoot ?? process.cwd();
+  return clampMinSamples(readState(root)[MIN_SAMPLES_KEY]);
+}
+
+/** MIN-7 of REDESIGN_NEW_UNSUPERVISED_LEARNING.md: feature flag for the v3 L1 storage layer (bodies).
+ * Default false; when true, the TS renderer applies framing templates to RECOMMENDED_ACTIONS.
+ */
+export function recallLearningBodiesEnabled(projectRoot?: string): boolean {
+  const root = projectRoot ?? process.cwd();
+  const st = readState(root);
+  return st[BODIES_ENABLED_KEY] === true;
+}
+
+/**
+ * Persist one learner knob, preserving every sibling key (the RF-634 merge discipline shared with
+ * the language hint, the tool flag and the learner flag).
+ */
+export function rememberLearningKnob(key: string, value: number, projectRoot?: string): number {
+  const root = projectRoot ?? process.cwd();
+  const clamped = key === TOP_K_KEY ? clampTopK(value) : clampMinSamples(value);
+  const dir = path.join(root, ".agent");
+  const statePath = path.join(dir, LEARNING_STATE_FILE);
+  const merged = { ...readState(root), [key]: clamped };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${statePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(merged));
+    fs.renameSync(tmp, statePath);
+  } catch (e) {
+    console.warn(`polyrepl: failed to persist learner knob "${key}"`, e);
+  }
+  return clamped;
+}
+
+/** Persist __polyrepl_learning_min_samples__ to polyrepl-state.json (T-flag-01). */
+export function setMinSamples(value: number): void {
+  const n = Math.max(5, Math.min(500, Math.floor(Number(value) || 20)));
+  const root = process.cwd();
+  const p = path.join(root, ".agent", LEARNING_STATE_FILE);
+  let st: Record<string, unknown> = {};
+  try {
+    st = JSON.parse(fs.readFileSync(p, "utf-8")) as Record<string, unknown>;
+  } catch {
+    st = {};
+  }
+  st["__polyrepl_learning_min_samples__"] = n;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(st, null, 2), "utf-8");
+}
+
+/** Read __polyrepl_learning_min_samples__ with default 20 (T-flag-01). */
+export function getMinSamples(): number {
+  try {
+    const root = process.cwd();
+    const p = path.join(root, ".agent", LEARNING_STATE_FILE);
+    const st = JSON.parse(fs.readFileSync(p, "utf-8")) as Record<string, unknown>;
+    const n = Number(st["__polyrepl_learning_min_samples__"]);
+    if (Number.isFinite(n) && n >= 5 && n <= 500) return n;
+  } catch {
+    // fall through to default
+  }
+  return 20;
 }

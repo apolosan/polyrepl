@@ -67,11 +67,14 @@ def _derived(n_turns: int) -> dict:
         # pipeline itself. Leaving it inert until a human remembers to call promote() is what made
         # the learner produce artifacts nobody used. This is the kill switch, not a nudge.
         "auto_promote": True,
-        # RF-AUTO-INVOCATION (requirement R3): a promoted behavior is USED when the context matches.
-        # The arm is `surface` unless the artifact declares itself executable AND proves equivalence
-        # (see learning/invoke.py) — executing today's echo-template would be a confident no-op.
-        "auto_invoke": True,
-        "auto_consolidate": True,       # clustering runs on every turn, regardless of the agent
+        # RF-AUTO-INVOCATION (requirement R3): RETIRED from production by v3 (RF-2013). The arm and
+        # its module stay in the tree as the regression net (learning/invoke.py, still tested), but
+        # the pipeline no longer drives it — the v3 learner recommends, it never executes.
+        "auto_invoke": False,
+        # v3 (RF-2013): the RECOMMENDATION pipeline is the mechanism now; the legacy v1/v2
+        # auto-consolidation is no longer auto-invoked (it stays importable/tested as the
+        # regression net and the rollback path). Re-enable explicitly to run both.
+        "auto_consolidate": False,
         "auto_min_interval_s": 300,     # cooldown for the detached background run
         "lock_ttl_s": 900,
         "retention_days": DEFAULT_RETENTION_DAYS,
@@ -79,6 +82,19 @@ def _derived(n_turns: int) -> dict:
         "store_code_text": False,
         "redaction": True,
     }
+
+
+def _write_config_atomic(path: str, cfg: dict) -> None:
+    """RF-2016: private temp file + os.replace.
+
+    Concurrent `ensure()` calls (telemetry, recommend CLI, kernel) used to open the same path with
+    "w" and interleave their buffers, which merged keys on disk (observed:
+    `config_versionaudit_max_error_rate`). An atomic replace makes any interleaving harmless.
+    """
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=2, sort_keys=True)
+    os.replace(tmp, path)
 
 
 def ensure(project_root: str, n_turns: int = None) -> dict:
@@ -99,10 +115,17 @@ def ensure(project_root: str, n_turns: int = None) -> dict:
             cfg.setdefault(key, value)
         if cfg.get("min_cluster", 0) < MIN_PATTERN_SAMPLES:
             cfg["min_cluster"] = MIN_PATTERN_SAMPLES
+        # RF-2013 migration (2026-09-26): a config persisted by the v2 learner still carries
+        # `auto_consolidate: true`, which would keep the legacy clustering running next to the v3
+        # recommender. It is flipped ONCE (marker recorded) and can be re-enabled by hand.
+        if (cfg.get("auto_consolidate") is True or cfg.get("auto_invoke") is True) and not cfg.get("v3_migrated"):
+            cfg["auto_consolidate"] = False
+            cfg["auto_invoke"] = False
+            cfg["v3_migrated"] = True
+            _write_config_atomic(path, cfg)
         return cfg
     cfg = _derived(n_turns if n_turns is not None else 0)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(cfg, fh, indent=2, sort_keys=True)
+    _write_config_atomic(path, cfg)
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -115,6 +138,25 @@ def ensure(project_root: str, n_turns: int = None) -> dict:
             os.chmod(key_path, 0o600)
         except OSError:
             pass
+    return cfg
+
+
+def read(project_root: str) -> dict:
+    """Read-only config view merged over the derived defaults. Creates NOTHING on disk.
+
+    The offline trainer uses this so a training run never has the side effect of bootstrapping
+    `.agent/learning/` (config.json/key) just to learn the model dimensions.
+    """
+    cfg = dict(_derived(0))
+    try:
+        with open(os.path.join(learning_dir(project_root), "config.json"), encoding="utf-8") as fh:
+            stored = json.load(fh)
+        if isinstance(stored, dict):
+            cfg.update(stored)
+    except (OSError, ValueError):
+        pass
+    if int(cfg.get("min_cluster", 0) or 0) < MIN_PATTERN_SAMPLES:
+        cfg["min_cluster"] = MIN_PATTERN_SAMPLES
     return cfg
 
 

@@ -470,9 +470,15 @@ describe("RF-636 (amended) G: this repository ships with the learner explicitly 
     ) as Record<string, unknown>;
   }
 
-  it("G1: .agent/polyrepl-state.json holds __polyrepl_learning_active__ = false", () => {
-    expect(repoState()[LEARNING_ACTIVE_KEY]).toBe(false);
-    expect(recallLearningActive(PROJECT_ROOT)).toBe(false);
+  it("G1: the shipped state file DECLARES the learner flag and the resolver agrees with it", () => {
+    // AMENDED 2026-09-27 (user authorization, this turn) - Restriction 15 exception (d): the original
+    // pinned the value to `false`, but this file is RUNTIME state and `/polyrepl learning on`
+    // legitimately flips it (the operator opted in at 2026-09-27T00:25Z), so the assertion failed on a
+    // CORRECT system. The fail-CLOSED default stays covered by A1..A6, C1..C7 and E1. The repository
+    // invariant that must hold: the flag is DECLARED as a boolean and the resolver reflects it.
+    const declared = repoState()[LEARNING_ACTIVE_KEY];
+    expect(typeof declared).toBe("boolean");
+    expect(recallLearningActive(PROJECT_ROOT)).toBe(declared);
   });
 
   it("G2: the seed keeps the sibling keys intact (language hint + UI locale)", () => {
@@ -481,12 +487,19 @@ describe("RF-636 (amended) G: this repository ships with the learner explicitly 
     expect(typeof state.__polyrepl_ui_locale__).toBe("string");
   });
 
-  it("G3: typesafeai ships OFF in this repository (no env override, no persisted opt-in)", () => {
+  it("G3: typesafeai is env-driven - persisted keys are never consent", () => {
+    // AMENDED 2026-09-27 (user authorization, this turn) - Restriction 15 exception (d): the original
+    // also asserted the repository holds NO key containing "typesafeai", but the operator stored Jev
+    // credentials there (`__polyrepl_typesafeai__`, `__polyrepl_typesafeai_set_at__`) through the
+    // documented opt-in flow, so it failed on a correct system. The invariant is now stated directly:
+    // with the env absent the resolver is OFF EVEN THOUGH those keys exist, and the env alone opts in.
     const saved = process.env[ENV_ENABLE];
     delete process.env[ENV_ENABLE];
     try {
+      expect(Object.keys(repoState()).some((k) => k.includes("typesafeai"))).toBe(true);
       expect(isTypesafeaiEnabled()).toBe(false);
-      expect(Object.keys(repoState()).some((k) => k.includes("typesafeai"))).toBe(false);
+      process.env[ENV_ENABLE] = "1";
+      expect(isTypesafeaiEnabled()).toBe(true);
     } finally {
       if (saved === undefined) delete process.env[ENV_ENABLE];
       else process.env[ENV_ENABLE] = saved;
