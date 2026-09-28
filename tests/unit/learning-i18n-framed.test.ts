@@ -15,10 +15,9 @@ describe("T-i18n-01: en-us catalog has learning.recommendation.framed", () => {
     expect(src).toMatch(/learning\.recommendation\.framed/);
   });
 
-  it("references past_context and current_signal placeholders", () => {
+  it("references past_context placeholder (current_signal removed by G3)", () => {
     const src = fs.readFileSync(path.join(CATALOG_DIR, "en-us.ts"), "utf-8");
     expect(src).toMatch(/past_context/);
-    expect(src).toMatch(/current_signal/);
   });
 });
 
@@ -28,10 +27,9 @@ describe("T-i18n-02: pt-br catalog has learning.recommendation.framed", () => {
     expect(src).toMatch(/learning\.recommendation\.framed/);
   });
 
-  it("references past_context and current_signal placeholders", () => {
+  it("references past_context placeholder (current_signal removed by G3)", () => {
     const src = fs.readFileSync(path.join(CATALOG_DIR, "pt-br.ts"), "utf-8");
     expect(src).toMatch(/past_context/);
-    expect(src).toMatch(/current_signal/);
   });
 });
 

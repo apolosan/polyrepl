@@ -128,16 +128,9 @@ export function formatLearningBody(card: LearningCard): string {
         : "waiting";
   const skills = card.skills ?? {};
   const last = card.last ?? {};
-  const lines = [
-    [
-      `turns=${turns}/${minSamples}`,
-      `detection=${detection}`,
-      `clusters=${num(card.clusters)}`,
-      `candidates=${num(card.candidates)}`,
-      `skills=${num(skills.total)}(healthy ${num(skills.healthy)} reused ${num(skills.reused)} created ${num(skills.created)})`,
-      `last=${ascii(last.status ?? "unknown", 24) || "unknown"} k=${num(last.k)} ${num(last.ms)}ms`,
-    ].join(" "),
-  ];
+  // RF-2016: the skill-card head row is gone — only the REAL v3 cluster pass and its
+  // runtime are shown, and they come from v3_status.json (see learning-v3.ts).
+  const lines: string[] = [];
   // P-14 (RF-740/RF-741/RNF-742): render the degraded-mode line BEFORE the (potentially huge)
   // top row so clip() preserves it under heavy top[] load. Absent/0 ⇒ no line.
   const abortedRuns = num(card.aborted_runs_24h);
@@ -148,43 +141,6 @@ export function formatLearningBody(card: LearningCard): string {
   // (potentially huge) top row, so clip() preserves them under load — the same ordering rule the
   // degraded-mode line already follows (P-14). An empty diagnosis renders NOTHING: a run that
   // promoted must never report a blocker it did not have.
-  const blocked = card.blocked_by_gate;
-  if (blocked && typeof blocked === "object") {
-    const entries = Object.entries(blocked)
-      .map(([gate, count]) => [ascii(gate, 24), num(count)] as [string, number])
-      .filter(([gate, count]) => gate && count > 0)
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    if (entries.length) {
-      const total = entries.reduce((sum, [, count]) => sum + count, 0);
-      // `by=<gate>` names the cause; the count leads when more than one gate fired, so the
-      // operator sees both the total and WHICH gate, in the order that matters most.
-      const names = entries.map(([gate, count]) => (entries.length > 1 ? `${gate}x${count}` : gate));
-      lines.push(`blocked=${total} by=${names.join(",")}`);
-    }
-  }
-  const misses = (card.near_misses ?? []).filter((m) => m && typeof m === "object");
-  if (misses.length) {
-    const rendered = misses
-      .slice(0, NEAR_MISS_MAX)
-      .map((m) => {
-        const gate = ascii(m.gate ?? "?", 24);
-        const gap = num(m.gap);
-        return `${gate}/gap=${gap.toFixed(3)}`;
-      })
-      .join(" ");
-    lines.push(`near=${rendered}`);
-  }
-  const top = (card.top ?? []).filter((skill) => ascii(skill?.slug, 1));
-  if (top.length) {
-    const rendered = top
-      .map((skill) => {
-        const params = (skill.params ?? []).map((p) => ascii(p, 24)).filter(Boolean);
-        const call = params.length ? `(${params.join(",")})` : "()";
-        return `${ascii(skill.slug, 48)}${call}x${num(skill.support_runs)}${num(skill.promoted) ? "+" : ""}`;
-      })
-      .join(" ");
-    lines.push(`top: ${rendered}`);
-  }
   const proposals = (card.proactive ?? []).filter((p) => p && (p.label || p.sig));
   if (proposals.length) {
     lines.push(`proactive: ${proposals.map((p) => ascii(p.label || p.sig, 48)).join(" ")}`);

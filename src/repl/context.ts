@@ -19,6 +19,7 @@
 // - Memento: AGENT_STATE snapshot carries the context across processes.
 
 import { t, type LocaleId } from "../i18n/index.js";
+import { sanitizeSituation } from "./situation.js";
 /** RNF-22: hard cap for any context (specific or general), in chars. */
 export const CONTEXT_CAP = 2000;
 /** Prompt evidence caps — bound subcall size (print-gating discipline). */
@@ -178,7 +179,7 @@ export async function generateContext(
   }
   let specific: string;
   try {
-    specific = capContext((await llmQuery(buildSpecificPrompt(action, language, uiLocale))).trim());
+    specific = capContext(sanitizeSituation((await llmQuery(buildSpecificPrompt(action, language, uiLocale))).trim()));
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     return {
@@ -193,7 +194,7 @@ export async function generateContext(
   let notice: string | undefined;
   if (prev) {
     try {
-      general = capContext((await llmQuery(buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim());
+      general = capContext(sanitizeSituation((await llmQuery(buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim()));
       merged = true;
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

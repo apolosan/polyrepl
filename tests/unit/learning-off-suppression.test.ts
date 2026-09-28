@@ -123,7 +123,8 @@ describe("RF-2014 learner OFF suppresses every learning-owned section", () => {
       recommendedActionsBody: RECS_BODY,
       projectRoot: root,
     });
-    expect(decision.learning).toContain("turns=72/20");
+    expect(decision.learning).not.toContain("turns=");
+        expect(decision.learning).not.toBe(LEARNING_OFF_BODY);
     expect(decision.situation).toBe(SITUATION_BODY);
     expect(decision.recommendedActions).toBe(RECS_BODY);
 
@@ -191,7 +192,8 @@ describe("RF-2014 learner OFF suppresses every learning-owned section", () => {
       const decision = learningSectionsFor({ active: true, card: state.card, projectRoot: root, ...bodies });
       expect(decision.situation).toBeUndefined();
       expect(decision.recommendedActions).toBeUndefined();
-      expect(decision.learning).toContain("turns=72/20");
+      expect(decision.learning).not.toContain("turns=");
+          expect(decision.learning).not.toBe(LEARNING_OFF_BODY);
     }
   });
 });

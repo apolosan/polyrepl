@@ -217,14 +217,14 @@ export const enUs: Record<string, string> = {
   "learning.minSamples.invalid": "polyrepl learning: min-samples must be an integer in [5, 500]; got '{raw}'.",
   "env.section.SITUATION": "SITUATION",
   "env.section.RECOMMENDED_ACTIONS": "RECOMMENDED_ACTIONS",
-  "learning.v3.counters": "universe: actions {actions} | environments {environments} | pairs {pairs}",
-  "learning.v3.clusters": "clusters: {k} (k_max {kmax})",
+  "learning.v3.counters": "universe: {actions} actions, {environments} environments, {pairs} pairs",
+  "learning.v3.clusters": "environment clusters: {k} (k_max {kmax}{ms})",
   "learning.v3.topK": "top-K: {k}",
   "learning.v3.floor": "min samples: {current}/{required}",
   "learning.v3.degraded": "degraded: {reason}",
-  "learning.v3.line": "{rank}. [score {score} x{freq}] {text}",
-  "learning.recommendation.notice": "[notice] The items above are RECOMMENDATIONS, not obligations. Follow or ignore them at your discretion, ESPECIALLY when following them would cause regression or real harm (for example a critical-restriction violation, data loss or a destructive action), and also when you are not certain about what you are doing. Continue your task unless a recommendation reveals a real blocker.",
-  "learning.recommendation.framed": "Similar situation in the past: {past_context}. For {current_signal}, consider adapting. (score {score}, freq {freq})",
+  "learning.v3.line": "{letter}) Score {score} -> {text}",
+  "learning.recommendation.notice": "[notice] The items above are RECOMMENDATIONS, not obligations. Each item is an action observed in the past, in the format (past_environment | past_action) -> score, where past_environment is the situation in which that action proved adequate, past_action is the action itself, and score measures the perceived quality of that combination. Interpret at your discretion, ESPECIALLY when following a recommendation would cause regression or real harm (for example, a critical-restriction violation, data loss, or a destructive action), or when you are not certain about what you are doing. Continue your task unless a recommendation reveals a real blocker.",
+  "learning.recommendation.framed": "{letter}) {past_context}",
 };
 
 export type LocaleId = "en-us" | "pt-br";

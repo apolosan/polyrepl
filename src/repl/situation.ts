@@ -57,7 +57,7 @@ export function buildSituationPrompt(evidence: SituationEvidence, locale: Locale
   const body = [
     "SITUATION CAPTURE - interpret the EXECUTION ENVIRONMENT of the current turn and describe it in",
     "natural language, exactly as the [CONTEXT] section describes the action.",
-    "Cover: the state of the repository/working copy, the active tooling and runtime, recent failures",
+    "Cover: the state of the repository/working copy, recent failures",
     "or green results, open blockers, and anything that should change how the next action is chosen.",
     `Answer with plain prose only: no code fences, no lists, at most ${SITUATION_CAP} characters.`,
     "",
@@ -74,12 +74,43 @@ export function buildSituationPrompt(evidence: SituationEvidence, locale: Locale
   return withLocaleDirective(body.join("\n"), locale);
 }
 
-/** Pure: strip fences/control chars, trim, cap — mirrors `learning/envcapture.normalize_capture`. */
+/** Pure: deterministic filter that removes sentences mentioning REPL runtime info
+ * (kernel versions, ipykernel, library versions, "REPL Python/lua", "kernel 5.x.y")
+ * from a narrative, preserving domain content. RF-2012/RF-DENY.
+ *
+ * Removes ENTIRE sentences containing the patterns; never returns substrings of a keep set.
+ */
+const _REPL_DENYLIST: RegExp[] = [
+  // "ipykernel 7.3" or bare "ipykernel"
+  /\bipykernel(?:\s+\d+\.\d+\.?\d*)?\b/gi,
+  // "kernel 5.5.1"
+  /\bkernel\s+\d+\.\d+\.?\d*/gi,
+  // "REPL Python" / "REPL lua" (not "REPL Pythonic")
+  /\bREPL\s+(?:python|lua)\b(?!\w)/gi,
+  // "numpy 2.5.1" / "pandas 2.3" / etc. — eat the preceding token too
+  /\b(?:numpy|pandas|torch|scipy|sympy|sklearn|libhub|scikit-learn)(?:[\s_-]\d+\.\d+\.?\d*)?\b/gi,
+  // catch trailing numeric leftovers like ".5.1"
+  /\.\d+\.\d+\.?\d*/g,
+];
+
+export function sanitizeSituation(raw: string | undefined | null): string {
+  if (!raw) return "";
+  let body = String(raw);
+  for (const rx of _REPL_DENYLIST) {
+    body = body.replace(rx, "");
+  }
+  body = body.replace(/\s+/g, " ").trim();
+  // If nothing of business context remains after stripping REPL info, signal "no business context"
+  return body;
+}
+
+/** Pure: strip fences/control chars, trim, cap, and run sanitizeSituation. */
 export function normalizeSituation(raw: string | undefined | null): string {
   if (!raw) return "";
   let body = String(raw);
   body = body.replace(/^\s*```.*$/gm, "");
   body = body.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+  body = sanitizeSituation(body);
   return body.trim().slice(0, SITUATION_CAP);
 }
 

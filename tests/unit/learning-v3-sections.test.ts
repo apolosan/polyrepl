@@ -77,7 +77,7 @@ describe("RF-2008/RF-2009 [RECOMMENDED_ACTIONS] body", () => {
     expect(buildRecommendedActionsBody(root)).toBeUndefined();
   });
 
-  it("RF-2008: renders rank, one-decimal score, frequency and the ACTION narrative", () => {
+  it("RF-2008: renders letter (a/b/c) leading with the score, the ACTION narrative (no per-line truncation), and the advisory notice", () => {
     writeJson(root, REC, {
       active: true,
       floor: { current: 25, required: 20 },
@@ -87,11 +87,15 @@ describe("RF-2008/RF-2009 [RECOMMENDED_ACTIONS] body", () => {
       ],
     });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("1.");
-    expect(body).toContain("9.0");
-    expect(body).toContain("run the full vitest battery");
-    expect(body).toContain("7.3");
-    expect(body).toContain("inspect the failing cluster gate");
+    // Each item is enumerated with a letter, no per-line trailing metadata
+    expect(body).toContain("a) Score 9.0 -> run the full vitest battery");
+    expect(body).toContain("b) Score 7.3 -> inspect the failing cluster gate");
+    // Frequency is never rendered and there is no trailing scores summary line
+    expect(body).not.toContain("scores:");
+    expect(body).not.toMatch(/\d+(\.\d)?\/\d+/);
+    // No 160-char per-item truncation: text appears intact (no mid-word "..." cut)
+    expect(body).toContain("Score 9.0 -> run the full vitest battery");
+    expect(body).toContain("Score 7.3 -> inspect the failing cluster gate");
   });
 
   it("RF-2009: the body closes with the advisory notice", () => {
@@ -105,7 +109,7 @@ describe("RF-2008/RF-2009 [RECOMMENDED_ACTIONS] body", () => {
   it("RNF-2003: the rendered body never exceeds the 4000-char budget", () => {
     writeJson(root, REC, {
       active: true,
-      lines: Array.from({ length: 40 }, (_, i) => ({ rank: i + 1, score: 10 - i * 0.1, freq: 1, text: "a".repeat(160) })),
+      lines: Array.from({ length: 40 }, (_, i) => ({ rank: i + 1, score: 10 - i * 0.1, freq: 1, text: "a".repeat(400) })),
     });
     const body = buildRecommendedActionsBody(root)!;
     expect(body.length).toBeLessThanOrEqual(RECOMMENDED_BODY_MAX);

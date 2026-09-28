@@ -28,16 +28,177 @@ def learning_dir(project_root: str) -> str:
 
 
 def artifact_path(project_root: str) -> str:
-    return os.path.join(learning_dir(project_root), ARTIFACT_STEM + ".weights.h5")
+    """Resolve the inference artifact path.
+
+    RF-AE-DEPLOY (G4): prefer `.agent/learning/ae_mlp.json` (the canonical shipped
+    artefact) when present. Fall back to the legacy `.agent/learning/ae_weights.weights.h5`
+    so existing training tests (`learning_ae_keras_once.test.py:153`) keep working.
+
+    Returns the path even if it doesn't exist on disk; loading semantics are
+    handled in `KerasAE.load`. Never raises.
+    """
+    base = learning_dir(project_root)
+    primary = os.path.join(base, "ae_mlp.json")
+    legacy = os.path.join(base, ARTIFACT_STEM + ".weights.h5")
+    if os.path.exists(primary):
+        return primary
+    return legacy
 
 
 def sidecar_path(project_root: str) -> str:
-    """Provenance sidecar of the artifact (RF-AE-KERAS-PROVENANCE)."""
+    """Provenance sidecar of the artifact (RF-AE-KERAS-PROVENANCE).
+
+    Always pairs with `artifact_path` so the sidecar resolves next to the loaded
+    artefact, regardless of which name `artifact_path` chose.
+    """
     return artifact_path(project_root) + ".json"
 
 
 # Backwards-compatible alias (the pre-existing battery names it `shape_path`).
 shape_path = sidecar_path
+
+
+
+def _decode_f64_array(value) -> list:
+    """Decode a payload into a Python list of floats.
+
+    Accepts three shapes for back-compat with artifacts that pre-date the {"__f64__", "__shape__"}
+    schema:
+
+      - a {"__f64__": base64-blob} dict (current schema);
+      - a base64 string (legacy single-tensor field);
+      - a plain Python list of numbers (debug or pre-migration dumps).
+
+    Never raises; returns [] when the payload cannot be decoded.
+    """
+    import base64 as _b64
+    import struct as _struct
+    try:
+        if isinstance(value, dict):
+            payload = value.get("__f64__", "")
+        else:
+            payload = value
+        if isinstance(payload, list):
+            return [float(x) for x in payload]
+        if isinstance(payload, (bytes, bytearray)):
+            raw = bytes(payload)
+        elif isinstance(payload, str):
+            raw = _b64.b64decode(payload)
+        else:
+            return []
+        n = len(raw) // 8
+        return list(_struct.unpack(f"<{n}d", raw))
+    except Exception:
+        return []
+
+
+def _load_json_artifact(path: str):
+    """Load a JSON-format AE artifact (`signature`/`mean`/`std`/`ae` schema).
+
+    Returns a `JSONLinearAE` instance, or None when the schema is missing/invalid.
+    Used by `KerasAE.load` when the path ends in `.json`.
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            obj = json.load(fh)
+        if not isinstance(obj, dict):
+            return None
+        sig = obj.get("signature")
+        ae = obj.get("ae")
+        if not isinstance(sig, dict) or not isinstance(ae, dict):
+            return None
+        in_dim = int(sig.get("in_dim"))
+        latent_dim = int(sig.get("out_dim"))
+        hidden_dim = int(sig.get("hidden_dim"))
+        if latent_dim != LATENT_DIM or hidden_dim != HIDDEN_DIM:
+            return None
+        mean = _decode_f64_array(obj["mean"]["__f64__"])
+        std = _decode_f64_array(obj["std"]["__f64__"])
+        if len(mean) != in_dim or len(std) != in_dim:
+            return None
+        W1 = _decode_f64_array(ae["W1"])
+        b1 = _decode_f64_array(ae["b1"])
+        W2 = _decode_f64_array(ae["W2"])
+        b2 = _decode_f64_array(ae["b2"])
+        W3 = _decode_f64_array(ae["W3"])
+        b3 = _decode_f64_array(ae["b3"])
+        W4 = _decode_f64_array(ae["W4"])
+        b4 = _decode_f64_array(ae["b4"])
+        return JSONLinearAE(in_dim=in_dim, latent_dim=latent_dim, hidden_dim=hidden_dim,
+                             mean=mean, std=std,
+                             W1=W1, b1=b1, W2=W2, b2=b2, W3=W3, b3=b3, W4=W4, b4=b4)
+    except Exception:
+        return None
+
+
+class JSONLinearAE:
+    """AE backed by a JSON artifact with explicit mean/std normalisation and four weight matrices.
+
+    Schema (one entry per attribute):
+
+      - mean, std:                1-D arrays of length in_dim
+      - W1, b1:                   input -> hidden (tanh)
+      - W2, b2:                   hidden -> latent
+      - W3, b3:                   latent -> hidden (tanh)
+      - W4, b4:                   hidden -> input (linear)
+
+    `encode(x)` normalises, then runs W1/W2. `decode(z)` runs W3/W4 then un-normalises.
+    Reconstructed vectors therefore stay in the original feature space.
+    """
+
+    def __init__(self, *, in_dim: int, latent_dim: int, hidden_dim: int,
+                 mean, std, W1, b1, W2, b2, W3, b3, W4, b4):
+        self.in_dim = int(in_dim)
+        self.latent_dim = int(latent_dim)
+        self.hidden_dim = int(hidden_dim)
+        self.mean = list(mean)
+        self.std = list(std)
+        self.W1, self.b1 = list(W1), list(b1)
+        self.W2, self.b2 = list(W2), list(b2)
+        self.W3, self.b3 = list(W3), list(b3)
+        self.W4, self.b4 = list(W4), list(b4)
+        self.seed = 0
+        self.epochs = 0
+        self.lr = 0.0
+        self.batch = 0
+        self.encoder = None
+        self.decoder = None
+        self.model = None  # JSONLinearAE has no Keras model; flag for consumers that probe it.
+
+    @staticmethod
+    def _tanh(xs):
+        return [math.tanh(float(x)) for x in xs]
+
+    @staticmethod
+    def _matvec(W, x, b):
+        # W is row-major [out, in] flattened; x is [in]; returns [out]
+        n_out = len(b)
+        n_in = len(x)
+        out = [0.0] * n_out
+        for o in range(n_out):
+            s = float(b[o])
+            row = W[o * n_in:(o + 1) * n_in]
+            for i in range(n_in):
+                s += float(row[i]) * float(x[i])
+            out[o] = s
+        return out
+
+    def _normalise(self, x):
+        return [(float(xi) - float(m)) / max(float(s), 1e-12) for xi, m, s in zip(x, self.mean, self.std)]
+
+    def _unnormalise(self, x):
+        return [float(xi) * float(s) + float(m) for xi, s, m in zip(x, self.std, self.mean)]
+
+    def encode(self, vec) -> list:
+        h = self._tanh(self._matvec(self.W1, self._normalise(vec), self.b1))
+        return self._matvec(self.W2, h, self.b2)
+
+    def encode_batch(self, vecs) -> list:
+        return [self.encode(v) for v in vecs]
+
+    def decode(self, latent) -> list:
+        h = self._tanh(self._matvec(self.W3, latent, self.b3))
+        return self._unnormalise(self._matvec(self.W4, h, self.b4))
 
 
 class KerasAE:
@@ -164,9 +325,16 @@ class KerasAE:
         try:
             if not path or not os.path.exists(path):
                 return None
-            # The artifact is a PAIR: weights + sidecar. Without the sidecar the architecture is
-            # unknown, and loading with guessed dimensions would silently skip every layer whose
-            # shape does not match — a wrong latent space that still "works". Refuse instead.
+            # RF-AE-DEPLOY (G4-c): the JSON artifact (`ae_mlp.json`) carries its own signature,
+            # dimensions, mean/std normalisation and four weight matrices. Loading it returns a
+            # JSONLinearAE, NOT a Keras-backed KerasAE; downstream code treats both uniformly via
+            # the duck-typed `encode(vec)` interface.
+            if path.endswith(".json"):
+                return _load_json_artifact(path)
+            # Legacy Keras weights + sidecar. The artifact is a PAIR: weights + sidecar. Without
+            # the sidecar the architecture is unknown, and loading with guessed dimensions would
+            # silently skip every layer whose shape does not match — a wrong latent space that
+            # still "works". Refuse instead.
             sidecar = path + ".json"
             if not os.path.exists(sidecar):
                 return None

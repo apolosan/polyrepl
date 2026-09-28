@@ -88,7 +88,8 @@ describe("[LEARNING] section under the toggle (RF-635)", () => {
     expect(learningBodyFor(false, card)).toBe(LEARNING_OFF_BODY);
     expect(learningBodyFor(false, undefined)).toBe(LEARNING_OFF_BODY);
     const on = learningBodyFor(true, card);
-    expect(on).toContain("turns=72/20");
+    expect(on).not.toContain("turns=");
+        expect(on).not.toMatch(/blocked=|near=|top:/);
     expect(on).not.toBe(LEARNING_OFF_BODY);
     expect(/^[\x20-\x7e\n]*$/.test(LEARNING_OFF_BODY)).toBe(true);
     expect(LEARNING_OFF_BODY).toMatch(/learning on/);
@@ -97,6 +98,7 @@ describe("[LEARNING] section under the toggle (RF-635)", () => {
   it("RF-635: re-enabling restores the full card view — the toggle is not one-way", () => {
     const card = { turns: 21, min_samples: 20, detection: "open" as const };
     expect(learningBodyFor(false, card)).toBe(LEARNING_OFF_BODY);
-    expect(learningBodyFor(true, card)).toContain("turns=21/20");
+    expect(learningBodyFor(true, card)).not.toContain("turns=");
+        expect(learningBodyFor(true, card)).not.toMatch(/blocked=|near=|top:/);
   });
 });

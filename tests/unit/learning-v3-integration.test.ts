@@ -75,7 +75,7 @@ describe("T-rec-04 wire: decompressBodyField", () => {
 });
 
 describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
-  it("renders verbatim when __polyrepl_bodies_enabled__=false (rollback path)", async () => {
+  it("renders clean (letter + text) when __polyrepl_bodies_enabled__=false (rollback path)", async () => {
     setBodiesEnabled(false);
     writeRecommendations([
       { rank: 1, score: 0.9, freq: 3, action_id: "1", text: "fetch CSV payments" },
@@ -83,13 +83,16 @@ describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
     const { buildRecommendedActionsBody } = await import("../../src/repl/learning-v3");
     const body = buildRecommendedActionsBody(tmpRoot);
     expect(body).toBeDefined();
-    // Verbatim: line "1. [score 0.9 x3] fetch CSV payments" should appear (learning.v3.line template)
-    expect(body!).toMatch(/1\..*score 0\.9.*x3.*fetch CSV payments/);
-    // Should NOT contain framing template
+    // New format: "a) fetch CSV payments" (no "1." prefix, no trailing (score x N))
+    expect(body!).toMatch(/a\) Score 0\.9 -> fetch CSV payments/);
+    // No per-line metadata, no preamble
     expect(body!).not.toMatch(/Similar situation/);
+    // Score leads each item; frequency is not rendered
+    expect(body!).toContain("Score 0.9 ->");
+    expect(body!).not.toMatch(/\d+(\.\d)?\/\d+/);
   });
 
-  it("renders framed text when bodies_enabled=true AND body_zstd_b64 present", async () => {
+  it("renders the decompressed body with no preamble when bodies_enabled=true AND body_zstd_b64 present", async () => {
     setBodiesEnabled(true);
     writeSituation("env: python REPL, locale pt-br");
     const original = "fillna status_pagamento before groupby";
@@ -100,15 +103,20 @@ describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
     const { buildRecommendedActionsBody } = await import("../../src/repl/learning-v3");
     const body = buildRecommendedActionsBody(tmpRoot);
     expect(body).toBeDefined();
-    // Should contain the framing template with decompressed body and situation signal
-    expect(body!).toMatch(/Similar situation in the past/);
-    expect(body!).toMatch(new RegExp(original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    expect(body!).toMatch(/env: python REPL, locale pt-br/);
-    // Should NOT contain verbatim line format
-    expect(body!).not.toMatch(/score 0\.9 x3/);
+    // No preamble (G3 removed both "Similar situation in the past" and "Situacao parecida antes")
+    expect(body!).not.toMatch(/Similar situation in the past/);
+    expect(body!).not.toMatch(/Situacao parecida antes/);
+    // Decompressed body appears verbatim (no 160-char truncation)
+    // Match the original via a sanitised, plain-text substring (no regex needed)
+    expect(body!).toContain("fillna status_pagamento before groupby");
+    // Letter prefix + text
+    expect(body!).toMatch(/a\) /);
+    // Score leads the item
+    expect(body!).toContain("Score 0.9 ->");
+    expect(body!).not.toMatch(/\d+(\.\d)?\/\d+/);
   });
 
-  it("falls back to text when body_zstd_b64 absent even with framing enabled", async () => {
+  it("falls back to text (no preamble) when body_zstd_b64 absent even with bodies_enabled=true", async () => {
     setBodiesEnabled(true);
     writeSituation("env: fallback test");
     writeRecommendations([
@@ -117,7 +125,9 @@ describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
     const { buildRecommendedActionsBody } = await import("../../src/repl/learning-v3");
     const body = buildRecommendedActionsBody(tmpRoot);
     expect(body).toBeDefined();
-    expect(body!).toMatch(/Similar situation in the past/);
-    expect(body!).toMatch(/fallback narrative/);
+    // No preamble
+    expect(body!).not.toMatch(/Similar situation in the past/);
+    expect(body!).toMatch(/a\) Score 0\.5 -> fallback narrative/);
+    expect(body!).not.toContain("scores:");
   });
 });

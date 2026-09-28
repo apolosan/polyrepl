@@ -55,22 +55,22 @@ function tmpDir(): string {
 describe("[LEARNING] section", () => {
   // RF-614: the body answers, in one screen, the four questions the agent actually has:
   // is detection on, was anything found, which behaviors exist, what is being proposed.
-  it("RF-614 renders detection, findings, existing behaviors and the current proposal", () => {
+  it("RF-614 renders the proposal and never the removed skill-card rows (RF-2016)", () => {
     const body = formatLearningBody(CARD);
-    expect(body).toContain("turns=72/20");
-    expect(body).toContain("detection=open");
-    expect(body).toContain("clusters=2");
-    expect(body).toContain("candidates=1");
-    expect(body).toContain("skills=3");
-    expect(body).toContain("csv_groupby_write_e327e312(rows,out)");
+    expect(body).not.toContain("turns=");
+    expect(body).not.toContain("detection=");
+    expect(body).not.toContain("clusters=");
+    expect(body).not.toContain("candidates=");
+    expect(body).not.toContain("skills=");
+    expect(body).not.toContain("csv_groupby_write_e327e312");
     expect(body).toContain("df read->aggregate");
-    expect(body.indexOf("turns=")).toBeLessThan(body.indexOf("skills="));
+    expect(body).not.toContain("last=");
     expect(body.length).toBeLessThanOrEqual(320);
   });
 
   // RF-614 (boundary): below the gate the section stays elucidative — it states the deficit
   // instead of going blank, which is what makes the learner visible from the first turn.
-  it("RF-614 below the gate reports the deficit and omits empty subsections", () => {
+  it("RF-614 below the gate omits the stale head row and every empty subsection", () => {
     const body = formatLearningBody({
       ...CARD,
       turns: 7,
@@ -82,9 +82,11 @@ describe("[LEARNING] section", () => {
       top: [],
       proactive: [],
     });
-    expect(body).toContain("turns=7/20");
-    expect(body).toContain("detection=waiting");
-    expect(body).toContain("samples_insufficient");
+    expect(body).not.toContain("turns=");
+    expect(body).not.toContain("detection=");
+    // the stale card status lived in the removed head row; the real deficit is reported by the
+    // v3 floor line (`amostras minimas: 7/20`), covered in learning-card-v4.test.ts
+    expect(body).not.toContain("samples_insufficient");
     expect(body).not.toContain("top:");
     expect(body).not.toContain("proactive:");
     expect(body).not.toContain("undefined");
@@ -105,8 +107,8 @@ describe("[LEARNING] section", () => {
     }));
     const big = formatLearningBody({ ...CARD, top: many });
     expect(big.length).toBeLessThanOrEqual(320);
-    expect(big).toContain("turns=72/20");
-    expect(big).toContain("skills=3");
+    expect(big).not.toContain("turns=");
+    expect(big).not.toContain("skills=");
   });
 
   // RF-615: reading never throws and never fabricates — absent, corrupt or foreign shapes all
@@ -122,7 +124,7 @@ describe("[LEARNING] section", () => {
     fs.writeFileSync(abs, JSON.stringify({ ts: "x" }));
     const partial = readLearningStatus(root);
     expect(partial).toBeDefined();
-    expect(learningBodyFromCard(partial!)).toContain("turns=0/20");
+    expect(learningBodyFromCard(partial!)).not.toContain("turns=");
     fs.writeFileSync(abs, JSON.stringify({ ...CARD, future_field: { nested: true } }));
     expect(readLearningStatus(root)).toMatchObject({ turns: 72 });
   });
@@ -175,7 +177,7 @@ describe("[LEARNING] section", () => {
   it("RF-740 aborted_runs_24h > 0 surfaces a degraded-mode line with the count", () => {
     const body = formatLearningBody({ ...CARD, aborted_runs_24h: 1 });
     expect(body).toMatch(/aborted=1/);
-    expect(body).toContain("last=ok"); // existing fields preserved
+    expect(body).not.toContain("last="); // head row removed (RF-2016)
   });
 
   // RF-740 (variant): a higher count is reflected, the noun is plural-aware.
@@ -199,13 +201,13 @@ describe("[LEARNING] section", () => {
 
   // RF-741: the degraded line lives on its own row (not glued onto the head summary) so the
   // agent sees it without reading the dense first line.
-  it("RF-741 degraded line lives on its own row, after the head summary", () => {
+  it("RF-741 degraded line lives on its own row and leads the card", () => {
     const body = formatLearningBody({ ...CARD, aborted_runs_24h: 2 });
     const lines = body.split("\n");
     const headIdx = lines.findIndex((l) => l.startsWith("turns="));
     const abortIdx = lines.findIndex((l) => l.startsWith("aborted="));
-    expect(headIdx).toBe(0);
-    expect(abortIdx).toBeGreaterThan(headIdx);
+    expect(headIdx).toBe(-1); // the head row no longer exists (RF-2016)
+    expect(abortIdx).toBe(0); // the degraded row is now first
   });
 
   // RF-742 + RNF-742 (security): the degraded line is ASCII, path-free, never echoes the row
@@ -220,7 +222,7 @@ describe("[LEARNING] section", () => {
 
   // RNF-742 (truncation): even with many aborted runs and a full top[], the head summary and
   // the degraded line both survive clip() — that is the part the agent must always see.
-  it("RNF-742 truncation preserves the head summary and the degraded line", () => {
+  it("RNF-742 truncation preserves the degraded line", () => {
     const many = Array.from({ length: 40 }, (_, i) => ({
       slug: `behavior_${i}_${"x".repeat(20)}`,
       params: ["a", "b"],
@@ -229,7 +231,7 @@ describe("[LEARNING] section", () => {
     }));
     const body = formatLearningBody({ ...CARD, top: many, aborted_runs_24h: 1 });
     expect(body.length).toBeLessThanOrEqual(320);
-    expect(body).toContain("turns=72/20");
+    expect(body).not.toContain("turns=");
     expect(body).toMatch(/\baborted=1\b/);
   });
 

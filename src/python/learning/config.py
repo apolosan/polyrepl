@@ -123,6 +123,7 @@ def ensure(project_root: str, n_turns: int = None) -> dict:
             cfg["auto_invoke"] = False
             cfg["v3_migrated"] = True
             _write_config_atomic(path, cfg)
+        _seed_ae_artifact(d)  # RF-AE-DEPLOY (G4-b): idempotent, never overwrites
         return cfg
     cfg = _derived(n_turns if n_turns is not None else 0)
     _write_config_atomic(path, cfg)
@@ -130,6 +131,7 @@ def ensure(project_root: str, n_turns: int = None) -> dict:
         os.chmod(path, 0o600)
     except OSError:
         pass
+    _seed_ae_artifact(d)  # RF-AE-DEPLOY (G4-b): materialise the AE seed on first boot
     key_path = os.path.join(d, "key")
     if not os.path.exists(key_path):
         with open(key_path, "w", encoding="utf-8") as fh:
@@ -139,6 +141,54 @@ def ensure(project_root: str, n_turns: int = None) -> dict:
         except OSError:
             pass
     return cfg
+
+
+
+def _seed_ae_artifact(d: str) -> None:
+    """RF-AE-DEPLOY (G4-b): copy the shipped AE seed artifact into the runtime dir.
+
+    Runs only when NEITHER ae_mlp.json NOR the legacy ae_weights.weights.h5 is present.
+    Idempotent: never overwrites an existing artifact, so re-running ensure() is safe.
+    Side-effects: writes ae_mlp.json (~5.9 MB) and ae_mlp.json.json (sidecar with dims).
+    Never raises.
+    """
+    try:
+        from . import keras_ae
+        primary = os.path.join(d, "ae_mlp.json")
+        legacy = os.path.join(d, "ae_weights.weights.h5")
+        if os.path.exists(primary) or os.path.exists(legacy):
+            return
+        # Shipped seed location (canonical, version-controlled). Falls back to the legacy name
+        # to keep `learning_ae_keras_once.test.py` green if the artifact was trained instead of seeded.
+        here = os.path.dirname(os.path.abspath(__file__))
+        candidates = [
+            os.path.normpath(os.path.join(here, "artifacts", "ae_mlp.json")),
+            os.path.normpath(os.path.join(here, "artifacts", "ae_weights.weights.h5")),
+        ]
+        seed = next((p for p in candidates if os.path.exists(p)), None)
+        if seed is None:
+            return
+        with open(seed, "rb") as src, open(primary, "wb") as dst:
+            dst.write(src.read())
+        try:
+            os.chmod(primary, 0o600)
+        except OSError:
+            pass
+        sidecar = primary + ".json"
+        sidecar_data = {
+            "in_dim": int(keras_ae.IN_DIM),
+            "latent_dim": int(keras_ae.LATENT_DIM),
+            "hidden_dim": int(keras_ae.HIDDEN_DIM),
+            "seed": 0,
+        }
+        with open(sidecar, "w", encoding="utf-8") as fh:
+            json.dump(sidecar_data, fh)
+        try:
+            os.chmod(sidecar, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        pass
 
 
 def read(project_root: str) -> dict:

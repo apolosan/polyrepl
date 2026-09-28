@@ -12,6 +12,7 @@ import time
 import base64
 
 from . import keras_ae
+from .intent import intent_signature
 from . import keras_xmeans as kx
 from . import pairs as pv
 from . import textvec
@@ -173,18 +174,31 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
         for (row, _latent), label in zip(usable, res["labels"]):
             label_by_env[row.get("id")] = label
 
-        grouped = {}
+        # RF-2007/RF-2008 (change A): group by INTENT, not by raw action_id. The sub-LLM rewrites
+        # the action narrative every turn, so the raw id is unique per turn and `freq` could never
+        # exceed 1 — the ranker had no confidence signal at all. The representative of each bucket
+        # is the BEST-scoring pair (its narrative is what RF-2008 renders).
+        grouped, intent_cache = {}, {}
         for pair in pairs:
             if label_by_env.get(pair.get("env_id")) != cluster_id:
                 continue
-            key = pair.get("action_id")
-            entry = grouped.setdefault(key, {"action_id": key, "score": pair.get("score", 0.0),
-                                             "freq": 0, "ts": pair.get("ts", 0.0)})
-            entry["freq"] += 1
-            if float(pair.get("score", 0.0)) > float(entry["score"]):
-                entry["score"] = float(pair.get("score", 0.0))
+            action_id = pair.get("action_id")
+            key = intent_cache.get(action_id)
+            if key is None:
+                key = intent_signature((action_rows.get(action_id) or {}).get("text") or "")
+                intent_cache[action_id] = key
+            score = float(pair.get("score", 0.0))
             # `or 0.0` (not just a default): a JSONL/SQL producer may carry an explicit None.
-            entry["ts"] = max(float(entry["ts"]), float(pair.get("ts") or 0.0))
+            ts = float(pair.get("ts") or 0.0)
+            entry = grouped.get(key)
+            if entry is None:
+                grouped[key] = {"action_id": action_id, "score": score, "freq": 1, "ts": ts}
+                continue
+            entry["freq"] += 1
+            if score > float(entry["score"]):
+                entry["score"] = score
+                entry["action_id"] = action_id
+            entry["ts"] = max(float(entry["ts"]), ts)
 
         ranked = sorted(grouped.values(), key=lambda e: (-float(e["score"]), -int(e["freq"]), -float(e["ts"])))
         for rank, entry in enumerate(ranked[:k_resolved], start=1):
@@ -193,8 +207,12 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
             out["recommendations"].append({"rank": rank, "score": round(float(entry["score"]), 1),
                                            "text": text, "action_id": entry["action_id"],
                                            "freq": int(entry["freq"])})
-        out["active"] = len(out["recommendations"]) > 0
-        out["reason"] = "ok" if out["active"] else "no-pairs-in-cluster"
+        if out["degraded"]:
+            out["active"] = False
+            out["reason"] = "encoder-degraded"
+        else:
+            out["active"] = len(out["recommendations"]) > 0
+            out["reason"] = "ok" if out["active"] else "no-pairs-in-cluster"
         return _finish(project_root, out, started)
     except Exception as exc:                                   # pragma: no cover - degraded path
         out["reason"] = "degraded"
@@ -208,7 +226,8 @@ def _finish(project_root, out, started) -> dict:
     snap = {"action_universe_size": len(uni.load_action_universe(project_root)),
             "env_universe_size": len(uni.load_env_universe(project_root)),
             "pair_count": pv.pair_count(project_root),
-            "clusters": out.get("clusters", 0), "cluster_id": out.get("cluster_id"),
+            "clusters": out.get("clusters", 0), "k_max": out.get("k_max", 0),
+            "cluster_id": out.get("cluster_id"),
             "top_k": out.get("top_k", TOP_K_DEFAULT),
             "min_samples": out.get("floor", {}).get("required", MIN_SAMPLES_DEFAULT),
             "recommendations_count": len(out.get("recommendations") or []),
@@ -275,9 +294,11 @@ def _serialize_line(r, *, body_zstd=None, store=None, project_root=None):
 
     Precedence: body_zstd > store.get_body() > new Store(project_root).
     """
+    # RF-2018: freq is a RANKING signal (RF-2007 tie-break / intent-bucket confidence), computed
+    # while recommendations are built. No consumer reads it back from recommendations.json, so it
+    # is not part of the wire record.
     line = {"rank": r.get("rank"), "score": r.get("score"),
-            "text": r.get("text"), "freq": r.get("freq"),
-            "action_id": r.get("action_id")}
+            "text": r.get("text"), "action_id": r.get("action_id")}
     action_id = r.get("action_id")
     if action_id is None or action_id == "":
         return line

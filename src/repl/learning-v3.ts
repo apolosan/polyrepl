@@ -39,6 +39,8 @@ export interface V3Status {
   active?: boolean;
   reason?: string;
   degraded?: string | null;
+  /** RF-2016: wall-clock of the last recommend pass (ms) — rendered next to the cluster count. */
+  runtime_ms?: number;
 }
 
 export interface RecommendationLine {
@@ -113,26 +115,23 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
   const rec = readRecommendations(projectRoot);
   const lines = rec?.lines ?? [];
   if (!rec || rec.active !== true || lines.length === 0) return undefined;
-  // Step 8 wire: gate on __polyrepl_bodies_enabled__ flag (default false = verbatim rendering).
+  // G3: no preamble; regime flag is preserved for back-compat but ignored in render.
   const framingEnabled = readBodiesEnabledFlag(projectRoot);
-  const currentSignal = framingEnabled ? readCurrentSignal(projectRoot) : "this turn";
+  const currentSignal = readCurrentSignal(projectRoot);
   const rendered: string[] = [];
   for (const line of lines) {
     const rank = Number.isFinite(line.rank) ? Number(line.rank) : rendered.length + 1;
     const score = Number.isFinite(line.score) ? Number(line.score).toFixed(1) : "0.0";
-    const freq = Number.isFinite(line.freq) ? Number(line.freq) : 0;
     // Step 5 wire: prefer decompressed body_zstd_b64 (lossless), fall back to text.
-    const bodyText = decompressBodyField(line) ?? String(line.text ?? "").trim().slice(0, 160);
+    const bodyText = decompressBodyField(line) ?? String(line.text ?? "").trim();
     if (bodyText === "") continue;
-    if (framingEnabled) {
-      rendered.push(t("learning.recommendation.framed", {
-        past_context: bodyText,
-        current_signal: currentSignal,
-        score, freq: String(freq),
-      }));
-    } else {
-      rendered.push(t("learning.v3.line", { rank: String(rank), score, freq: String(freq), text: bodyText }));
-    }
+    // Score leads the item; frequency is intentionally NOT rendered (user: freq is not necessary).
+    rendered.push(t("learning.v3.line", {
+      letter: String.fromCharCode(0x61 + (rank - 1)),  // 'a','b','c',...
+      score,
+      text: bodyText,
+    }));
+    rendered.push("");  // blank line between items for visual breathing room
   }
   if (rendered.length === 0) return undefined;
   rendered.push(t("learning.recommendation.notice"));
@@ -141,15 +140,46 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
 
 // ---- T-rec-04 / T-zstd-01: zstd decompression helpers ----------------------------
 
+/**
+ * Reach `node:zlib` without CommonJS `require`.
+ *
+ * RF-2008: pi loads this extension as ESM, where `require` is not defined. The bare
+ * `require("node:zlib")` threw, the catch swallowed it, `decompressBodyField` returned
+ * undefined and every rendered recommendation silently fell back to the 400-char `text`
+ * preview - which is why the actions ended mid-sentence.
+ *
+ * Node >= 22.3 and Bun expose builtins to ESM through `process.getBuiltinModule`; CommonJS
+ * hosts keep the `require` path. Never throws: an unusable runtime just reports undefined.
+ */
+export function resolveZlib(): typeof import("node:zlib") | undefined {
+  const g = globalThis as {
+    require?: (id: string) => unknown;
+    process?: { getBuiltinModule?: (id: string) => unknown };
+  };
+  try {
+    const z = g.process?.getBuiltinModule?.("node:zlib");
+    if (z) return z as typeof import("node:zlib");
+  } catch {
+    /* runtime without getBuiltinModule */
+  }
+  try {
+    if (typeof g.require === "function") {
+      return g.require("node:zlib") as typeof import("node:zlib");
+    }
+  } catch {
+    /* no CommonJS require (ESM) */
+  }
+  return undefined;
+}
+
 /** Step 5: decompress body_zstd_b64 if present; return undefined otherwise. */
 export function decompressBodyField(line: unknown): string | undefined {
   if (!line || typeof line !== "object") return undefined;
   const b64 = (line as { body_zstd_b64?: unknown }).body_zstd_b64;
   if (typeof b64 !== "string" || b64.length === 0) return undefined;
   try {
-    // Bun >= 1.3 ships node:zlib.zstdDecompressSync natively.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const zlib = require("node:zlib") as typeof import("node:zlib");
+    const zlib = resolveZlib();
+    if (!zlib?.zstdDecompressSync) return undefined;
     const buf = Buffer.from(b64, "base64");
     const decoded = zlib.zstdDecompressSync(buf);
     return decoded.toString("utf-8");
@@ -194,7 +224,13 @@ export function buildLearningV3Lines(projectRoot?: string): string[] {
   const envs = status.env_universe_size ?? 0;
   const pairs = status.pair_count ?? 0;
   lines.push(t("learning.v3.counters", { actions: String(actions), environments: String(envs), pairs: String(pairs) }));
-  lines.push(t("learning.v3.clusters", { k: String(status.clusters ?? 0), kmax: String(status.k_max ?? 0) }));
+  // RF-2016: the REAL X-Means pass and its REAL runtime are the only cluster numbers on the card.
+  const ms = Number(status.runtime_ms);
+  lines.push(t("learning.v3.clusters", {
+    k: String(status.clusters ?? 0),
+    kmax: String(status.k_max ?? 0),
+    ms: Number.isFinite(ms) && ms > 0 ? `, ${Math.round(ms)}ms` : "",
+  }));
   lines.push(t("learning.v3.topK", { k: String(status.top_k ?? 3) }));
   lines.push(t("learning.v3.floor", { current: String(pairs), required: String(status.min_samples ?? 20) }));
   if (status.degraded) lines.push(t("learning.v3.degraded", { reason: String(status.degraded) }));
@@ -257,8 +293,15 @@ export interface LearnerCliOptions {
   timeoutMs?: number;
 }
 
-/** Cold-start budget for the learner CLI (it imports the keras-backed modules). */
-export const LEARNER_CLI_TIMEOUT_MS = 8000;
+/**
+ * Cold-start budget for the learner CLI (it imports the keras-backed modules).
+ *
+ * RF-2006/RNF-2011: 8000ms was BELOW the measured 14.1s cold start on this host, so
+ * execFileSync aborted every pass, `runLearnerCli` reported the error and
+ * `v3_status.json` froze (observed: 87 minutes stale). The budget must clear the
+ * observed latency with margin; raise it further if the boot is optimised instead.
+ */
+export const LEARNER_CLI_TIMEOUT_MS = 25000;
 
 /**
  * RF-2015: resolve the interpreter for the per-turn learner CLI.
@@ -398,9 +441,8 @@ export function parseReinforcementScore(reflection: string | undefined): number 
  */
 export function preflightZstdSupport(): boolean {
   try {
-    // dynamic import avoids a hard dep on zstd at parse time
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const zlib = require("node:zlib") as typeof import("node:zlib");
+    const zlib = resolveZlib();
+    if (!zlib?.zstdCompressSync || !zlib?.zstdDecompressSync) return false;
     // Try a tiny roundtrip; both encode and decode must succeed.
     const sample = zlib.zstdCompressSync(Buffer.from("polyrepl-preflight"));
     const back = zlib.zstdDecompressSync(sample);

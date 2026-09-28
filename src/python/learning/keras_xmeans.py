@@ -112,6 +112,18 @@ def _bic(ops, X, labels, centroids, k: int) -> float:
     return ll - params / 2.0 * math.log(n)
 
 
+def _restore(labels, order, n: int) -> list:
+    """Map labels produced in canonical order back to the CALLER's row order.
+
+    `recommend.py` zips `usable[i]` with `labels[i]`, so returning the canonical
+    permutation would shift every cluster id onto the wrong environment row.
+    """
+    out = [0] * n
+    for pos, orig in enumerate(order):
+        out[orig] = int(labels[pos])
+    return out
+
+
 def _result(k, labels, centroids, hist, t0, degraded=None):
     return {"k": int(k), "labels": [int(x) for x in labels],
             "centroids": [[float(y) for y in row] for row in centroids],
@@ -134,7 +146,13 @@ def xmeans(points, k_max: int = None, seed: int = 0, max_iter: int = MAX_ITER) -
     kcap = min(int(k_max or k_max_for(n)), KMAX_CAP, n)
     if len({tuple(p) for p in pts}) == 1 or kcap < 2:
         return _result(1, [0] * n, [pts[0]], [], t0)
-    X = ops.convert_to_tensor(pts, dtype="float32")
+    # RF-2006/RNF-2001 (item 4): the pass must depend on the SET of points, never on the
+    # caller's row order. The SQL feed orders rows by `turn_id` (a content hash), so every
+    # new turn reshuffled the input and `k` swung 3..7 on identical data. `_lloyd` seeds the
+    # first centre by index and k-means++ walks the target in row order - both become
+    # order-independent once the points are visited in a canonical order.
+    order = sorted(range(n), key=lambda i: tuple(pts[i]))
+    X = ops.convert_to_tensor([pts[i] for i in order], dtype="float32")
     try:
         labels, centroids = _lloyd(X, 2, seed, max_iter, ops)
         k = 2
@@ -178,6 +196,6 @@ def xmeans(points, k_max: int = None, seed: int = 0, max_iter: int = MAX_ITER) -
                     hist.append({"k": k, "bic": bic_polished})
                     improved = True
                     break
-        return _result(k, labels, centroids, hist, t0)
+        return _result(k, _restore(labels, order, n), centroids, hist, t0)
     except Exception as exc:                                   # pragma: no cover - degraded path
         return _result(1, [0] * n, [pts[0]], [], t0, degraded=f"xmeans_failed: {type(exc).__name__}: {str(exc)[:120]}")

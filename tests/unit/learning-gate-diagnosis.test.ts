@@ -50,22 +50,22 @@ function tmpRoot(): string {
 }
 
 describe("RF-GATE-DIAGNOSIS: the section names the blocking gate", () => {
-  it("Y1: a blocked run renders the named gate and how many clusters it blocked", () => {
+  it("Y1: a blocked run no longer renders any gate diagnosis (RF-2016 removed the row)", () => {
     const body = formatLearningBody(card({ blocked_by_gate: { separation: 2 } }) as never);
-    expect(body).toContain("blocked=2");
-    expect(body).toContain("separation");
+    expect(body).not.toContain("blocked=");
+    expect(body).not.toContain("by=separation");
     // The count and the name must travel together: a bare number is not a diagnosis.
-    expect(body).toMatch(/blocked=2\s+by=separation/);
+    expect(body).not.toMatch(/blocked=\d+\s+by=/);
   });
 
-  it("Y1: every gate name is renderable, not just the first one implemented", () => {
+  it("Y1: no gate name reaches the card — the diagnosis row is gone for every gate", () => {
     for (const gate of ["audit", "size", "sessions", "intra_sim", "separation", "stability"]) {
       const body = formatLearningBody(card({ blocked_by_gate: { [gate]: 1 } }) as never);
-      expect(body, `gate ${gate} must be nameable`).toContain(`by=${gate}`);
+      expect(body, `gate ${gate} must stay off the card`).not.toContain(`by=${gate}`);
     }
   });
 
-  it("Y2: the closest miss renders its gate and its margin -- what to fix", () => {
+  it("Y2: the closest miss no longer renders (RF-2016 removed the near row)", () => {
     const body = formatLearningBody(
       card({
         blocked_by_gate: { separation: 1 },
@@ -74,9 +74,9 @@ describe("RF-GATE-DIAGNOSIS: the section names the blocking gate", () => {
         ],
       }) as never,
     );
-    expect(body).toContain("near=");
-    expect(body).toMatch(/separation/);
-    expect(body).toMatch(/gap=0\.001/);
+    expect(body).not.toContain("near=");
+    expect(body).not.toMatch(/separation/);
+    expect(body).not.toMatch(/gap=/);
   });
 
   it("Y3: a run that promoted nothing-blocked renders NO diagnosis line", () => {
@@ -88,7 +88,7 @@ describe("RF-GATE-DIAGNOSIS: the section names the blocking gate", () => {
   it("Y7: a card from an older version degrades truthfully instead of crashing", () => {
     const legacy = card();
     const body = formatLearningBody(legacy as never);
-    expect(body).toContain("turns=48/20");
+    expect(body).not.toContain("turns=");
     expect(body).not.toContain("blocked=");
     // A hostile shape must not throw either.
     expect(() => formatLearningBody(card({ blocked_by_gate: "nonsense" }) as never)).not.toThrow();
@@ -116,7 +116,7 @@ describe("RF-GATE-DIAGNOSIS: the section stays inside its budget", () => {
     expect(body).toMatch(/^[\x20-\x7e\n]*$/);
   });
 
-  it("Y5: the blocked line survives clip() pressure from a huge top[] list", () => {
+  it("Y5: the card survives clip() pressure from a huge top[] list", () => {
     const body = formatLearningBody(
       card({
         blocked_by_gate: { separation: 3 },
@@ -128,7 +128,7 @@ describe("RF-GATE-DIAGNOSIS: the section stays inside its budget", () => {
         })),
       }) as never,
     );
-    expect(body).toContain("by=separation");
+    expect(body).not.toContain("by=");
     expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(LEARNING_BODY_MAX);
   });
 
@@ -151,7 +151,7 @@ describe("RF-GATE-DIAGNOSIS: the section stays inside its budget", () => {
     expect(line.length).toBeLessThan(LEARNING_BODY_MAX);
   });
 
-  it("Y9: the diagnosis never displaces the mandatory head line", () => {
+  it("Y9: neither diagnosis nor head row exists — the card stays inside its budget", () => {
     const body = formatLearningBody(
       card({
         blocked_by_gate: { separation: 5 },
@@ -159,13 +159,13 @@ describe("RF-GATE-DIAGNOSIS: the section stays inside its budget", () => {
       }) as never,
     );
     const head = body.split("\n")[0] ?? "";
-    expect(head).toContain("detection=open");
-    expect(head).toContain("turns=48/20");
+    expect(head).not.toContain("detection=");
+    expect(head).not.toContain("turns=");
   });
 });
 
 describe("RF-GATE-DIAGNOSIS: the diagnosis is read from disk", () => {
-  it("Y6: readLearningStatus carries the named cause from the card into the body", () => {
+  it("Y6: readLearningStatus still carries the cause; the body no longer renders it", () => {
     const root = tmpRoot();
     try {
       const file = path.join(root, LEARNING_STATUS_REL);
@@ -181,8 +181,8 @@ describe("RF-GATE-DIAGNOSIS: the diagnosis is read from disk", () => {
       const read = readLearningStatus(root);
       expect(read?.blocked_by_gate).toEqual({ stability: 4 });
       const body = formatLearningBody(read as never);
-      expect(body).toContain("by=stability");
-      expect(body).toContain("near=");
+      expect(body).not.toContain("by=");
+      expect(body).not.toContain("near=");
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
