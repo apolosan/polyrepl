@@ -673,7 +673,7 @@ function pythonEnv(): NodeJS.ProcessEnv {
  *  Python branch: localized intro, mapping, AND import-contract guidance
  *  (helpers pre-loaded; `import helpers` safe; packs as direct globals).
  *  Lua branch: byte-identical to the pre-i18n text (regression guard). */
-export function getHelpersPreamble(language: "lua" | "python" = "lua", locale?: "en-us" | "pt-br"): string {
+export function getHelpersPreamble(language: "lua" | "python" | "js" = "lua", locale?: "en-us" | "pt-br"): string {
   const intro = t(
     language === "python" ? "helpers.preamble.python.intro" : "helpers.preamble.lua.intro",
     undefined,
@@ -690,6 +690,10 @@ export function getHelpersPreamble(language: "lua" | "python" = "lua", locale?: 
     // RF-344: only the Python branch teaches the import contract — the Lua
     // helpers use a different mechanism and `import helpers` is N/A there.
     lines.push(t("helpers.preamble.python.importNote", undefined, locale));
+  } else if (language === "js") {
+    // RF-783: JSREPL uses globalThis.* and the embedded helpers pack (no
+    // "import" syntax for the .mjs bridge).
+    lines.push(t("helpers.preamble.js.note", undefined, locale));
   }
   return lines.join("\n");
 }

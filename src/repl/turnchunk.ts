@@ -64,3 +64,46 @@ export function buildHostCallTurnChunk(script: string, nonce: string): string {
 export function buildHostResumeChunk(result: string, nonce: string): string {
   return `do ` + makeHostDispatch(nonce) + `;__d({coroutine.resume(__CO,${quoteLuaString(result)})}) end`;
 }
+
+
+// ============================================================================
+// JSREPL turn chunks (RF-01 port to JavaScript via bridge.mjs).
+// The JS bridge reads one physical line per turn:
+//   <<JSREPL:<hex_nonce>:OK:<hex_payload>>>\n
+// where payload is the hex-encoded JS source. The bridge returns:
+//   <<JSREPL:<hex_nonce>:OK|ERR:<hex_payload>>>\n
+// ============================================================================
+
+/** Encode an arbitrary string as a JS string literal on a single physical line.
+ *  Escapes backslashes, quotes, line breaks, NUL. */
+export function quoteJsString(s: string): string {
+  return (
+    '"' +
+    s
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, "\\r")
+      .replace(/\n/g, "\\n")
+      .replace(/\0/g, "\\0") +
+    '"'
+  );
+}
+
+/** JSREPL turn chunk: single physical line, JSREPL-prefixed. */
+export function buildJsTurnChunk(script: string, nonce: string): string {
+  const encoded = quoteJsString(script);
+  // One physical line. The bridge reads this verbatim, hex-decodes payload, and runs it.
+  return `<<JSREPL:${nonce}:OK:${encoded}>>`;
+}
+
+/** JSREPL host-call chunk: same shape (TLA/await pass-through is handled inside bridge.mjs). */
+export function buildJsHostCallTurnChunk(script: string, nonce: string): string {
+  // For now, host-call uses the same shape as buildJsTurnChunk; the bridge decides
+  // whether to treat the code as async based on the presence of `await` (heuristic).
+  return buildJsTurnChunk(script, nonce);
+}
+
+/** JSREPL host-resume chunk: same shape (echoes a result to a prior REQ). */
+export function buildJsHostResumeChunk(result: string, nonce: string): string {
+  return `<<JSREPL:${nonce}:OK:${quoteJsString(result)}>>`;
+}

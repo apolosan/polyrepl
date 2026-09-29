@@ -1,6 +1,6 @@
 # polyrepl
 
-> pi extension: **polyglot REPL execution** (Lua + Python) with persistent agent state, print-gating, and episodic memory. Replaces granular tools — the agent's exclusive action surface.
+> pi extension: **polyglot REPL execution** (Lua + Python + JavaScript) with persistent agent state, print-gating, and episodic memory. Replaces granular tools — the agent's exclusive action surface. **JavaScript** runs via Node.js >= 18 (switch with `/polyrepl js on`); uses a child-process bridge (`src/js/bridge.mjs`, sentinel+nonce protocol, TLA support via `AsyncFunction`); zero new npm dependencies.
 
 ## Overview
 
@@ -124,6 +124,8 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 | Backend seam (InterpreterBackend) | `src/repl/backend.ts` |
 | Lua backend | `src/repl/backend-lua.ts` |
 | Python/Jupyter backend | `src/repl/backend-python.ts`, `src/python/bridge.py` |
+| Python/Jupyter backend | `src/repl/backend-python.ts`, `src/python/bridge.py` |
+| JavaScript backend (JSREPL) | `src/repl/backend-js.ts`, `src/js/bridge.mjs` (Node.js >= 18) |
 | Session orchestrator | `src/repl/session.ts` |
 | Wire codecs | `src/repl/protocol.ts` (Lua), `src/repl/jupyter-wire.ts` (Python) |
 | Envelope + reflection + context | `src/repl/{envelope,reflection,context}.ts` |

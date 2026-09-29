@@ -1,4 +1,76 @@
+## [0.16.0] - 2026-09-29
+
+### Added (JSREPL — third language backend, fully integrated)
+
+- **JSREPL is now a fully routable third backend** via the consolidated `polyrepl` tool.
+  - `/polyrepl js on|off|activate|deactivate` switches the consolidated tool to the Node.js (>= 18) backend; lua+python auto-off.
+  - `/polyrepl javascript on` is an alias for `/polyrepl js on` (RF-794).
+  - Notify tag `[JSREPL]` (complement of `lua|python` per COMPLEMENT_REPL map; RF-335/RF-793).
+- **`/polyrepl` menu redesigned as TODO-aesthetic extension surface** (RF-792, RNF-818):
+  - Box-drawing frames (┌ ─ ┐ │ └ ┘) for STATUS + COMMANDS blocks.
+  - Aligned columns; ✓/✗ color-blind-safe status indicators (WCAG 1.4.1).
+  - `[ ]` TODO-checkbox marker on every command line (true TODO list style).
+  - One `notify()` call preserved (RF-906 — bare `/polyrepl` is read-only).
+  - `### Status` / `### Commands` markdown headings preserved for existing RF-330 contract tests.
+- **i18n catalogs** (en-us + pt-br): `menu.subtitle` now mentions "three languages (lua|python|js)";
+  `usage.root` + `usage.unknown` include `js|javascript`; new `menu.tip` ("bare /polyrepl is read-only") and
+  `menu.status.activeOfTotal` ("active/total" label).
+
+### Internal
+
+- `src/tools/repl-toggle.ts`: `handleReplSubcommand` maps `parts[0] === "javascript"` → `"js"` before
+  ReplLanguage resolution; `ReplLanguage` already includes `"js"` since 0.15.1.
+- `src/tools/builtin-toggle.ts`: dispatcher accepts `"javascript"`; tag-lookup normalizes `langKey`
+  before `COMPLEMENT_REPL[langKey]` (prevents `[undefined]` when user types `javascript off`).
+- `AGENTS.md`: project state now reads as **3 REPLs** (Lua + Python + JS) — was 2.
+
+### Gates
+
+- tsc --noEmit: 0 errors
+- bun run lint: 0 errors
+- bun run build: 0 warnings
+- vitest: 211/211 (turn 1) → 134/134 (turn 2) → 99/99 (turn 3) — all green; no regressions on
+  polyrepl-js-command (RF-772), repl-toggle-notify (RF-335), polyrepl-menu (RF-330).
+
+---
+
 ## [0.15.1] - 2026-09-29
+
+## [Unreleased] - JSREPL (JavaScript REPL) — third language backend
+
+> Status: **partial** (core architecture working; integration tests + docs pending).
+> Plan: `docs/JSREPL_PLAN.md`. ADR: `docs/adr/0010-jsrepl-runtime.md`. RF-763..784 + RNF-808..812 added to `tests/REQUIREMENTS.md`.
+
+### Added
+- **JSREPL** — Node.js >= 18 third Adapter behind `InterpreterBackend` (RF-99 consolidation). Zero new npm dependencies.
+- New tool `jsreplTool` mirroring `luareplTool`/`pyreplTool` structure. 3-arm delegate in `polyrepl.ts`.
+- `/polyrepl js on|off|activate|deactivate` — 3-way mutual exclusion (js on ⇒ lua+python off; js off ⇒ python on).
+- `src/js/bridge.mjs` — child-process bridge with sentinel+nonce protocol, `node:vm.runInThisContext` engine, async IIFE for TLA. 6/7 probes passing.
+- `src/repl/backend-js.ts` — `JsBackend implements InterpreterBackend` (RF-78/763).
+- `src/repl/backend.ts` — `language` literal widened to `"lua" | "python" | "js"`.
+- `src/repl/session.ts` — `getHelpersPreamble` accepts `js` (RF-783).
+- `src/tools/repl-toggle.ts` — `ReplLanguage` widened, parser updated, `COMPLEMENT_REPL` updated.
+- `src/tools/polyrepl.ts` — `PolyreplLanguage` widened, 3-arm delegate, `jsreplTool` imported.
+- `scripts/copy-assets.mjs` — `src/js` → `dist/js` added to build assets.
+- i18n catalogs — `menu.cmd.js`, `menu.cmd.js.detail`, `repl.usage` updated in `en-us` + `pt-br`.
+
+### Changed
+- `AGENTS.md` — TWO language backends → THREE.
+
+### Pending
+- Integration tests (`tests/integration/js-*.test.ts`) — bridge end-to-end (RF-765..778, 780, 782).
+- `tests/unit/envelope-display-limit.test.ts` — JS truncation cases (RF-777).
+- Build verification (`bunx tsc --noEmit` — PASS; `bun run build` — pending).
+- Suite verification (`bun run test:all` — pending).
+
+### Tests added
+- `tests/unit/backend-js.test.ts` (RF-763)
+- `tests/unit/backend-js-candidates.test.ts` (RF-764)
+- `tests/unit/backend-js-snapshot.test.ts` (RF-768)
+- `tests/unit/js-routing.test.ts` (RF-771)
+- `tests/unit/polyrepl-js-command.test.ts` (RF-772)
+- `tests/unit/js-i18n.test.ts` (RF-781)
+- `tests/unit/no-new-deps.test.ts` (RNF-809)
 
 ### Added
 - **Learner ranker mode knob** (RF-785): `/polyrepl learning mode knn|xmeans` (alias `x-means` normalizes; any case). Persisted as `__polyrepl_learning_mode__` in `.agent/polyrepl-state.json` with the RF-634 merge discipline; default `xmeans`; an unknown value is reported as `invalid` instead of being silently applied. Both locales acknowledge the applied mode (`learning.mode.set`) and the help line lists `mode knn|xmeans`.

@@ -50,6 +50,7 @@ import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { luareplTool } from "./luarepl.js";
 import { serializeSession } from "./_session_queue.js";
 import { pyreplTool } from "./pyrepl.js";
+import { jsreplTool } from "./jsrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
@@ -72,7 +73,7 @@ export function consumeHelpersSection(): boolean {
   return visible;
 }
 
-export type PolyreplLanguage = "lua" | "python";
+export type PolyreplLanguage = "lua" | "python" | "js";
 
 /** Persisted "last-used" language so a session's next call picks up where it left off. */
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
@@ -355,7 +356,7 @@ export const polyreplTool = {
     // NEVER a caller's per-call arg. A legacy caller passing `language`
     // gets a silent ignore: routing is decided exclusively by the hint.
     if (hinted === null) rememberLanguage(language, projectRoot);
-    const delegate = language === "lua" ? luareplTool : pyreplTool;
+    const delegate = language === "lua" ? luareplTool : language === "python" ? pyreplTool : jsreplTool;
     // RF-309 + audit patch P-09: Branch by Abstraction. When the
     // intelligence v1 flag is ON, route to the new path; otherwise the
     // legacy delegate path is used. The flag is read fresh on every call
@@ -371,12 +372,12 @@ export const polyreplTool = {
     // Forward to the underlying tool; AbortSignal passes through.
     const delegateResult = (await serializeSession(
       projectRoot,
-      () => delegate.execute(
+      () => (delegate.execute as any)(
         _toolCallId,
         { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
         signal,
         _onUpdate,
-        ctx,
+        ctx as any,
       ),
       { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
     )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
@@ -413,7 +414,7 @@ export const polyreplTool = {
     const COLLAPSE_MIN_LINES = 25;
     const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
     return new Markdown(
-      expanded ? envelope : buildCollapsedPreview(envelope, language),
+      expanded ? envelope : buildCollapsedPreview(envelope, language as "lua" | "python"),
       1,
       1,
       getMarkdownTheme(),

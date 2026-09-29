@@ -54,7 +54,7 @@ export interface DiscoverOpts {
   pythonProbe?: () => Promise<{ bin: string; version: string; args: string[]; mode: string } | null>;
 }
 export interface InterpreterBackend {
-  readonly language: "lua" | "python";
+  readonly language: "lua" | "python" | "js";
   discover(opts?: DiscoverOpts): Promise<BackendDiscovery>;
   /** Args appended to the interpreter binary at spawn. */
   /** Args appended to the interpreter binary at spawn; python needs the bridge script + kernel dir (ctx). */

@@ -9,7 +9,7 @@ import type { BuiltinToggleApi } from "./builtin-toggle.js";
 import { t } from "../i18n/index.js";
 import { rememberLanguage, recallLanguage, rememberToolActive, recallToolActive } from "./polyrepl.js";
 
-export type ReplLanguage = "lua" | "python";
+export type ReplLanguage = "lua" | "python" | "js";
 
 // RF-99: a single consolidated tool handles BOTH languages. The "lua"/"python"
 // hint is the SESSION-LEVEL mode that decides which backend runs the next call.
@@ -17,6 +17,7 @@ export type ReplLanguage = "lua" | "python";
 export const REPL_TOOL_NAME: Record<ReplLanguage, string> = {
   lua: "polyrepl",
   python: "polyrepl",
+  js: "polyrepl",
 };
 
 /** The default REPL language on first boot / fresh install (RF-140). */
@@ -26,6 +27,7 @@ export const DEFAULT_REPL: ReplLanguage = "python";
 export const COMPLEMENT_REPL: Record<ReplLanguage, ReplLanguage> = {
   lua: "python",
   python: "lua",
+  js: "python",
 };
 
 export interface ReplToggleResult {
@@ -111,15 +113,18 @@ export function ensureDefaultRepl(api: BuiltinToggleApi): ReplToggleResult {
 }
 
 const REPL_USAGE =
-  "usage: /polyrepl lua|python on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to the complement; the polyrepl tool is never deactivated)";
+  "usage: /polyrepl lua|python|js on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to the complement; the polyrepl tool is never deactivated)";
 
 export function handleReplSubcommand(
   parts: string[],
   api: BuiltinToggleApi,
   projectRoot?: string,
 ): ReplToggleResult | null {
+  // RF-794: "javascript" is an alias for "js" (full word vs short form)
+  const raw = parts[0];
+  const normalized = raw === "javascript" ? "js" : raw;
   const lang: ReplLanguage | null =
-    parts[0] === "lua" ? "lua" : parts[0] === "python" ? "python" : null;
+    normalized === "lua" ? "lua" : normalized === "python" ? "python" : normalized === "js" ? "js" : null;
   if (!lang) return null;
   const action = parts[1];
   if (action !== "on" && action !== "off" && action !== "activate" && action !== "deactivate") {

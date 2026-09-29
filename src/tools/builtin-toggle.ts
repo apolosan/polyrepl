@@ -17,6 +17,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from "../i18n/index.js";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
+import { COMPLEMENT_REPL, type ReplLanguage } from "./repl-toggle.js";
 import { handleLibrariesSubcommand } from "../repl/libhub-autoinstall.js";
 import {
   applyEvent,
@@ -152,12 +153,15 @@ export function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
   };
 }
 
-// RF-330: build the extension MENU. Structured text — title, version, live status
-// (REPL backend, polyrepl tool, builtin/extension counts, UI locale), and the full
-// subdomain command list including the new `language` command. Localized.
+// RF-330 (TODO-aesthetic redesign): build the extension MENU as a structured
+// TODO-style listing — header, STATUS block (with ✓/✗ status indicators and
+// aligned columns inside a box-drawing frame), COMMANDS block (each subdomain
+// as a `/polyrepl <sub> <args>` line with localized detail), USAGE line, and
+// a localized tip. Single notify call (RF-906 + RF-330-NEW). Localized via
+// `t()` so the menu honors the active locale on every turn.
 export function buildMenu(api: BuiltinToggleApi): string {
-  // Capture the active set BEFORE applying the RF-130 side-effect so the
-  // status section reports the live state the user actually sees.
+  // Live state — captured BEFORE any side-effect so the status block reflects
+  // the actual set the user sees (RF-906: bare /polyrepl is read-only).
   const active = api.getActiveTools();
   const all = api.getAllTools();
   const builtins = all.filter((tt) => tt.sourceInfo?.source === "builtin").map((tt) => tt.name);
@@ -165,39 +169,60 @@ export function buildMenu(api: BuiltinToggleApi): string {
     (tt) => tt.sourceInfo?.source !== "builtin" && tt.name !== "polyrepl",
   ).map((tt) => tt.name);
   const builtinActiveCount = active.filter((n) => builtins.includes(n)).length;
+  const builtinTotal = builtins.length;
   const otherActiveCount = active.filter((n) => others.includes(n)).length;
+  const otherTotal = others.length;
   const replLang = recallLanguage() ?? "python";
   const polyreplActive = active.includes("polyrepl");
   const uiLocale = recallLocale();
+  const learningOn = recallLearningActive();
+  const topK = recallLearningTopK();
+  const minSamples = recallLearningMinSamples();
+  const typesafeaiOn = isTypesafeaiEnabled();
+
+  // WCAG 1.4.1: status indicators use icon + text (color-blind safe).
+  const yes = "✓"; // ✓
+  const no = "✗"; // ✗
+
+  // Column widths for the STATUS block (aligned for Gestalt proximity).
+  const LABEL_W = 14;
+  const padLabel = (s: string): string => s.padEnd(LABEL_W, " ");
+  const yn = (b: boolean): string => b ? `${yes} ${t("menu.status.yes")}` : `${no} ${t("menu.status.no")}`;
 
   const lines: string[] = [
-    `## ${t("menu.title")} (${t("menu.version")} ${POLYREPL_VERSION})`,
+    // ----- Header (RF-330: title + version + subtitle) -----
+    `## ${t("menu.title")} · ${t("menu.version")} ${POLYREPL_VERSION}`,
     `_${t("menu.subtitle")}_`,
     "",
+    // ----- STATUS block (box-drawing, aligned columns) -----
     `### ${t("menu.statusHeading")}`,
-    `  ${t("menu.status.activeRepl")}: ${replLang}`,
-    `  ${t("menu.status.tool")}: ${polyreplActive ? t("menu.status.yes") : t("menu.status.no")}`,
-    `  ${t("menu.status.learning")}: ${recallLearningActive() ? t("menu.status.yes") : t("menu.status.no")}`,
-    `  ${t("menu.status.learningTopK")}: ${recallLearningTopK()}`,
-    `  ${t("menu.status.learningMinSamples")}: ${recallLearningMinSamples()}`,
-    `  ${t("menu.status.typesafeai")}: ${isTypesafeaiEnabled() ? t("menu.status.yes") : t("menu.status.no")}`,
-    `  ${t("menu.status.builtins")}: ${builtinActiveCount}`,
-    `  ${t("menu.status.extensions")}: ${otherActiveCount}`,
-    `  ${t("menu.status.locale")}: ${uiLocale}`,
+    `┌── ${t("menu.statusHeading")} ──────────────────────────────────────────────────────────────┐`,
+    `│  ${padLabel(t("menu.status.activeRepl"))} · ${replLang.padEnd(10, " ")} ${t("menu.status.tool")} · ${yn(polyreplActive)}`,
+    `│  ${padLabel(t("menu.status.learning"))} · ${yn(learningOn).padEnd(20, " ")} ${t("menu.status.learningTopK")} · ${topK}`,
+    `│  ${padLabel(t("menu.status.learningMinSamples"))} · ${String(minSamples).padEnd(14, " ")} ${t("menu.status.typesafeai")} · ${yn(typesafeaiOn)}`,
+    `│  ${padLabel(t("menu.status.builtins"))} · ${builtinActiveCount} ${t("menu.status.activeOfTotal", { active: String(builtinActiveCount), total: String(builtinTotal) })} ${t("menu.status.extensions")} · ${otherActiveCount}/${otherTotal}`,
+    `│  ${padLabel(t("menu.status.locale"))} · ${uiLocale}`,
+    `└───────────────────────────────────────────────────────────────────────┘`,
     "",
+    // ----- COMMANDS block (each subdomain as a /polyrepl <sub> <args> line) -----
     `### ${t("menu.commandsHeading")}`,
-    `  /polyrepl ${t("menu.cmd.builtin")}    — ${t("menu.cmd.builtin.detail")}`,
-    `  /polyrepl ${t("menu.cmd.extension")}  — ${t("menu.cmd.extension.detail")}`,
-    `  /polyrepl ${t("menu.cmd.lua")}        — ${t("menu.cmd.lua.detail")}`,
-    `  /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
-    `  /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
-    `  /polyrepl ${t("menu.cmd.learning")}   — ${t("menu.cmd.learning.detail")}`,
-    `  /polyrepl ${t("menu.cmd.learning.knobs")}   — ${t("menu.cmd.learning.knobs.detail")}`,
-    `  /polyrepl ${t("menu.cmd.typesafeai")} — ${t("menu.cmd.typesafeai.detail")}`,
-    `  /polyrepl ${t("menu.cmd.libraries")}  — ${t("menu.cmd.libraries.detail")}`,
-    `  /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
+    `┌── ${t("menu.commandsHeading")} ─────────────────────────────────────────────────────────────────────┐`,
+    `  [ ] /polyrepl ${t("menu.cmd.builtin")}    — ${t("menu.cmd.builtin.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.extension")}  — ${t("menu.cmd.extension.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.lua")}        — ${t("menu.cmd.lua.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.js")}         — ${t("menu.cmd.js.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.learning")}   — ${t("menu.cmd.learning.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.learning.knobs")}  — ${t("menu.cmd.learning.knobs.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.typesafeai")} — ${t("menu.cmd.typesafeai.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.libraries")}  — ${t("menu.cmd.libraries.detail")}`,
+    `  [ ] /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
+    `└───────────────────────────────────────────────────────────────────────┘`,
     "",
+    // ----- USAGE + tip -----
     t("usage.root"),
+    t("menu.tip"),
   ];
   return lines.join("\n");
 }
@@ -352,8 +377,11 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         }
         return;
       }
-      // RF-100..RF-105/RF-335: lua|python subdomain (REPL switching).
-      if (parts[0] === "lua" || parts[0] === "python") {
+      // RF-100..RF-105/RF-335/RF-790..793: REPL subdomain (lua|python|js, auto-exclusive).
+      // RF-100..RF-105/RF-335/RF-790..793: REPL subdomain (lua|python|js).
+      // Auto-exclusive: turning <lang> on/off switches to the 3-way complement.
+      // RF-794: "javascript" alias for "js" — handleReplSubcommand maps it; tag lookup uses langKey (normalized above).
+      if (parts[0] === "lua" || parts[0] === "python" || parts[0] === "js" || parts[0] === "javascript") {
         try {
           const projectRoot =
             (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
@@ -364,8 +392,23 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           //   off/deactivate <lang> -> tag = complement (just activated)
           const action = parts[1];
           const isOff = action === "off" || action === "deactivate";
-          const tagLang = isOff ? (parts[0] === "lua" ? "python" : "lua") : parts[0];
-          const tag = `[${tagLang === "lua" ? "LUAREPL" : "PYREPL"}]`;
+          // RF-794: normalize "javascript" → "js" so the complement lookup is safe
+          const langKey: ReplLanguage = (parts[0] === "javascript" ? "js" : parts[0]) as ReplLanguage;
+          // RF-335/RF-793: tag = language ACTIVE after the operation.
+          //   on/activate <lang>     -> tag = <lang> (just activated)
+          //   off/deactivate <lang>  -> tag = COMPLEMENT_REPL[<lang>] (just activated)
+          // The single source of truth for the complement map is repl-toggle.ts
+          // (COMPLEMENT_REPL); extending the language set requires updating
+          // both that map and Tag_BY_LANG below.
+          const tagLang: ReplLanguage = isOff
+            ? COMPLEMENT_REPL[langKey]
+            : langKey;
+          const TAG_BY_LANG: Record<ReplLanguage, string> = {
+            lua: "LUAREPL",
+            python: "PYREPL",
+            js: "JSREPL",
+          };
+          const tag = `[${TAG_BY_LANG[tagLang]}]`;
           notify(`${tag} ${r.message}`, "info");
         } catch (e) {
           notify((e as Error).message, "warning");

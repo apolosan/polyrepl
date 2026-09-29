@@ -5,7 +5,7 @@
 export const ptBr: Record<string, string> = {
   // Menu (RF-330)
   "menu.title": "menu da extensão polyrepl",
-  "menu.subtitle": "polyrepl é uma ferramenta única e consolidada — um REPL, duas linguagens, comutação auto-exclusiva.",
+  "menu.subtitle": "polyrepl é uma ferramenta única e consolidada — um REPL, três linguagens (lua|python|js), comutação auto-exclusiva.",
   "menu.version": "versão",
   "menu.statusHeading": "Estado",
   "menu.status.activeRepl": "Backend REPL ativo",
@@ -16,6 +16,8 @@ export const ptBr: Record<string, string> = {
   "menu.status.extensions": "Ferramentas de outras extensões ativas",
   "menu.status.locale": "Idioma da interface",
   "menu.status.yes": "sim",
+
+  "menu.status.activeOfTotal": "ativos/total",
   "menu.status.no": "não",
   "menu.commandsHeading": "Comandos",
   "menu.cmd.builtin": "builtin ativar|on | desativar|off",
@@ -26,6 +28,8 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.lua.detail": "Mudar o backend da ferramenta polyrepl para Lua (python desativa automaticamente, auto-exclusivo).",
   "menu.cmd.python": "python ativar|on | desativar|off",
   "menu.cmd.python.detail": "Mudar o backend da ferramenta polyrepl para Python (lua desativa automaticamente, auto-exclusivo).",
+  "menu.cmd.js": "js ativar|on | desativar|off",
+  "menu.cmd.js.detail": "Mudar o backend da ferramenta polyrepl para JavaScript via Node.js >= 18 (lua+python desativam juntos, exclusivo triplo; zero novas deps runtime).",
   "menu.cmd.language": "language [<id>]",
   "menu.cmd.language.detail": "Listar idiomas disponíveis da interface ou mudar para <id> (pt-br | en-us).",
   "menu.cmd.toolOnOff": "on | off | ativar | desativar",
@@ -36,6 +40,7 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.typesafeai.detail": "Liga/desliga o kill switch do typesafeai (Kill Switch), armazena a chave de API de forma segura (arquivo 0o600) ou reporta a presença da chave. O kill switch fica INATIVO por padrão.",
   "menu.cmd.libraries": "libraries install|status",
   "menu.cmd.libraries.detail": "Provisiona as bibliotecas de docs/LIBRARIES_REPORT.md no interpretador do REPL. `install` roda de forma SINCRONA (você aguarda) e pode ser repetido; `status` mostra o que está registrado sem instalar nada.",
+  "menu.tip": "dica: /polyrepl puro é somente leitura — nunca altera o conjunto ativo.",
   "libraries.usage": "Uso: /polyrepl libraries install|status",
   "libraries.install.done": "Instalação concluída — instaladas: {installed}; já presentes: {present}; falhas: {failed}.",
   "libraries.install.blocked": "A instalação de bibliotecas está desabilitada pela política do ambiente",
@@ -84,7 +89,7 @@ export const ptBr: Record<string, string> = {
   "repl.activated": "polyrepl {lang}: {tool} ATIVA ({other} desativa automaticamente, mutuamente exclusivo). {total} ferramentas ativas.",
   "repl.alreadyActive": "polyrepl {lang}: {tool} já ativa — dica atualizada + activeTools reaplicadas ({other} desativa automaticamente, mutuamente exclusivo; a limpeza de cache garante que o roteamento ao vivo reflita a nova dica imediatamente).",
   "repl.switchedOff": "polyrepl {lang}: DESLIGADA -> {other} LIGADA (auto-exclusivo; a ferramenta polyrepl permanece ativa). {detail}",
-  "repl.usage": "uso: /polyrepl lua|python on|off|ativar|desativar (auto-exclusivo: on = muda para <lang>; off = muda para o complemento; a ferramenta polyrepl nunca é desativada)",
+  "repl.usage": "uso: /polyrepl lua|python|js on|off|ativar|desativar (auto-exclusivo: on = muda para <lang>; off = muda para o complemento; a ferramenta polyrepl nunca é desativada)",
 
   // Tool activation (RF-189)
   "tool.alreadyActive": "polyrepl tool: já ativa — sem alteração (idempotente).",
@@ -121,8 +126,8 @@ export const ptBr: Record<string, string> = {
   Fail Fast: helpers validam entradas cedo e falham com erros claros -- nunca engulam falhas em silêncio.`,
 
   // Usage messages
-  "usage.root": "uso: /polyrepl builtin|extension|lua|python [ativar|on|desativar|off] | language [<id>]",
-  "usage.unknown": "uso: /polyrepl builtin|extension|lua|python ativar|on|desativar|off (alias: on=ativar, off=desativar)",
+  "usage.root": "uso: /polyrepl builtin|extension|lua|python|js [ativar|on|desativar|off] | language [<id>] | libraries install|status",
+  "usage.unknown": "uso: /polyrepl builtin|extension|lua|python|js|javascript ativar|on|desativar|off (alias: on=ativar, off=desativar; js alias: javascript)",
   "usage.language": "uso: /polyrepl language [<id>]",
 
 // === feat_full_i18n_coverage_plan — Cycle 1 keys ===
