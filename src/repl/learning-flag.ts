@@ -26,6 +26,8 @@ export type LearningToggle =
   // RF-2005/RF-2007: parametrizable knobs — `/polyrepl learning top-k <N>` / `min-samples <N>`.
   | { kind: "learning"; state: "top-k"; value: number }
   | { kind: "learning"; state: "min-samples"; value: number }
+  // RF-785: ranker mode knob — `/polyrepl learning mode knn|xmeans`.
+  | { kind: "learning"; state: "mode"; mode: "knn" | "xmeans" }
   | { kind: "none" };
 
 /**
@@ -55,6 +57,13 @@ export function parseLearningToggle(raw: string | undefined): LearningToggle {
       const value = Number.parseInt(raw, 10);
       if (Number.isInteger(value) && String(value) === raw.trim()) {
         return { kind: "learning", state: "min-samples", value };
+      }
+    }
+    if (knob === "mode") {
+      // RF-785: canonical ids knn|xmeans; the `x-means` spelling normalizes (no hyphen).
+      const norm = raw.trim().toLowerCase().replace(/-/g, "");
+      if (norm === "knn" || norm === "xmeans") {
+        return { kind: "learning", state: "mode", mode: norm };
       }
     }
   }
@@ -169,8 +178,35 @@ export function recallLearningBodiesEnabled(projectRoot?: string): boolean {
   return st[BODIES_ENABLED_KEY] === true;
 }
 
-/**
- * Persist one learner knob, preserving every sibling key (the RF-634 merge discipline shared with
+/** RF-785: canonical learner ranker mode knob (knn | xmeans, default xmeans). */
+export const LEARNING_MODE_KEY = "__polyrepl_learning_mode__";
+export type LearningMode = "knn" | "xmeans";
+
+/** Resolved ranker mode for this project: persisted knob > default `xmeans` (RF-785/RNF-814). */
+export function recallLearningMode(projectRoot?: string): LearningMode {
+  const raw = readState(projectRoot ?? process.cwd())[LEARNING_MODE_KEY];
+  const norm = typeof raw === "string" ? raw.trim().toLowerCase().replace(/-/g, "") : "";
+  return norm === "knn" || norm === "xmeans" ? norm : "xmeans";
+}
+
+/** Persist the ranker mode with the RF-634 merge discipline (sibling keys preserved). */
+export function rememberLearningMode(mode: LearningMode, projectRoot?: string): LearningMode {
+  const root = projectRoot ?? process.cwd();
+  const dir = path.join(root, ".agent");
+  const statePath = path.join(dir, LEARNING_STATE_FILE);
+  const merged = { ...readState(root), [LEARNING_MODE_KEY]: mode };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${statePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(merged));
+    fs.renameSync(tmp, statePath);
+  } catch (e) {
+    console.warn(`polyrepl: failed to persist learner mode "${mode}"`, e);
+  }
+  return mode;
+}
+
+/** Persist one learner knob, preserving every sibling key (the RF-634 merge discipline shared with
  * the language hint, the tool flag and the learner flag).
  */
 export function rememberLearningKnob(key: string, value: number, projectRoot?: string): number {

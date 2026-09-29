@@ -39,7 +39,7 @@ const base = {
     jc: "8.9.1",
     zmq: "27.2.0",
     rep: "python",
-    polyrepl: "0.15.0",
+    polyrepl: "0.15.1",
   },
   stateKeys: ["a"],
   agentVersion: 1,

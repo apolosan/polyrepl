@@ -207,7 +207,7 @@ export const enUs: Record<string, string> = {
   // tests under /plain|simple|non-technical|user/i still match.
   "context.prompt.specific.languageDirective": "Plain American English, user-facing; no code blocks, no jargon dump.",
   "context.prompt.merge.languageDirective": "Plain American English, user-facing; no code blocks.",
-  "menu.cmd.learning.knobs": "top-k <N> | min-samples <N>",
+  "menu.cmd.learning.knobs": "top-k <N> | min-samples <N> | mode knn|xmeans",
   "menu.cmd.learning.knobs.detail": "Parametrize the learner: how many recommendations [RECOMMENDED_ACTIONS] surfaces (top-k, clamped to [1, 10]) and the pair floor that activates them (min-samples, clamped to [5, 500]). Both persist in .agent/polyrepl-state.json.",
   "menu.status.learningTopK": "Learner top-K",
   "menu.status.learningMinSamples": "Learner min-samples floor",
@@ -215,6 +215,7 @@ export const enUs: Record<string, string> = {
   "learning.topK.invalid": "polyrepl learning: top-k must be an integer in [1, 10]; got '{raw}'.",
   "learning.minSamples.set": "polyrepl learning: min-samples set to {n} (clamped to [5, 500]).",
   "learning.minSamples.invalid": "polyrepl learning: min-samples must be an integer in [5, 500]; got '{raw}'.",
+  "learning.mode.set": "polyrepl learning: mode set to {mode} (xmeans = clustered default, knn = cluster-free cosine k-NN).",
   "env.section.SITUATION": "SITUATION",
   "env.section.RECOMMENDED_ACTIONS": "RECOMMENDED_ACTIONS",
   "learning.v3.counters": "universe: {actions} actions, {environments} environments, {pairs} pairs",

@@ -39,7 +39,7 @@ import {
   MIN_SAMPLES_KEY,
   recallLearningActive,
   rememberLearningActive,
-} from "../repl/learning-flag.js";
+  rememberLearningMode } from "../repl/learning-flag.js";
 import {
   KNOWN_PACKS,
   buildCapabilityIndex,
@@ -265,6 +265,11 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         if (learningCmd.state === "min-samples") {
           const applied = rememberLearningKnob(MIN_SAMPLES_KEY, learningCmd.value, learningRoot);
           notify(t("learning.minSamples.set", { n: String(applied) }), "info");
+          return;
+        }
+        if (learningCmd.state === "mode") {
+          const applied = rememberLearningMode(learningCmd.mode, learningRoot);
+          notify(t("learning.mode.set", { mode: applied }), "info");
           return;
         }
         if (learningCmd.state === "invalid") {

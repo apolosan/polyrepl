@@ -102,15 +102,83 @@ def _classify(env_latent, centroids) -> int:
     return best
 
 
+# RF-785 (mode knob) + RF-786/RF-787 (similarity-first ranking, 2026-09-28 amendment).
+STATE_MODE = "__polyrepl_learning_mode__"
+LEARNING_MODES = ("xmeans", "knn")
+
+
+def resolve_mode(project_root=None):
+    """Active ranker mode: `knn` or `xmeans` (default). Never raises (RF-785 / RNF-814)."""
+    raw = _state_knob(project_root, STATE_MODE)
+    norm = str(raw or "").strip().lower().replace("-", "")
+    return norm if norm in LEARNING_MODES else "xmeans"
+
+
+def _cosine(a, b):
+    """Cosine similarity in [-1, 1]; absent/zero/mismatched vectors score 0.0 (RF-786/787)."""
+    try:
+        if not a or not b or len(a) != len(b):
+            return 0.0
+        dot = na = nb = 0.0
+        for x, y in zip(a, b):
+            fx, fy = float(x), float(y)
+            dot += fx * fy
+            na += fx * fx
+            nb += fy * fy
+        if na <= 0.0 or nb <= 0.0:
+            return 0.0
+        return dot / math.sqrt(na * nb)
+    except Exception:
+        return 0.0
+
+
+def _intent_select(pairs, action_rows, keep, env_latent, latent_by_env, limit):
+    """RF-2007/2008 intent buckets ranked RF-786/787: (-similarity, -score, -freq, -ts).
+
+    The representative of a bucket stays the BEST-scoring pair (RF-2008 narrative);
+    `sim` is the MAXIMUM similarity observed among the bucket's member pairs.
+    """
+    grouped, intent_cache = {}, {}
+    for pair in pairs:
+        if not keep(pair):
+            continue
+        env_id = pair.get("env_id")
+        if env_id not in latent_by_env:
+            continue
+        sim = _cosine(env_latent, latent_by_env.get(env_id))
+        action_id = pair.get("action_id")
+        key = intent_cache.get(action_id)
+        if key is None:
+            key = intent_signature((action_rows.get(action_id) or {}).get("text") or "")
+            intent_cache[action_id] = key
+        score = float(pair.get("score", 0.0))
+        ts = float(pair.get("ts") or 0.0)
+        entry = grouped.get(key)
+        if entry is None:
+            grouped[key] = {"action_id": action_id, "score": score, "freq": 1, "ts": ts, "sim": sim}
+            continue
+        entry["freq"] += 1
+        if score > float(entry["score"]):
+            entry["score"] = score
+            entry["action_id"] = action_id
+        entry["ts"] = max(float(entry["ts"]), ts)
+        entry["sim"] = max(float(entry["sim"]), sim)
+    return sorted(grouped.values(),
+                  key=lambda e: (-float(e["sim"]), -float(e["score"]),
+                                 -int(e["freq"]), -float(e["ts"])))[:limit]
+
+
 def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samples=None) -> dict:
     """Recommend up to K actions for the current environment. NEVER raises (RNF-2006)."""
     started = time.perf_counter()
     out = {"active": False, "reason": "no-data", "floor": {"current": 0, "required": MIN_SAMPLES_DEFAULT},
-           "clusters": 0, "cluster_id": None, "recommendations": [], "k_max": 0,
+           "mode": "xmeans", "clusters": 0, "cluster_id": None, "recommendations": [], "k_max": 0,
            "runtime_ms": 0.0, "degraded": None}
     try:
         k_resolved = resolve_top_k(top_k, project_root)
         m_resolved = resolve_min_samples(min_samples, project_root)
+        mode = resolve_mode(project_root)                     # RF-785
+        out["mode"] = mode
         pairs = pv.load_pairs(project_root)
         env_rows = uni.load_env_universe(project_root)
         action_rows = {row.get("id"): row for row in uni.load_action_universe(project_root)
@@ -157,50 +225,32 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
         out["space"] = {"current": current, "used": len(usable), "foreign": foreign}
         latents = [latent for _row, latent in usable]
 
-        k_cap = k_max_for(len(latents))
-        res = kx.xmeans(latents, k_max=k_cap, seed=0)
-        out["clusters"] = res["k"]
-        out["k_max"] = k_cap
-        out["degraded"] = out["degraded"] or res.get("degraded")
-        if res["k"] == 0 or not res["centroids"]:
-            out["reason"] = "clustering-empty"
-            return _finish(project_root, out, started)
-        cluster_id = _classify(env_latent, res["centroids"])
-        out["cluster_id"] = cluster_id
+        latent_by_env = {row.get("id"): lat for row, lat in usable}
+        if mode == "knn":
+            # RF-786: cluster-free exact cosine k-NN — X-Means never runs in this mode.
+            ranked = _intent_select(pairs, action_rows, lambda _pair: True, env_latent,
+                                    latent_by_env, k_resolved)
+        else:
+            k_cap = k_max_for(len(latents))
+            res = kx.xmeans(latents, k_max=k_cap, seed=0)
+            out["clusters"] = res["k"]
+            out["k_max"] = k_cap
+            out["degraded"] = out["degraded"] or res.get("degraded")
+            if res["k"] == 0 or not res["centroids"]:
+                out["reason"] = "clustering-empty"
+                return _finish(project_root, out, started)
+            cluster_id = _classify(env_latent, res["centroids"])
+            out["cluster_id"] = cluster_id
 
-        # Labels are 1:1 with `latents`, which is 1:1 with `usable`; pairing on the ORIGINAL
-        # env_rows (as before) shifted every label as soon as one row was filtered out.
-        label_by_env = {}
-        for (row, _latent), label in zip(usable, res["labels"]):
-            label_by_env[row.get("id")] = label
-
-        # RF-2007/RF-2008 (change A): group by INTENT, not by raw action_id. The sub-LLM rewrites
-        # the action narrative every turn, so the raw id is unique per turn and `freq` could never
-        # exceed 1 — the ranker had no confidence signal at all. The representative of each bucket
-        # is the BEST-scoring pair (its narrative is what RF-2008 renders).
-        grouped, intent_cache = {}, {}
-        for pair in pairs:
-            if label_by_env.get(pair.get("env_id")) != cluster_id:
-                continue
-            action_id = pair.get("action_id")
-            key = intent_cache.get(action_id)
-            if key is None:
-                key = intent_signature((action_rows.get(action_id) or {}).get("text") or "")
-                intent_cache[action_id] = key
-            score = float(pair.get("score", 0.0))
-            # `or 0.0` (not just a default): a JSONL/SQL producer may carry an explicit None.
-            ts = float(pair.get("ts") or 0.0)
-            entry = grouped.get(key)
-            if entry is None:
-                grouped[key] = {"action_id": action_id, "score": score, "freq": 1, "ts": ts}
-                continue
-            entry["freq"] += 1
-            if score > float(entry["score"]):
-                entry["score"] = score
-                entry["action_id"] = action_id
-            entry["ts"] = max(float(entry["ts"]), ts)
-
-        ranked = sorted(grouped.values(), key=lambda e: (-float(e["score"]), -int(e["freq"]), -float(e["ts"])))
+            # Labels are 1:1 with `latents`, which is 1:1 with `usable`; pairing on the ORIGINAL
+            # env_rows (as before) shifted every label as soon as one row was filtered out.
+            label_by_env = {}
+            for (row, _latent), label in zip(usable, res["labels"]):
+                label_by_env[row.get("id")] = label
+            ranked = _intent_select(
+                pairs, action_rows,
+                lambda pair: label_by_env.get(pair.get("env_id")) == cluster_id,
+                env_latent, latent_by_env, k_resolved)
         for rank, entry in enumerate(ranked[:k_resolved], start=1):
             row = action_rows.get(entry["action_id"]) or {}
             text = str(row.get("text") or "")[:RECOMMENDATION_TEXT_CAP]
@@ -212,7 +262,8 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
             out["reason"] = "encoder-degraded"
         else:
             out["active"] = len(out["recommendations"]) > 0
-            out["reason"] = "ok" if out["active"] else "no-pairs-in-cluster"
+            out["reason"] = ("ok" if out["active"] else
+                                 ("no-pairs-in-cluster" if mode == "xmeans" else "no-pairs-near"))
         return _finish(project_root, out, started)
     except Exception as exc:                                   # pragma: no cover - degraded path
         out["reason"] = "degraded"
@@ -226,7 +277,8 @@ def _finish(project_root, out, started) -> dict:
     snap = {"action_universe_size": len(uni.load_action_universe(project_root)),
             "env_universe_size": len(uni.load_env_universe(project_root)),
             "pair_count": pv.pair_count(project_root),
-            "clusters": out.get("clusters", 0), "k_max": out.get("k_max", 0),
+            "mode": out.get("mode", "xmeans"), "clusters": out.get("clusters", 0),
+            "k_max": out.get("k_max", 0),
             "cluster_id": out.get("cluster_id"),
             "top_k": out.get("top_k", TOP_K_DEFAULT),
             "min_samples": out.get("floor", {}).get("required", MIN_SAMPLES_DEFAULT),

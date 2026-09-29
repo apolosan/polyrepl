@@ -1,6 +1,13 @@
-# Changelog
+## [0.15.1] - 2026-09-29
 
-Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer 2.0.0](https://semver.org/).
+### Added
+- **Learner ranker mode knob** (RF-785): `/polyrepl learning mode knn|xmeans` (alias `x-means` normalizes; any case). Persisted as `__polyrepl_learning_mode__` in `.agent/polyrepl-state.json` with the RF-634 merge discipline; default `xmeans`; an unknown value is reported as `invalid` instead of being silently applied. Both locales acknowledge the applied mode (`learning.mode.set`) and the help line lists `mode knn|xmeans`.
+- **Cluster-free cosine k-NN recommender** (RF-786, mode `knn`): recommendations come from an exact cosine k-NN over the usable environment latents — X-Means is NEVER invoked (structural guarantee `clusters == 0`, `cluster_id is null`). Intent grouping (RF-2007/RF-2008), the min-samples floor and the `top_k` clamp are kept; ordering is `(-similarity, -score, -freq, -ts)`; `recommend()` still never raises (RNF-2006). Covered by RNF-813 (ranking `< 1500 ms` for <= 100 env rows) and RNF-814 (absent/invalid/corrupt knob degrades to `xmeans`; `v3_status.json` carries the active `mode`).
+
+### Changed
+- **Recommendation ordering is similarity-first in BOTH modes** (RF-787; user instruction 2026-09-29): nearest environment first, `score` as tie-breaker, then `freq`/`ts`. This supersedes the score-first ordering clause of RF-2006/RF-2007/RF-2009 — the amendment (verbatim user instruction) is recorded in `tests/REQUIREMENTS.md`; every other clause of those requirements (floor, top-k clamp, cluster locality, intent grouping, stored narrative) is unchanged. `xmeans` keeps the full pipeline (floor -> encoder-space filter -> X-Means -> classify -> cluster-local candidates) with only the final `sorted()` key changed; `knn` skips the clustering stage entirely.
+- Version bump 0.15.0 -> 0.15.1 (pre-1.0 phase, SemVer rule 7; PATCH at the maintainer's explicit instruction — noted for the record: this change set carries MINOR signals because it adds the public `mode` subcommand). Propagated to `docs/POLYREPL_FEATURE_LIST.md`, `docs/PENDENCIES_02.md` and the `[ENV]` fixtures in `tests/unit/{learning-section,learning-off-suppression,libs-segment}.test.ts` — non-behavioral fixture propagation (Restriction 15 exception (c), registered in `AGENT_STATE.tests_modified`).
+- Test batteries: +19 new tests written RED first (`tests/unit/python/learning_mode_knn.test.py` 11, `tests/unit/learning-mode.test.ts` 8); sensitivity check passed (removing the similarity key from the sort makes 3 of them fail).
 
 ## [0.15.0] - 2026-09-26
 

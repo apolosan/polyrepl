@@ -209,7 +209,7 @@ export const ptBr: Record<string, string> = {
   // /plain|simple|non-technical|user/i contract across both locales.
   "context.prompt.specific.languageDirective": "Português brasileiro simples e acessível, voltado ao usuário; sem blocos de código, sem jargão técnico.",
   "context.prompt.merge.languageDirective": "Português brasileiro simples e acessível, voltado ao usuário; sem blocos de código.",
-  "menu.cmd.learning.knobs": "top-k <N> | min-samples <N>",
+  "menu.cmd.learning.knobs": "top-k <N> | min-samples <N> | mode knn|xmeans",
   "menu.cmd.learning.knobs.detail": "Parametriza o aprendizado: quantas recomendacoes [ACOES_RECOMENDADAS] exibe (top-k, limitado a [1, 10]) e o piso de pares que as ativa (min-samples, limitado a [5, 500]). Ambos persistem em .agent/polyrepl-state.json.",
   "menu.status.learningTopK": "Top-K do aprendizado",
   "menu.status.learningMinSamples": "Piso de min-samples do aprendizado",
@@ -217,6 +217,7 @@ export const ptBr: Record<string, string> = {
   "learning.topK.invalid": "polyrepl learning: top-k deve ser um inteiro em [1, 10]; recebido '{raw}'.",
   "learning.minSamples.set": "polyrepl learning: min-samples definido como {n} (limitado a [5, 500]).",
   "learning.minSamples.invalid": "polyrepl learning: min-samples deve ser um inteiro em [5, 500]; recebido '{raw}'.",
+  "learning.mode.set": "polyrepl learning: modo definido como {mode} (xmeans = padrao com clustering, knn = k-NN por cosseno sem clustering).",
   "env.section.SITUATION": "SITUACAO",
   "env.section.RECOMMENDED_ACTIONS": "ACOES_RECOMENDADAS",
   "learning.v3.counters": "universo: {actions} acoes, {environments} ambientes, {pairs} pares",

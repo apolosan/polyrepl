@@ -46,7 +46,7 @@ const CARD = {
 };
 
 const base = {
-  env: { lang: "python" as const, py: "3.14.0b4", ipykernel: "7.3.0", jc: "8.9.1", zmq: "27.2.0", rep: "python", polyrepl: "0.15.0" },
+  env: { lang: "python" as const, py: "3.14.0b4", ipykernel: "7.3.0", jc: "8.9.1", zmq: "27.2.0", rep: "python", polyrepl: "0.15.1" },
   stateKeys: ["a"],
   agentVersion: 1,
   input: "print(1)",
