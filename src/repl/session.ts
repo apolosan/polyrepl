@@ -118,11 +118,14 @@ export class LuaReplSession {
     if (!this.discovery) this.discovery = interp;
     this.luaBin = interp.bin;
     const isPy = this.backend.language === "python";
+    const isJs = this.backend.language === "js";
     this.interpreterBin = interp.bin;
     // Asset dirs: dist/* in production (built from src/*), src/* under tests.
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
     const luaDir = path.resolve(moduleDir, "..", "lua");
     const pyDir = path.resolve(moduleDir, "..", "python");
+    // RF-795: jsDir hosts bridge.mjs for the JSREPL subprocess launcher.
+    const jsDir = path.resolve(moduleDir, "..", "js");
     const helpersDir = path.join(isPy ? pyDir : luaDir, "helpers") + "/";
     if (isPy) this.pythonSrcDir = pyDir;
     // P-02: kernelDir for per-project stderr capture.
@@ -169,7 +172,9 @@ export class LuaReplSession {
           }),
           spawnOpts,
         )
-      : spawn(interp.bin, this.backend.spawnArgs(interp), spawnOpts);
+      : isJs
+        ? spawn(interp.bin, [path.join(jsDir, "bridge.mjs")], spawnOpts) // RF-795: JSREPL launches the bridge directly
+        : spawn(interp.bin, this.backend.spawnArgs(interp), spawnOpts);
     this.child = child;
     child.on("exit", () => {
       if (this.child === child && !this.killedByUser) this.child = null;
@@ -204,6 +209,13 @@ export class LuaReplSession {
       if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
       const verRes = await this.executeRaw("import sys; print(sys.version.split()[0])", 15_000); // RF-DISPOSE-05: bumped from 5s
       if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
+    } else if (isJs) {
+      // RF-795: the JS bridge self-loads its helpers pack at boot (RF-799);
+      // pushing helpers.lua through it would be a syntax error and loading
+      // the pack twice would hit `helper already registered`. Just probe
+      // the runtime version.
+      const verRes = await this.executeRaw("process.version", 10_000);
+      if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0].replace(/^v/, "");
     } else {
       // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
       // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
@@ -485,6 +497,7 @@ export class LuaReplSession {
       return Promise.resolve({ ok: false, error: "subprocess dead", output: "" });
     }
     const isPy = this.backend.language === "python";
+    const isJs = this.backend.language === "js";
     if (isPy) this.pyBridgeLines = [];
     const stdin = child.stdin;
     const stdout = child.stdout;
@@ -573,7 +586,8 @@ export class LuaReplSession {
               continue;
             }
           }
-          const sentinel = parseSentinelLine(lineOut.trim(), isPy ? "PYREPL" : "LUAREPL");
+          // RF-795: JS bridge emits JSREPL-prefixed sentinels; Lua keeps LUAREPL.
+          const sentinel = parseSentinelLine(lineOut.trim(), isPy ? "PYREPL" : isJs ? "JSREPL" : "LUAREPL");
           if (sentinel && sentinel.nonce === nonce) {
             const output = stripReplNoise(collectedText(), { firstRead: !this.firstReadDone });
             this.firstReadDone = true;
@@ -599,6 +613,15 @@ export class LuaReplSession {
                 } else {
                   resolve({ ok: true, output: rendered.output, returns: retsBuffered ? pendingReturns : [] });
                 }
+              } else if (isJs) {
+                // RF-795: the JS bridge returns the rendered user output in the
+                // OK sentinel payload (console output + last-expression value).
+                // Prepend any stray stdout lines that were buffered (e.g. RET
+                // lines are consumed separately; anything else is noise).
+                const payloadOut = sentinel.payload ?? "";
+                const stray = collectedText();
+                const finalOut = stray.length > 0 ? stray + payloadOut : payloadOut;
+                resolve({ ok: true, output: finalOut, returns: retsBuffered ? pendingReturns : [] });
               } else {
                 resolve({ ok: true, output, returns: retsBuffered ? pendingReturns : [] });
               }
@@ -613,7 +636,7 @@ export class LuaReplSession {
             }
             return;
           }
-          const retPrefix = isPy ? "<<PYREPL_RET>>" : "<<LUAREPL_RET>>";
+          const retPrefix = isJs ? "<<JSREPL_RET>>" : isPy ? "<<PYREPL_RET>>" : "<<LUAREPL_RET>>";
           if (lineOut.startsWith(retPrefix)) {
             const hex = lineOut.slice(retPrefix.length).trim();
             pendingReturns.push(Buffer.from(hex, "hex").toString("utf8"));

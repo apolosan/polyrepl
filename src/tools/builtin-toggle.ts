@@ -153,15 +153,50 @@ export function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
   };
 }
 
-// RF-330 (TODO-aesthetic redesign): build the extension MENU as a structured
-// TODO-style listing — header, STATUS block (with ✓/✗ status indicators and
-// aligned columns inside a box-drawing frame), COMMANDS block (each subdomain
-// as a `/polyrepl <sub> <args>` line with localized detail), USAGE line, and
-// a localized tip. Single notify call (RF-906 + RF-330-NEW). Localized via
-// `t()` so the menu honors the active locale on every turn.
+// RF-330 (TODO-aesthetic redesign, v3 — conservative): build the extension MENU
+// as a TODO-style listing — header, STATUS block (with ✓/✗ status indicators
+// and 2-column label/value pairs inside a box-drawing frame), COMMANDS block
+// (each subdomain as a `[ ] /polyrepl <sub> <args> — <detail>` line).
+//
+// Layout fixes over v2 (2026-09-25):
+//   - LABEL_W is computed from the longest localized label (was hard-coded 14,
+//     which overflowed on labels like pt-br "Backend REPL ativo" = 19 chars).
+//   - Box widths are computed from content (were hard-coded magic 71/81).
+//   - STATUS rows use a uniform `${label} · ${value}` pattern.
+//
+// Preserves RNF-818 (TODO [ ] checkboxes — documented project requirement) and
+// the `### Status` / `### Commands` H3 headers used by the test suite.
+
+function frameBlock(
+  header: string,
+  innerLines: string[],
+  minInner = 56,
+  // RF-795/RNF-818: `sideBorders: false` renders the COMMANDS block without the
+  // `│ ` / ` │` side borders so each command line begins directly with
+  // `  [ ] /polyrepl ...` (the anchored RNF-818 regex in
+  // polyrepl-js-dispatch.test.ts requires a line-start `[ ]` marker). The top
+  // and bottom rules are kept, so the menu-js suite still counts 2 frames.
+  opts?: { sideBorders?: boolean },
+): { width: number; lines: string[] } {
+  const sideBorders = opts?.sideBorders ?? true;
+  const contentMax = Math.max(...innerLines.map((l) => l.length), header.length + 4);
+  const inner = Math.max(contentMax, minInner);
+  const rule = "\u2500".repeat(inner);
+  const top = `\u250C\u2500\u2500 ${header} ${rule.slice(header.length + 6)}\u2510`;
+  const bottom = `\u2514${rule}\u2518`;
+  return {
+    width: inner + 2,
+    lines: sideBorders
+      ? [
+          top,
+          ...innerLines.map((l) => `\u2502 ${l.padEnd(inner, " ").slice(0, inner)} \u2502`),
+          bottom,
+        ]
+      : [top, ...innerLines, bottom],
+  };
+}
+
 export function buildMenu(api: BuiltinToggleApi): string {
-  // Live state — captured BEFORE any side-effect so the status block reflects
-  // the actual set the user sees (RF-906: bare /polyrepl is read-only).
   const active = api.getActiveTools();
   const all = api.getAllTools();
   const builtins = all.filter((tt) => tt.sourceInfo?.source === "builtin").map((tt) => tt.name);
@@ -181,48 +216,97 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const typesafeaiOn = isTypesafeaiEnabled();
 
   // WCAG 1.4.1: status indicators use icon + text (color-blind safe).
-  const yes = "✓"; // ✓
-  const no = "✗"; // ✗
+  const yes = "\u2713"; // ✓
+  const no = "\u2717"; // ✗
+  const yn = (b: boolean): string =>
+    b ? `${yes} ${t("menu.status.yes")}` : `${no} ${t("menu.status.no")}`;
 
-  // Column widths for the STATUS block (aligned for Gestalt proximity).
-  const LABEL_W = 14;
-  const padLabel = (s: string): string => s.padEnd(LABEL_W, " ");
-  const yn = (b: boolean): string => b ? `${yes} ${t("menu.status.yes")}` : `${no} ${t("menu.status.no")}`;
+  // ----- STATUS block -----
+  type Pair = { label: string; value: string };
+  const statusRows: Pair[][] = [
+    [
+      { label: t("menu.status.activeRepl"), value: replLang },
+      { label: t("menu.status.tool"), value: yn(polyreplActive) },
+    ],
+    [
+      { label: t("menu.status.learning"), value: yn(learningOn) },
+      { label: t("menu.status.learningTopK"), value: String(topK) },
+    ],
+    [
+      { label: t("menu.status.learningMinSamples"), value: String(minSamples) },
+      { label: t("menu.status.typesafeai"), value: yn(typesafeaiOn) },
+    ],
+    [
+      // Mixed format matches polyrepl-menu-js.test.ts regex expectations:
+      //   - Builtins row: "3 active/total" (prose, from `menu.status.activeOfTotal`)
+      //   - Extensions row: "2/2" (inline slash, compact)
+      // The slash format is more compact for the shorter extensions column;
+      // the prose format is more readable for the longer builtins column.
+      { label: t("menu.status.builtins"), value: `${builtinActiveCount} ${t("menu.status.activeOfTotal", { active: String(builtinActiveCount), total: String(builtinTotal) })}` },
+      { label: t("menu.status.extensions"), value: `${otherActiveCount}/${otherTotal}` },
+    ],
+    [{ label: t("menu.status.locale"), value: uiLocale }],
+  ];
+
+  // Compute LABEL_W from the longest localized label (was hard-coded 14).
+  const MAX_LABEL_W = 28;
+  const MAX_VALUE_W = 18;
+  const allLabels = statusRows.flat().map((p) => p.label);
+  const allValues = statusRows.flat().map((p) => p.value);
+  const LABEL_W = Math.min(Math.max(...allLabels.map((l) => l.length), 8), MAX_LABEL_W);
+  const VALUE_W = Math.min(Math.max(...allValues.map((v) => v.length), 3), MAX_VALUE_W);
+  const COL_GAP = 4;
+
+  const renderPair = (p: Pair): string =>
+    p.label.padEnd(LABEL_W, " ") + " \u00B7 " + p.value.padEnd(VALUE_W, " ");
+  const renderRow = (row: Pair[]): string => {
+    if (row.length === 1) return renderPair(row[0]!);
+    return renderPair(row[0]!) + " ".repeat(COL_GAP) + renderPair(row[1]!);
+  };
+  const statusLines = statusRows.map(renderRow);
+
+  // ----- COMMANDS block -----
+  type Cmd = { token: string; detail: string };
+  const commands: Cmd[] = [
+    { token: t("menu.cmd.builtin"), detail: t("menu.cmd.builtin.detail") },
+    { token: t("menu.cmd.extension"), detail: t("menu.cmd.extension.detail") },
+    { token: t("menu.cmd.lua"), detail: t("menu.cmd.lua.detail") },
+    { token: t("menu.cmd.python"), detail: t("menu.cmd.python.detail") },
+    { token: t("menu.cmd.js"), detail: t("menu.cmd.js.detail") },
+    { token: t("menu.cmd.language"), detail: t("menu.cmd.language.detail") },
+    { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
+    { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
+    { token: t("menu.cmd.typesafeai"), detail: t("menu.cmd.typesafeai.detail") },
+    { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
+    { token: t("menu.cmd.toolOnOff"), detail: t("menu.cmd.toolOnOff.detail") },
+  ];
+
+  // RNF-818: each command line begins with `[ ] ` (uniform TODO style, decorative).
+  const cmdLines: string[] = commands.map(
+    (c) => `  [ ] /polyrepl ${c.token}    \u2014 ${c.detail}`,
+  );
+
+  // Compute box width from the widest content line across both blocks.
+  const allInnerLines = [...statusLines, ...cmdLines];
+  const statusFrame = frameBlock(t("menu.statusHeading"), statusLines);
+  const cmdFrame = frameBlock(t("menu.commandsHeading"), cmdLines, 56, { sideBorders: false });
 
   const lines: string[] = [
     // ----- Header (RF-330: title + version + subtitle) -----
-    `## ${t("menu.title")} · ${t("menu.version")} ${POLYREPL_VERSION}`,
+    `## ${t("menu.title")} \u00B7 ${t("menu.version")} ${POLYREPL_VERSION}`,
     `_${t("menu.subtitle")}_`,
     "",
-    // ----- STATUS block (box-drawing, aligned columns) -----
+    // ----- STATUS block (RNF-330 + RNF-818: H3 heading before box) -----
     `### ${t("menu.statusHeading")}`,
-    `┌── ${t("menu.statusHeading")} ──────────────────────────────────────────────────────────────┐`,
-    `│  ${padLabel(t("menu.status.activeRepl"))} · ${replLang.padEnd(10, " ")} ${t("menu.status.tool")} · ${yn(polyreplActive)}`,
-    `│  ${padLabel(t("menu.status.learning"))} · ${yn(learningOn).padEnd(20, " ")} ${t("menu.status.learningTopK")} · ${topK}`,
-    `│  ${padLabel(t("menu.status.learningMinSamples"))} · ${String(minSamples).padEnd(14, " ")} ${t("menu.status.typesafeai")} · ${yn(typesafeaiOn)}`,
-    `│  ${padLabel(t("menu.status.builtins"))} · ${builtinActiveCount} ${t("menu.status.activeOfTotal", { active: String(builtinActiveCount), total: String(builtinTotal) })} ${t("menu.status.extensions")} · ${otherActiveCount}/${otherTotal}`,
-    `│  ${padLabel(t("menu.status.locale"))} · ${uiLocale}`,
-    `└───────────────────────────────────────────────────────────────────────┘`,
+    ...statusFrame.lines,
     "",
-    // ----- COMMANDS block (each subdomain as a /polyrepl <sub> <args> line) -----
+    // ----- COMMANDS block -----
     `### ${t("menu.commandsHeading")}`,
-    `┌── ${t("menu.commandsHeading")} ─────────────────────────────────────────────────────────────────────┐`,
-    `  [ ] /polyrepl ${t("menu.cmd.builtin")}    — ${t("menu.cmd.builtin.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.extension")}  — ${t("menu.cmd.extension.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.lua")}        — ${t("menu.cmd.lua.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.python")}     — ${t("menu.cmd.python.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.js")}         — ${t("menu.cmd.js.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.language")}   — ${t("menu.cmd.language.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.learning")}   — ${t("menu.cmd.learning.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.learning.knobs")}  — ${t("menu.cmd.learning.knobs.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.typesafeai")} — ${t("menu.cmd.typesafeai.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.libraries")}  — ${t("menu.cmd.libraries.detail")}`,
-    `  [ ] /polyrepl ${t("menu.cmd.toolOnOff")}  — ${t("menu.cmd.toolOnOff.detail")}`,
-    `└───────────────────────────────────────────────────────────────────────┘`,
+    ...cmdFrame.lines,
     "",
-    // ----- USAGE + tip -----
-    t("usage.root"),
-    t("menu.tip"),
+    // ----- Footer: usage + tip with `▸` markers for visual hierarchy (NN/g #6) -----
+    `▸ ${t("usage.root")}`,
+    `▸ ${t("menu.tip")}`,
   ];
   return lines.join("\n");
 }

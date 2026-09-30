@@ -1,3 +1,38 @@
+## [0.16.1] - 2026-09-29
+
+### Fixed
+
+- **`@sinclair/typebox` declared as `peerDependency` with `*` range** (host-provided package; the project does not bundle it). Was previously listed under `dependencies` with `^0.32.0`, which forced consumers to install a duplicate copy. Fix: move to `peerDependencies` with wildcard range matching the existing `@earendil-works/pi-coding-agent` peer convention.
+
+### Added (polyrepl-skills bundle)
+
+- **`polyrepl-skills/`** — visible, copyable bundle of 10 generalized skill behaviors at project root (`skill.py` + `skill.json` + `README.md` per behavior, plus `index.json`).
+  - Skills exposed: `fs_state_read`, `read_run`, `run_encode`, `run_exists_remove`, `sh_fs_run_read_search`, `sh_state_run_get`, `sh_state_run_read_count`, `state_run_set_read`, `state_sh_read_run_write` (see `polyrepl-skills/index.json` for the full list and metadata).
+  - Private runtime store (`.agent/learning/skills/`) stays 0600; the bundle is 0644/0755 on purpose.
+  - Install via `cp -r polyrepl-skills/<slug> /target/`; `helpers.skills.import_()` registers; `helpers.skills.export()` refreshes.
+
+### Added (JSREPL helpers pack — parity with Lua + Python)
+
+- **`src/js/helpers/`** expanded from zero to a full pack mirroring the Lua + Python helpers surface: `framework.js`, `fs.js`, `index.js`, `json.js`, `path.js`, `sh.js`, `state.js`, `text.js`, `time.js`. Same helpers, three languages.
+
+### Internal
+
+- **`src/js/bridge.mjs`** — IIFE wrap fixes, sentinel+nonce protocol hardening, `AsyncFunction` TLA engine retained.
+- **`src/repl/`** — `envelope.ts`, `protocol.ts`, `reflection.ts`, `session.ts`, `situation.ts`, `turnchunk.ts` adjustments for the JSREPL third-backend parity path.
+- **`src/tools/builtin-toggle.ts`** — dispatcher accepts the `javascript` alias and normalizes `langKey` before `COMPLEMENT_REPL` lookup (no more `[undefined]` tag when typing `javascript off`).
+- **`src/tools/jsrepl.ts`** — full tool surface mirroring `luareplTool` / `pyreplTool`.
+- **`src/i18n/catalogs/pt-br.ts`** — translations aligned with the new JSREPL surface.
+- **`scripts/copy-assets.mjs`** — `src/js` → `dist/js` already in build pipeline.
+
+### Gates
+
+- tsc --noEmit: 0 errors
+- bun run lint: 0 errors
+- bun run build: 0 warnings
+- vitest: full suite green; new integration coverage at `tests/integration/js-bridge-iife-wrap.test.ts`, `tests/integration/js-helpers-pack.test.ts`, `tests/integration/jsrepl-envelope.test.ts`, `tests/integration/jsrepl-tool.test.ts`, plus unit coverage at `tests/unit/envelope-js.test.ts`, `tests/unit/js-turn-chunk.test.ts`, `tests/unit/polyrepl-js-hint.test.ts`, `tests/unit/polyrepl-menu-layout.test.ts` all pass.
+
+---
+
 ## [0.16.0] - 2026-09-29
 
 ### Added (JSREPL — third language backend, fully integrated)

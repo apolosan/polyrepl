@@ -1,15 +1,60 @@
 // RF-99: jsreplTool — third per-language delegate behind polyreplTool.
-// Mirrors luareplTool/pyreplTool structure; uses JsBackend (node subprocess + bridge.mjs).
-// Render helpers are minimal stubs (no renderCall/renderResult customization) to
-// keep parity with the canonical polyrepl rendering pipeline.
+// Mirrors pyrepl.ts's envelope contract ([ENV]..[END], RF-795): learning-gated
+// sections, situation/recommendations, reflection (with a JS execute hook for
+// the sub-LLM/Jev bridges), telemetry + journal, and a renderResult that
+// collapses to the ## [JSREPL] preview. The delegate drives the REAL session
+// API (LuaReplSession + JsBackend) — regression guard for the field report
+//   "polyrepl / JSREPL: turn failed: session.runTurn is not a function".
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  getMarkdownTheme,
+  type Theme,
+  truncateHead,
+  type AgentToolResult,
+  type ToolRenderResultOptions,
+} from "@earendil-works/pi-coding-agent";
+import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { JsBackend } from "../repl/backend-js.js";
+import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
+import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
+import { resolveExtensionRoot } from "../repl/extension-root.js";
+import {
+  buildSituationBody,
+  buildRecommendedActionsBody,
+  runRecommendCli,
+  runRecordTurnCli,
+  parseReinforcementScore,
+} from "../repl/learning-v3.js";
+import { generateSituation, writeSituation } from "../repl/situation.js";
+import {
+  appendTelemetryIfLearning,
+  buildTelemetryRecord,
+  resolveSessionId,
+  triggerConsolidationIfLearning,
+} from "../repl/learning-telemetry.js";
+import { generateReflection, formatReflection } from "../repl/reflection.js";
+import { createJevScoreProvider } from "../repl/jev_score_provider.js";
+import { recallLocale } from "../i18n/index.js";
+import { appendEvent, journalPathFor } from "../repl/journal.js";
+import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { LuaReplSession } from "../repl/session.js";
-import { setHelpersSectionVisible } from "./polyrepl.js";
+import { JsBackend } from "../repl/backend-js.js";
+import { buildToolText, type TruncationShape } from "./format.js";
+import { getPolyreplVersion } from "../version.js";
+
+const extensionRootPath = resolveExtensionRoot();
+export const JSREPL_VERSION: string = getPolyreplVersion();
 
 /** Per-project session pool (one LuaReplSession per projectRoot, JS backend). */
 const sessionByRoot = new Map<string, LuaReplSession>();
+/** RF-68: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
+const lastStateKeys = new Map<string, string[]>();
+/** Per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
+const learningTurnCounters = new Map<string, number>();
+/** RF-67: one-shot [HELPERS] gate for the jsrepl surface (first turn only). */
+let helpersGate = true;
 
 /** RF-784: test isolation — kill all sessions. */
 export function killAllJsReplForTests(): void {
@@ -17,15 +62,49 @@ export function killAllJsReplForTests(): void {
     try { sess.kill?.(); } catch { /* ignore */ }
   }
   sessionByRoot.clear();
+  lastStateKeys.clear();
 }
 
-function getSession(projectRoot: string): LuaReplSession {
+/** RF-784/RF-797: pooled session, started once per project root (node bridge). */
+async function getSession(projectRoot: string): Promise<LuaReplSession> {
   let s = sessionByRoot.get(projectRoot);
   if (!s) {
     s = new LuaReplSession(projectRoot, new JsBackend());
+    await s.start();
     sessionByRoot.set(projectRoot, s);
   }
   return s;
+}
+
+/** RF-03/RF-795: persist AGENT_STATE every turn (dump failure never fails the turn). */
+async function persistSnapshotSafe(
+  session: LuaReplSession,
+  timeoutMs: number,
+): Promise<{ keys: string[]; dump: { ok: true; path: string; bytes: number; keyCount: number } | { ok: false; reason: string } }> {
+  try {
+    const snap = await session.persistSnapshot({ timeoutMs: Math.min(timeoutMs, 5000) });
+    session.agentVersion++;
+    return {
+      keys: snap.keys,
+      dump: { ok: true, path: snap.path, bytes: snap.bytes, keyCount: snap.keyCount },
+    };
+  } catch (e) {
+    console.warn(`jsrepl: AGENT_STATE snapshot dump failed: ${(e as Error).message}`);
+    return { keys: [], dump: { ok: false, reason: (e as Error).message } };
+  }
+}
+
+interface JsreplDetails {
+  polyreplLanguage?: "js";
+  status?: "ok" | "error";
+  ok?: boolean;
+  durationMs?: number;
+  stateKeys?: string[];
+  truncated?: boolean;
+  fullPath?: string;
+  error?: boolean;
+  /** Full envelope kept verbatim for the renderer — never truncated here. */
+  envelope?: string;
 }
 
 const JSREPL_DESCRIPTION =
@@ -37,7 +116,13 @@ const params = Type.Object({
   code: Type.String({
     description: "JavaScript source to execute. Last expression value is rendered; console.log output is captured.",
   }),
-  signal: Type.Optional(Type.String()),
+  timeout_ms: Type.Optional(
+    Type.Integer({
+      minimum: 100,
+      maximum: 1_800_000,
+      description: "Per-turn timeout in ms (default 120000; min 100; max 1800000 = 30 min).",
+    }),
+  ),
 });
 
 export const jsreplTool = {
@@ -48,30 +133,260 @@ export const jsreplTool = {
 
   async execute(
     _toolCallId: string,
-    paramsObj: { code: string; signal?: string },
+    paramsObj: { code: string; timeout_ms?: number },
     signal: AbortSignal | undefined,
     _onUpdate: unknown,
-    ctx: { cwd: string; ui?: unknown },
+    ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown }; ui?: unknown },
   ): Promise<AgentToolResult<unknown>> {
-    const projectRoot = ctx.cwd;
-    const session = getSession(projectRoot);
-    setHelpersSectionVisible(true);
+    const projectRoot = ctx?.cwd ?? process.cwd();
+    const timeoutMs = Math.min(Math.max(paramsObj.timeout_ms ?? 120_000, 100), 1_800_000);
+    const journalPath = journalPathFor(projectRoot);
     try {
-      const result = await (session as any).runTurn(paramsObj.code, { signal });
+      const session = await getSession(projectRoot);
+      const startedAt = Date.now();
+      const result = await session.execute(paramsObj.code, { timeoutMs, signal });
+      const durationMs = Date.now() - startedAt;
+      const { keys: stateKeys, dump } = await persistSnapshotSafe(session, timeoutMs);
+
+      // RF-67: one-shot [HELPERS] gate — first jsrepl turn of the process only.
+      const showHelpers = helpersGate;
+      helpersGate = false;
+      const helpersCatalog = showHelpers
+        ? await session.getHelpersCatalog(15_000).catch(() => "")
+        : undefined;
+
+      // Mirrors the pyrepl wiring. Returns null when the gate is closed (graceful
+      // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
+      const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
+      const llmQueryForTurn = rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined;
+
+      const learningActive = recallLearningActive(projectRoot);
+      const { card: learningCard } = readLearningState(projectRoot);
+
+      const turnOutput = buildToolText(result, null);
+
+      // RF-2003/RF-2008: situation capture + recommendations refresh (learner ON only).
+      if (learningActive) {
+        const situationResult = await generateSituation(
+          { envBody: "", contextGeneral: "", language: "js", ok: result.ok },
+          llmQueryForTurn,
+          recallLocale(),
+        );
+        if (situationResult.state) {
+          try {
+            writeSituation(projectRoot, situationResult.state);
+          } catch (err) {
+            appendEvent(journalPath, { event: "situation_write_failed", error: err instanceof Error ? err.message : String(err) });
+          }
+        }
+        appendEvent(journalPath, { event: "situation", llmUsed: situationResult.llmUsed, ...(situationResult.notice ? { notice: situationResult.notice } : {}) });
+        runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
+          // RF-2015: the learner CLI runs under the interpreter THIS session resolved.
+          pythonBin: session.interpreterBin || undefined,
+          argvPrefix: session.interpreterArgv.slice(1),
+          onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+        });
+      }
+      const situationSection = learningActive ? buildSituationBody(projectRoot) : undefined;
+      const recommendedActionsSection = learningActive ? buildRecommendedActionsBody(projectRoot) : undefined;
+      const learningSections = learningSectionsFor({
+        active: learningActive,
+        card: learningCard,
+        situationBody: situationSection,
+        recommendedActionsBody: recommendedActionsSection,
+        projectRoot,
+      });
+
+      const env = {
+        lang: "js" as const,
+        node: session.luaVersion || "?",
+        rep: `${session.interpreterBin} bridge.mjs`.trim(),
+        polyrepl: JSREPL_VERSION,
+      };
+
+      const reflection = formatReflection(await generateReflection(
+        {
+          input: paramsObj.code,
+          output: turnOutput,
+          ok: result.ok,
+          ...(result.ok ? {} : { error: result.error }),
+          stateKeys,
+          prevStateKeys: lastStateKeys.get(projectRoot),
+          durationMs,
+          scriptBytes: Buffer.byteLength(paramsObj.code),
+          outputBytes: Buffer.byteLength(result.output),
+          truncated: false,
+          dumpOk: dump.ok,
+        },
+        llmQueryForTurn,
+        "js",
+        recallLocale(),
+        {
+          // B.3.1: real JSREPL bridge — session.execute() routes JS code to the
+          // node child process. The Jev gate/escalate hooks activate.
+          execute: async (code: string, timeout?: number): Promise<unknown> => {
+            try {
+              const res = await session.execute(code, { timeoutMs: timeout ?? 30_000 });
+              return (res && typeof (res as { output?: unknown }).output === "string")
+                ? (res as { output: string }).output.trim()
+                : "";
+            } catch (e) {
+              return JSON.stringify({ error: String(e) });
+            }
+          },
+        },
+        // RF-typesafeai-toggle-reflect: [reinforcement] sourced from Jev when on.
+        createJevScoreProvider({
+          execute: async (code: string, timeout?: number): Promise<unknown> => {
+            try {
+              const res = await session.execute(code, { timeoutMs: timeout ?? 30_000 });
+              return (res && typeof (res as { output?: unknown }).output === "string")
+                ? (res as { output: string }).output.trim()
+                : "";
+            } catch (e) {
+              return JSON.stringify({ error: String(e) });
+            }
+          },
+        }),
+      ));
+
+      const envelope = buildEnvelope({
+        env,
+        stateKeys,
+        agentVersion: session.agentVersion,
+        input: paramsObj.code,
+        output: turnOutput,
+        helpers: helpersCatalog,
+        learning: learningSections.learning,
+        situation: learningSections.situation,
+        recommendedActions: learningSections.recommendedActions,
+        reflection,
+        dump,
+      });
+      lastStateKeys.set(projectRoot, stateKeys);
+
+      // RF-2004: register the (environment, action, SCORE) pair of this turn.
+      if (learningActive) {
+        const turnScore = parseReinforcementScore(envelope);
+        if (turnScore !== undefined) {
+          runRecordTurnCli(projectRoot, situationSection, "", turnScore, undefined, {
+            pythonBin: session.interpreterBin || undefined,
+            argvPrefix: session.interpreterArgv.slice(1),
+            onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+          });
+        } else {
+          appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
+        }
+      }
+
+      // RF-580/581/582: automatic telemetry + detached consolidation. Never breaks a turn.
+      const envelopeBytes = Buffer.byteLength(envelope);
+      try {
+        const identity = resolveSessionId(ctx, process.pid);
+        const sessionId = identity.session;
+        const turnKey = `${projectRoot}::${sessionId}`;
+        const turnIndex = (learningTurnCounters.get(turnKey) ?? 0) + 1;
+        learningTurnCounters.set(turnKey, turnIndex);
+        appendTelemetryIfLearning(
+          projectRoot,
+          buildTelemetryRecord({
+            script: paramsObj.code,
+            session: sessionId,
+            sessionSource: identity.source,
+            turnIndex,
+            status: result.ok ? "ok" : "err",
+            durationMs,
+            outputBytes: Buffer.byteLength(result.output),
+            envelopeBytes,
+            indexRendered: false,
+          }),
+        );
+        triggerConsolidationIfLearning({ projectRoot, extensionRoot: extensionRootPath });
+      } catch {
+        /* telemetry must never break a turn */
+      }
+      appendEvent(journalPath, {
+        event: "turn",
+        status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
+        durationMs,
+        scriptBytes: Buffer.byteLength(paramsObj.code),
+        outputBytes: Buffer.byteLength(result.output),
+        envelopeBytes,
+      });
+
+      if (!result.ok) {
+        // jsrepl contract (RF-797): error turns RETURN a structured result — never
+        // throw — so the model always gets the envelope with the failure inside.
+        return {
+          content: [{ type: "text" as const, text: envelope }],
+          details: {
+            polyreplLanguage: "js" as const,
+            ok: false,
+            status: "error" as const,
+            durationMs,
+            stateKeys,
+            error: true,
+            envelope,
+          },
+        };
+      }
+
+      const truncation = truncateHead(envelope, {
+        maxLines: DEFAULT_MAX_LINES,
+        maxBytes: DEFAULT_MAX_BYTES,
+      }) as unknown as TruncationShape;
+      let fullPath: string | undefined;
+      if (truncation.truncated) {
+        fullPath = `${projectRoot}/.agent/last-full-output.log`;
+        const { mkdirSync, writeFileSync } = await import("node:fs");
+        mkdirSync(`${projectRoot}/.agent`, { recursive: true });
+        writeFileSync(fullPath, envelope, "utf8");
+      }
+      const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
+      const text = buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
       return {
-        content: [{ type: "text" as const, text: result.text ?? "" }],
+        content: [{ type: "text" as const, text }],
         details: {
           polyreplLanguage: "js" as const,
-          captured: result.captured,
-          ok: result.ok,
+          ok: true,
+          status: "ok" as const,
+          durationMs,
+          stateKeys,
+          truncated: truncation.truncated === true,
+          ...(fullPath ? { fullPath } : {}),
+          envelope,
         },
       };
     } catch (e) {
+      // Session/boot failure (no Node, bridge crash, restore failure) — reported,
+      // never thrown, so the model always gets an actionable message.
       return {
         content: [{ type: "text" as const, text: `JSREPL: turn failed: ${(e as Error).message}` }],
-        details: { polyreplLanguage: "js" as const, error: true },
+        details: { polyreplLanguage: "js" as const, ok: false, status: "error", error: true },
       };
     }
+  },
+
+  renderCall(args: { code?: string }, _theme: Theme): Component {
+    // RF-98: standardized tool header — `<tool> script (<N> bytes)\n`.
+    const code = typeof args?.code === "string" ? args.code : "";
+    const bytes = Buffer.byteLength(code, "utf8");
+    return new Text(`js script (${bytes} bytes)\n`, 0, 0);
+  },
+
+  /** Custom TUI rendering — pyrepl pattern with the [JSREPL] collapsed preview. */
+  renderResult(result: AgentToolResult<JsreplDetails>, options: ToolRenderResultOptions | undefined, _theme: Theme): Component {
+    const envelope = (result.details as JsreplDetails | undefined)?.envelope
+      ?? result.content.find((c) => c.type === "text")?.text
+      ?? "";
+    const COLLAPSE_MIN_LINES = 25;
+    const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
+    return new Markdown(
+      expanded ? envelope : buildCollapsedPreview(envelope, "js"),
+      1,
+      1,
+      getMarkdownTheme(),
+    );
   },
 };
 

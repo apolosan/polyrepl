@@ -5,7 +5,46 @@
 // Top-level await is supported by wrapping in an async IIFE when needed.
 
 import process from "node:process";
-import vm from "node:vm";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve as pathResolve } from "node:path";
+import { createRequire } from "node:module";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+/** RF-799: load helpers library at bridge startup so `globalThis.helpers`
+ *  (and the inner-IIFE local `helpers`) is populated before the first user
+ *  turn. Reads src/js/helpers/index.js — a concatenated, self-contained IIFE
+ *  that registers all packs on globalThis.helpers in dependency order
+ *  (framework → fs → path → json → text → time → sh → state).
+ *
+ *  The file is loaded via `eval` (not `require`) because bridge.mjs is ESM
+ *  and the helpers use `require()` for their own CommonJS sub-modules. We
+ *  expose `globalThis.require` via `createRequire` so those sub-modules can
+ *  load siblings. Failures are non-fatal (helpers stay as {}) so the bridge
+ *  still boots in environments where the helpers directory is missing. */
+function loadHelpers() {
+  const candidates = [
+    pathResolve(__dirname, "helpers", "index.js"),
+    pathResolve(__dirname, "..", "js", "helpers", "index.js"),
+  ];
+  let source = null;
+  for (const p of candidates) {
+    try { source = readFileSync(p, "utf8"); if (source) break; } catch { /* try next */ }
+  }
+  if (!source) return;
+  try {
+    // Helpers expect globalThis.require to resolve node:* built-ins (RF-799).
+    // bridge.mjs is ESM and `require` is not in scope at the top level, so
+    // we expose createRequire on globalThis before evaling the helpers.
+    globalThis.require = createRequire(import.meta.url);
+    // eslint-disable-next-line no-eval
+    (0, eval)(source);
+  } catch (e) {
+    process.stderr.write("[bridge] helpers load failed: " + (e && e.message ? e.message : String(e)) + "\n");
+  }
+}
 
 const SENTINEL_OK = "OK";
 const SENTINEL_ERR = "ERR";
@@ -57,68 +96,205 @@ function valueToText(v) {
   try { return JSON.stringify(v, null, 2); } catch { return String(v); }
 }
 
-/** Detect top-level await usage (heuristic). */
-function needsAsync(code) {
-  return /\bawait\b/.test(code);
+/**
+ * RF-798: Find the LAST top-level statement in the user code (character-walked
+ * so multi-line statements and nested brackets are honored) and inject
+ * `return ` before it when it is a value expression.
+ *
+ * Skips injection when:
+ *   - the last statement is empty / a comment
+ *   - the last statement is a declaration (const/let/var/function/class)
+ *   - the last statement is control flow (if/for/while/switch/throw/...)
+ *   - the last statement already starts with `return`
+ *
+ * The character walker respects strings (single/double/backtick quotes),
+ * block comments, and bracket depth so `console.log("a; b"); 7*6` correctly
+ * identifies `;` at depth 0 and splits there.
+ */
+function injectReturnBeforeLastExpr(code) {
+  if (!code || !code.length) return code;
+
+  // Character-walk the WHOLE code (not just the last line) to find the last
+  // top-level `;` (depth 0, outside strings and block comments).
+  let inStr = null;          // '"' | "'" | "`"
+  let inLineComment = false;
+  let inBlockComment = false;
+  let depth = 0;
+  let lastSemi = -1;
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    const next = code[i + 1];
+    if (inLineComment) {
+      if (c === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (c === "*" && next === "/") { inBlockComment = false; i++; }
+      continue;
+    }
+    if (inStr) {
+      if (c === "\\") { i++; continue; }
+      if (c === inStr) inStr = null;
+      continue;
+    }
+    if (c === "/" && next === "/") { inLineComment = true; continue; }
+    if (c === "/" && next === "*") { inBlockComment = true; i++; continue; }
+    if (c === '"' || c === "'" || c === "`") { inStr = c; continue; }
+    if (c === "(" || c === "[" || c === "{") { depth++; continue; }
+    if (c === ")" || c === "]" || c === "}") { depth--; continue; }
+    if (c === ";" && depth === 0) lastSemi = i;
+  }
+
+  // Determine the LAST statement: from after the last `;` to end of code.
+  let lastStmt;
+  if (lastSemi >= 0) {
+    const before = code.slice(0, lastSemi).trim();
+    if (/\breturn\b/.test(before.split(/[;{}()]/).pop() || "")) return code;
+    lastStmt = code.slice(lastSemi + 1).trim();
+  } else {
+    lastStmt = code.trim();
+  }
+
+  // Skip injection if the last statement is empty / a comment / declaration /
+  // control-flow / itself a `return`.
+  if (
+    lastStmt.length === 0 ||
+    lastStmt.startsWith("//") ||
+    lastStmt.startsWith("/*") ||
+    /^(const|let|var|function|class|if|for|while|switch|return|throw|break|continue|import|export)\b/.test(lastStmt)
+  ) {
+    return code;
+  }
+
+  // Inject `return ` before the last statement.
+  if (lastSemi >= 0) {
+    return code.slice(0, lastSemi + 1) + "\nreturn " + lastStmt;
+  }
+  return "return " + lastStmt;
+}
+
+/**
+ * RF-798 fix: walk the code and convert any single/double-quoted string
+ * literal that contains a real LF or CR into a template literal. The only
+ * semantic difference is that template literals allow newlines; everything
+ * else (escape sequences like `\n`, `\\`, `\"`) is preserved. We also
+ * escape backticks and `${` inside the converted content so template
+ * literal interpolation can't accidentally fire.
+ */
+function liftMultilineStrings(code) {
+  let out = "";
+  let i = 0;
+  const n = code.length;
+  while (i < n) {
+    const c = code[i];
+    if (c === "\"" || c === "\'") {
+      // Start of a single/double quoted string.
+      const quote = c;
+      let j = i + 1;
+      let hasNewline = false;
+      let content = "";
+      while (j < n) {
+        const cc = code[j];
+        if (cc === "\\") {
+          // Escape sequence: keep both chars verbatim.
+          content += code[j] + (code[j + 1] || "");
+          j += 2;
+          continue;
+        }
+        if (cc === quote) {
+          // End of string.
+          j++;
+          break;
+        }
+        if (cc === "\n" || cc === "\r") {
+          hasNewline = true;
+          content += cc;
+          j++;
+          continue;
+        }
+        content += cc;
+        j++;
+      }
+      if (hasNewline) {
+        // Convert to template literal: escape ` and ${, then wrap in backticks.
+        const escaped = content
+          .replace(/\\/g, "\\\\")   // escape backslashes first
+          .replace(/`/g, "\\`")           // then escape backticks
+          .replace(/\$\{/g, "\\${"); // finally escape ${ sequences
+        out += "`" + escaped + "`";
+      } else {
+        out += code.slice(i, j);
+      }
+      i = j;
+      continue;
+    }
+    if (c === "/" && code[i + 1] === "/") {
+      // Line comment — skip to end of line.
+      let j = i;
+      while (j < n && code[j] !== "\n") j++;
+      out += code.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (c === "/" && code[i + 1] === "*") {
+      // Block comment — skip to matching */.
+      let j = i + 2;
+      while (j < n - 1 && !(code[j] === "*" && code[j + 1] === "/")) j++;
+      j = Math.min(j + 2, n);
+      out += code.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (c === "/" && code[i + 1] === "/") {
+      // already handled
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 async function executeTurn(code) {
-  const isAsync = needsAsync(code);
-  if (isAsync) {
-    // TLA support: use AsyncFunction constructor. The constructor parses the
-    // body as if inside an async function, so `await` / `for await` are
-    // valid at the top of the body. Prepending `return ` makes the last
-    // expression the result, and `await` ensures a Promise is returned.
-    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-    let fn;
-    try {
-      // Inject "return" before the last non-empty expression in the user code.
-      // AsyncFunction body does NOT implicitly return the last expression
-      // value (unlike arrow expression-body), so we must be explicit.
-      const codeLines = code.split(/\r?\n/);
-      let lastIdx = codeLines.length - 1;
-      while (lastIdx >= 0 && codeLines[lastIdx].trim() === "") lastIdx--;
-      if (lastIdx >= 0) {
-        const last = codeLines[lastIdx].trim();
-        // Only inject `return` if the last line looks like an expression
-        // (not a declaration statement, not a control-flow keyword, not a comment).
-        if (
-          last.length > 0 &&
-          !last.startsWith("//") &&
-          !last.startsWith("/*") &&
-          !/^(const|let|var|function|class|if|for|while|switch|return|throw|break|continue|import|export)\b/.test(last)
-        ) {
-          // Preserve original indentation.
-          const indentMatch = codeLines[lastIdx].match(/^(\s*)/);
-          const indent = indentMatch ? indentMatch[1] : "";
-          codeLines[lastIdx] = indent + "return " + last.replace(/^\s+/, "");
-          // eslint-disable-next-line no-param-reassign
-          code = codeLines.join("\n");
-        }
-      }
-      // Wrap in arrow function + IIFE for TLA + value return.
-      fn = new AsyncFunction("return (async () => { " + code + " })();");
-    } catch (e) {
-      return { kind: "err", error: new Error("SyntaxError: " + e.message) };
-    }
-    const r = captureConsole(() => fn());
-    if (r.kind === "err") return r;
-    try {
-      // fn() returns Promise<value>; await it.
-      const value = await r.ret;
-      return { kind: "ok", value, captured: r.captured };
-    } catch (e) {
-      return { kind: "err", error: e, captured: r.captured };
-    }
-  } else {
-    // Sync: use vm.runInThisContext for REPL semantics (last expression is the result).
-    try {
-      const r = captureConsole(() => vm.runInThisContext(code, { filename: "jsrepl-turn.js" }));
-      if (r.kind === "err") return r;
-      return { kind: "ok", value: r.ret, captured: r.captured };
-    } catch (e) {
-      return { kind: "err", error: e, captured: [] };
-    }
+  // RF-798: ALWAYS wrap user code in an async IIFE so:
+  //   - top-level `return` is legal (we are inside an async function body)
+  //   - top-level `await` is legal (the function is async)
+  //   - bare `AGENT_STATE` and `helpers` resolve via inner-IIFE locals that
+  //     alias globalThis.AGENT_STATE / globalThis.helpers (so user code looks
+  //     like Lua/Python REPL code).
+  // The AsyncFunction constructor parses the body as if inside an async
+  // function. We declare `AGENT_STATE` and `helpers` as parameters so they
+  // are local bindings inside the user's code; passing the globalThis.* slots
+  // makes them aliases of the same objects (so writes propagate).
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  let body = code;
+  try {
+    // RF-798: Inject `return ` so the function returns a value. AsyncFunction
+    // body does NOT implicitly return the last expression value, unlike arrow
+    // expression-body. We use a string/bracket-aware splitter so multi-
+    // statement lines like `console.log('hi'); 7*6` get `return` injected
+    // before `7*6`, not before the whole line.
+    body = liftMultilineStrings(body);
+    body = injectReturnBeforeLastExpr(body);
+  } catch (e) {
+    // Code-splitting failure is non-fatal — fall through to AsyncFunction constructor.
+  }
+  let fn;
+  try {
+    fn = new AsyncFunction("AGENT_STATE", "helpers", body);
+  } catch (e) {
+    return { kind: "err", error: new Error("SyntaxError: " + e.message) };
+  }
+  // RF-798: lazy-init global slots so user code that runs before helpers-load
+  // (or before any setup turn) still sees defined objects instead of undefined.
+  globalThis.AGENT_STATE = globalThis.AGENT_STATE || {};
+  globalThis.helpers = globalThis.helpers || {};
+  const r = captureConsole(() => fn(globalThis.AGENT_STATE, globalThis.helpers));
+  if (r.kind === "err") return r;
+  try {
+    const value = await r.ret;
+    return { kind: "ok", value, captured: r.captured };
+  } catch (e) {
+    return { kind: "err", error: e, captured: r.captured };
   }
 }
 
@@ -165,6 +341,7 @@ async function turnLoop() {
   }
 }
 
+loadHelpers();
 bootHandshake();
 turnLoop().catch((e) => {
   emit("00000000", SENTINEL_ERR, "Bridge fatal: " + (e && e.message ? e.message : String(e)));

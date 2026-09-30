@@ -89,10 +89,11 @@ export function quoteJsString(s: string): string {
   );
 }
 
-/** JSREPL turn chunk: single physical line, JSREPL-prefixed. */
+/** JSREPL turn chunk: single physical line, JSREPL-prefixed.
+ * RF-794: the payload MUST be hex (bridge.mjs parseTurnLine decodes `[0-9a-f]*`);
+ * a JS string literal here made every session-level turn "malformed". */
 export function buildJsTurnChunk(script: string, nonce: string): string {
-  const encoded = quoteJsString(script);
-  // One physical line. The bridge reads this verbatim, hex-decodes payload, and runs it.
+  const encoded = Buffer.from(script, "utf8").toString("hex");
   return `<<JSREPL:${nonce}:OK:${encoded}>>`;
 }
 
@@ -105,5 +106,6 @@ export function buildJsHostCallTurnChunk(script: string, nonce: string): string 
 
 /** JSREPL host-resume chunk: same shape (echoes a result to a prior REQ). */
 export function buildJsHostResumeChunk(result: string, nonce: string): string {
-  return `<<JSREPL:${nonce}:OK:${quoteJsString(result)}>>`;
+  // RF-794: same hex grammar as buildJsTurnChunk.
+  return `<<JSREPL:${nonce}:OK:${Buffer.from(result, "utf8").toString("hex")}>>`;
 }

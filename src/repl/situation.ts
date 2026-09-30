@@ -31,7 +31,7 @@ export interface SituationEvidence {
   /** Rolling session context ([CONTEXT] general), when available. */
   contextGeneral?: string;
   /** Active REPL language. */
-  language: "lua" | "python";
+  language: "lua" | "python" | "js";
   /** 1-based turn counter, when known. */
   turn?: number;
   /** Whether the executed script succeeded. */

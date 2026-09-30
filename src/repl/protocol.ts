@@ -4,6 +4,8 @@
 export interface SentinelOk {
   kind: "ok";
   nonce: string;
+  /** RF-795: optional decoded payload (JSREPL OK frames carry the turn output). */
+  payload?: string;
 }
 export interface SentinelErr {
   kind: "err";
@@ -23,7 +25,11 @@ export type Sentinel = SentinelOk | SentinelErr | SentinelReq;
  * protocol (M3b) reuse the same framing with its own token.
  */
 function sentinelRe(prefix: string): RegExp {
-  return new RegExp(`^<<${prefix}:([0-9a-f]+):(OK|ERR:([0-9a-f]*)|REQ:([0-9a-f]*))>>$`);
+  // RF-795: OK may carry an optional hex payload (`OK:hex`, used by the JS bridge);
+  // the payloadless `OK` shape (Lua/Python) keeps matching unchanged.
+  return new RegExp(
+    `^<<${prefix}:([0-9a-f]+):(OK(?::([0-9a-f]*))?|ERR:([0-9a-f]*)|REQ:([0-9a-f]*))>>$`,
+  );
 }
 const SENTINEL_RE = sentinelRe("LUAREPL");
 
@@ -40,10 +46,14 @@ export function parseSentinelLine(line: string, prefix = "LUAREPL"): Sentinel | 
   const trimmed = line.replace(/\r$/, "");
   const m = sentinelRe(prefix).exec(trimmed);
   if (!m) return null;
-  const [, nonce, kind, payload] = m;
-  if (kind === "OK") return { kind: "ok", nonce: nonce! };
-  if ((kind ?? "").startsWith("REQ")) return { kind: "req", nonce: nonce!, payload: hexDecode(m[4] ?? "") };
-  return { kind: "err", nonce: nonce!, error: hexDecode(payload ?? "") };
+  const [, nonce, kind, okPayload, errPayload, reqPayload] = m;
+  if ((kind ?? "").startsWith("OK")) {
+    const ok: SentinelOk = { kind: "ok", nonce: nonce! };
+    if (okPayload !== undefined) ok.payload = hexDecode(okPayload);
+    return ok;
+  }
+  if ((kind ?? "").startsWith("REQ")) return { kind: "req", nonce: nonce!, payload: hexDecode(reqPayload ?? "") };
+  return { kind: "err", nonce: nonce!, error: hexDecode(errPayload ?? "") };
 }
 
 /**

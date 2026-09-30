@@ -149,7 +149,10 @@ export function recallLanguage(projectRoot?: string): PolyreplLanguage | null {
     const p = path.join(root, ".agent", "polyrepl-state.json");
     if (!fs.existsSync(p)) return null;
     const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    return data[LAST_USED_KEY] === "lua" ? "lua" : data[LAST_USED_KEY] === "python" ? "python" : null;
+    const hint = data[LAST_USED_KEY];
+    // RF-796: "js" is part of PolyreplLanguage — dropping it here silently
+    // rewrote `/polyrepl js on` back to DEFAULT_REPL after every restart.
+    return hint === "lua" || hint === "python" || hint === "js" ? (hint as PolyreplLanguage) : null;
   } catch (e) {
     // RF-188: read errors MUST be visible (no silent swallow).
     // Log and return null so the caller falls back to DEFAULT_REPL.
