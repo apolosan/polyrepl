@@ -48,6 +48,8 @@ export interface RecommendationLine {
   score?: number;
   text?: string;
   freq?: number;
+  /** RF-2021/RF-2023: k-NN cosine between the current environment and the matched env row. */
+  similarity?: number;
 }
 
 export interface RecommendationsFile {
@@ -126,11 +128,17 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
     const bodyText = decompressBodyField(line) ?? String(line.text ?? "").trim();
     if (bodyText === "") continue;
     // Score leads the item; frequency is intentionally NOT rendered (user: freq is not necessary).
+    // RF-2021: the item closes with the similarity factor of the matched neighbour (k-NN cosine /
+    // X-Means pass). RNF-2015: a legacy or degraded value is omitted, never rendered as NaN.
+    const sim = line.similarity;
+    const simText = typeof sim === "number" && Number.isFinite(sim) && sim >= 0 && sim <= 1
+      ? sim.toFixed(4)
+      : undefined;
     rendered.push(t("learning.v3.line", {
       letter: String.fromCharCode(0x61 + (rank - 1)),  // 'a','b','c',...
       score,
       text: bodyText,
-    }));
+    }) + (simText === undefined ? "" : t("learning.v3.lineSimilarity", { similarity: simText })));
     rendered.push("");  // blank line between items for visual breathing room
   }
   if (rendered.length === 0) return undefined;
@@ -402,6 +410,29 @@ export function runRecommendCli(
   if (envText) args.push("--env-text", envText);
   if (topK !== undefined) args.push("--top-k", String(topK));
   return runLearnerCli(args, projectRoot, opts, "recommend");
+}
+
+/** RF-2001: cap for the script excerpt used when no action narrative exists. */
+export const ACTION_SCRIPT_CAP = 400;
+
+/**
+ * RF-2001/RF-2004/RF-2020: the ACTION narrative recorded for a turn.
+ *
+ * `universes.write` is content-addressed (blake2b(kind + NUL + text)) and uses
+ * INSERT OR REPLACE, so an EMPTY or constant action text collapses every such turn into
+ * ONE action row — the reported "1319 actions vs 1418 environments" divergence, where 96
+ * turns shared the empty text and one action_id concentrated 95 pairs.
+ *
+ * A degradation notice is not an action narrative either, so it is treated as missing and a
+ * bounded, whitespace-normalised excerpt of the executed script is recorded instead: distinct
+ * turns stay distinct, while an identical script keeps the same id (content-addressed
+ * idempotency). An empty script yields "" and the writer rejects the turn, never coercing it.
+ */
+export function actionTextForTurn(contextGeneral: string | undefined | null, code: string): string {
+  const general = (contextGeneral ?? "").trim();
+  if (general !== "" && !general.startsWith("(context ")) return general;
+  const flat = String(code ?? "").replace(/\s+/g, " ").trim();
+  return flat === "" ? "" : `executed script: ${flat.slice(0, ACTION_SCRIPT_CAP)}`;
 }
 
 /**

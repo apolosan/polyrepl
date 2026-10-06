@@ -60,6 +60,13 @@ _REPL_DENYLIST_RE = [
     (re.compile(r"\bipykernel\b\s*[\d.]*", re.IGNORECASE), "ipykernel"),
     (re.compile(r"\bkernel\s+\d[\d.]*", re.IGNORECASE), "kernel version"),
     (re.compile(r"\bREPL\s+(?:python|lua)\b", re.IGNORECASE), "REPL lang"),
+    # JS surface parity: the language-qualified REPL span must go on every surface.
+    (re.compile(r"\bREPL\b[^.;!?\n]{0,28}?\b(?:JavaScript|JS|js|Node\.js|node|nodejs)\b", re.IGNORECASE), "REPL js lang"),
+    (re.compile(r"\b(?:JavaScript|JS)\s+REPL\b", re.IGNORECASE), "js REPL"),
+    (re.compile(r"\bJSREPL\b", re.IGNORECASE), "jsrepl"),
+    (re.compile(r"\bNode\.js\b", re.IGNORECASE), "nodejs"),
+    (re.compile(r"\bbridge\.mjs\b", re.IGNORECASE), "bridge"),
+    (re.compile(r"\bnode(?:js)?\s+\d+\.\d+(?:\.\d+)*\b", re.IGNORECASE), "node version"),
     (re.compile(r"\bactive\s+REPL\s+language\s*:\s*\S+", re.IGNORECASE), "REPL language"),
     (re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\s+\d+\.\d+(?:\.\d+)?\b"), "lib version"),
 ]

@@ -619,8 +619,10 @@ export class LuaReplSession {
                 // Prepend any stray stdout lines that were buffered (e.g. RET
                 // lines are consumed separately; anything else is noise).
                 const payloadOut = sentinel.payload ?? "";
-                const stray = collectedText();
-                const finalOut = stray.length > 0 ? stray + payloadOut : payloadOut;
+                // RNF-26: reuse the SAME sanitized buffer as Lua/Python. Reading
+                // collectedText() raw prepended a stale protocol frame left by an
+                // already-resolved turn (reported as "<<JSREPL:<nonce>:OK:>>").
+                const finalOut = output.length > 0 ? output + payloadOut : payloadOut;
                 resolve({ ok: true, output: finalOut, returns: retsBuffered ? pendingReturns : [] });
               } else {
                 resolve({ ok: true, output, returns: retsBuffered ? pendingReturns : [] });

@@ -87,6 +87,21 @@ const _REPL_DENYLIST: RegExp[] = [
   /\bkernel\s+\d+\.\d+\.?\d*/gi,
   // "REPL Python" / "REPL lua" (not "REPL Pythonic")
   /\bREPL\s+(?:python|lua)\b(?!\w)/gi,
+  // JS surface parity: "REPL de JavaScript" / "REPL ativo de JavaScript" / "REPL em
+  // JavaScript" / "REPL JavaScript" / "REPL js" — the language-qualified runtime span
+  // must go exactly as it does for python/lua, so the narrative stays operational.
+  /\bREPL\b[^.;!?\n]{0,28}?\b(?:JavaScript|JS|js|Node\.js|node|nodejs)\b/gi,
+  // "JavaScript REPL" / "JS REPL"
+  /\b(?:JavaScript|JS)\s+REPL\b/gi,
+  // "JSREPL"
+  /\bJSREPL\b/gi,
+  // "Node.js"
+  /\bNode\.js\b/gi,
+  // "bridge.mjs"
+  /\bbridge\.mjs\b/gi,
+  // "node 24.16.0" / "nodejs 20.11" — JS runtime binary + version (the Python mirror
+  // already eats this via its generic "<token> <x.y.z>" rule).
+  /\bnode(?:js)?\s+\d+\.\d+(?:\.\d+)*\b/gi,
   // "numpy 2.5.1" / "pandas 2.3" / etc. — eat the preceding token too
   /\b(?:numpy|pandas|torch|scipy|sympy|sklearn|libhub|scikit-learn)(?:[\s_-]\d+\.\d+\.?\d*)?\b/gi,
   // catch trailing numeric leftovers like ".5.1"

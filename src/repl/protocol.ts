@@ -57,10 +57,17 @@ export function parseSentinelLine(line: string, prefix = "LUAREPL"): Sentinel | 
 }
 
 /**
- * Strip REPL noise: opening banner (first read only) and exact "> " prompt
- * prefixes at the start of the stream. Never mutates payload content
- * (e.g. "x > y" stays intact).
+ * Strip REPL noise: opening banner (first read only), exact "> " prompt
+ * prefixes at the start of the stream, and RNF-26 protocol FRAMES. Never mutates
+ * payload content (e.g. "x > y" stays intact).
+ *
+ * RNF-26: a frame is framing, never user output. A stale frame — e.g. the JS
+ * bridge sentinel of a turn that already resolved — used to survive in the
+ * session leftover and render as the first line of [OUTPUT].
  */
+const FRAME_LINE_RE =
+  /^<<(?:LUAREPL|PYREPL|JSREPL)(?::[0-9a-f]+:(?:OK|ERR|REQ)(?::[0-9a-f]*)?>>|_RET>>[0-9a-f]*)$/;
+
 export function stripReplNoise(raw: string, opts: { firstRead: boolean }): string {
   let out = raw;
   if (opts.firstRead) {
@@ -69,6 +76,13 @@ export function stripReplNoise(raw: string, opts: { firstRead: boolean }): strin
   }
   // Exact prompt sequence at the start ("> " repeated)
   out = out.replace(/^(?:> )+/, "");
+  // RNF-26: line-exact frame removal — ordinary text containing "<<" survives.
+  if (out.includes("<<")) {
+    out = out
+      .split("\n")
+      .filter((line) => !FRAME_LINE_RE.test(line))
+      .join("\n");
+  }
   return out;
 }
 

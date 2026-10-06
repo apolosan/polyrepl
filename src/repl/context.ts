@@ -19,7 +19,10 @@
 // - Memento: AGENT_STATE snapshot carries the context across processes.
 
 import { t, type LocaleId } from "../i18n/index.js";
-import { sanitizeSituation } from "./situation.js";
+// RF-74 (envelope integrity): the generated text is normalised with the SAME
+// fence-line + control-char strip the [SITUATION] path uses — a fence line inside
+// the body would close the [CONTEXT] fence early and swallow the following sections.
+import { normalizeSituation } from "./situation.js";
 /** RNF-22: hard cap for any context (specific or general), in chars. */
 export const CONTEXT_CAP = 2000;
 /** Prompt evidence caps — bound subcall size (print-gating discipline). */
@@ -82,18 +85,29 @@ function capContext(text: string): string {
   return text.length <= CONTEXT_CAP ? text : text.slice(0, CONTEXT_CAP);
 }
 
+/** RF-94/RF-204 (JS surface): backend language of the action under analysis. */
+export type ContextLanguage = "lua" | "python" | "js";
+
+/** Display name + fence tag per backend language (single source of truth). */
+function languageProfile(language: ContextLanguage): { name: string; fence: string } {
+  if (language === "python") return { name: "Python", fence: "python" };
+  if (language === "js") return { name: "JavaScript", fence: "javascript" };
+  return { name: "Lua", fence: "lua" };
+}
+
 /** Build the SPECIFIC-analysis prompt for one action. */
 export function buildSpecificPrompt(
   action: ActionEvidence,
   /** RF-94: language hint for the INPUT label + prompt fence. Default "lua". */
-  language: "lua" | "python" = "lua",
+  language: ContextLanguage = "lua",
   /** RF-IO-15: UI locale for the language directive. Default = English (back-compat). */
   uiLocale?: LocaleId,
 ): string {
-  const scriptLabel = language === "python" ? "Python script" : "Lua script";
-  const fenceOpen = "```" + language;
+  const { name, fence } = languageProfile(language);
+  const scriptLabel = `${name} script`;
+  const fenceOpen = "```" + fence;
   return [
-    `You are the session-context narrator for an AI coding agent driving a ${language === "python" ? "Python" : "Lua"} REPL.`,
+    `You are the session-context narrator for an AI coding agent driving a ${name} REPL.`,
     "Analyze the single ACTION below and explain, in plain user-facing language,",
     "what the agent is actually DOING (intent + effect), so a non-technical",
     "requester following the session understands it.",
@@ -126,12 +140,12 @@ export function buildGeneralPrompt(
   specific: string,
   previousGeneral: string,
   /** RF-204: language hint — the narrator framing must match the active backend. */
-  language: "lua" | "python" = "lua",
+  language: ContextLanguage = "lua",
   /** RF-IO-15: UI locale for the language directive. Default = English (back-compat). */
   uiLocale?: LocaleId,
 ): string {
   return [
-    `You are the session-context narrator for an AI coding agent driving a ${language === "python" ? "Python" : "Lua"} REPL.`,
+    `You are the session-context narrator for an AI coding agent driving a ${languageProfile(language).name} REPL.`,
     "Merge the NEW SPECIFIC CONTEXT (latest action) into the PREVIOUS GENERAL",
     "CONTEXT, producing a NEW general context: a coherent running narrative of",
     "what the agent has been doing across the session, in plain user-facing",
@@ -170,7 +184,7 @@ export async function generateContext(
   llmQuery?: ContextLlmQuery,
   now: () => Date = () => new Date(),
   /** RF-94: language hint forwarded to buildSpecificPrompt. Default "lua". */
-  language: "lua" | "python" = "lua",
+  language: ContextLanguage = "lua",
   /** RF-IO-15: UI locale forwarded to both prompt builders. Default = English. */
   uiLocale?: LocaleId,
 ): Promise<ContextResult> {
@@ -179,7 +193,7 @@ export async function generateContext(
   }
   let specific: string;
   try {
-    specific = capContext(sanitizeSituation((await llmQuery(buildSpecificPrompt(action, language, uiLocale))).trim()));
+    specific = capContext(normalizeSituation((await llmQuery(buildSpecificPrompt(action, language, uiLocale))).trim()));
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     return {
@@ -194,7 +208,7 @@ export async function generateContext(
   let notice: string | undefined;
   if (prev) {
     try {
-      general = capContext(sanitizeSituation((await llmQuery(buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim()));
+      general = capContext(normalizeSituation((await llmQuery(buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim()));
       merged = true;
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -247,4 +261,62 @@ export function parseContextReadOutput(output: string): PreviousContext | null {
   const general = Buffer.from(b64 ?? "", "base64").toString("utf8");
   if (general === "") return null;
   return { general, turn: Number.parseInt(turnStr ?? "0", 10) || 0 };
+}
+
+/**
+ * RF-75 (JS surface): JS snippet that reads AGENT_STATE.context back to the host.
+ *
+ * Prints ONE JSON frame (single physical line) when a general exists; prints
+ * nothing otherwise. The body ends with an `if` BLOCK so the bridge
+ * return-injection (RF-798) stays inert — a trailing value expression would leak
+ * a phantom line into [OUTPUT].
+ */
+export function buildJsContextReadSnippet(): string {
+  return [
+    "const __ctx = AGENT_STATE.context;",
+    'if (__ctx && typeof __ctx === "object" && typeof __ctx.general === "string" && __ctx.general !== "") {',
+    '  console.log(JSON.stringify({ general: __ctx.general, turn: typeof __ctx.turn === "number" ? __ctx.turn : 0 }));',
+    "}",
+  ].join("\n");
+}
+
+/**
+ * RF-75 (JS surface): JS snippet that writes AGENT_STATE.context.
+ *
+ * The payload is a JSON object literal: JSON.stringify escapes quotes,
+ * backslashes and control characters, so arbitrary context text (newlines,
+ * backticks, `${`, `]]`, emoji) is injection-safe. The trailing `;` keeps the
+ * bridge return-injection inert (RF-798) — an assignment would otherwise be
+ * returned as the turn value.
+ */
+export function buildJsContextWriteSnippet(state: AgentContextState): string {
+  return `AGENT_STATE.context = ${JSON.stringify(state)};`;
+}
+
+/**
+ * RF-75 (JS surface): parse the read-snippet output back into a PreviousContext.
+ *
+ * Scans from the LAST line backwards so decoration around the frame cannot
+ * shadow it; any line that is not a JSON object with a non-empty `general`
+ * string is ignored (RNF-24 fail-safe). Returns null when no frame is present.
+ */
+export function parseJsContextReadOutput(output: string): PreviousContext | null {
+  const lines = output.split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = (lines[i] ?? "").trim();
+    if (!line.startsWith("{") || !line.endsWith("}")) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object") continue;
+    const general = (parsed as { general?: unknown }).general;
+    if (typeof general !== "string" || general === "") continue;
+    const rawTurn = (parsed as { turn?: unknown }).turn;
+    const turn = typeof rawTurn === "number" && Number.isFinite(rawTurn) ? rawTurn : 0;
+    return { general, turn };
+  }
+  return null;
 }

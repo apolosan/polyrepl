@@ -21,6 +21,7 @@ import { learningSectionsFor, readLearningState } from "../repl/learning-status.
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import {
+  actionTextForTurn,
   buildSituationBody,
   buildRecommendedActionsBody,
   runRecommendCli,
@@ -28,12 +29,20 @@ import {
   parseReinforcementScore,
 } from "../repl/learning-v3.js";
 import { generateSituation, writeSituation } from "../repl/situation.js";
+import { learnerCliOptionsFor } from "../repl/learner-python.js";
 import {
   appendTelemetryIfLearning,
   buildTelemetryRecord,
   resolveSessionId,
   triggerConsolidationIfLearning,
 } from "../repl/learning-telemetry.js";
+import {
+  buildJsContextReadSnippet,
+  buildJsContextWriteSnippet,
+  generateContext,
+  parseJsContextReadOutput,
+  type PreviousContext,
+} from "../repl/context.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
 import { recallLocale } from "../i18n/index.js";
@@ -146,7 +155,6 @@ export const jsreplTool = {
       const startedAt = Date.now();
       const result = await session.execute(paramsObj.code, { timeoutMs, signal });
       const durationMs = Date.now() - startedAt;
-      const { keys: stateKeys, dump } = await persistSnapshotSafe(session, timeoutMs);
 
       // RF-67: one-shot [HELPERS] gate — first jsrepl turn of the process only.
       const showHelpers = helpersGate;
@@ -161,14 +169,62 @@ export const jsreplTool = {
       const llmQueryForTurn = rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined;
 
       const learningActive = recallLearningActive(projectRoot);
+      // RF-2015 (JS surface): the learner CLI is a PYTHON module; the JS session's
+      // interpreter is `node`. Resolved once per project root, before both CLI calls.
+      let learnerPython: { pythonBin?: string; argvPrefix?: string[] } = {};
       const { card: learningCard } = readLearningState(projectRoot);
 
       const turnOutput = buildToolText(result, null);
 
+      // RF-72..RF-76 (JS surface): [CONTEXT] pipeline — read the previous general from
+      // AGENT_STATE, run the specific (+merge) sub-LLM analyses and write the new state
+      // back BEFORE the snapshot dump so AGENT_STATE.context persists (Memento).
+      // Degradation: the previous general is preserved; an explicit notice is shown when
+      // none exists. The pipeline NEVER breaks the turn (Fallback).
+      let prevCtx: PreviousContext | null = null;
+      try {
+        const read = await session.execute(buildJsContextReadSnippet(), { timeoutMs: 5000 });
+        if (read.ok) prevCtx = parseJsContextReadOutput(read.output);
+      } catch {
+        prevCtx = null;
+      }
+      const contextResult = await generateContext(
+        {
+          input: paramsObj.code,
+          output: turnOutput,
+          ok: result.ok,
+          ...(result.ok ? {} : { error: result.error }),
+          durationMs,
+        },
+        prevCtx,
+        llmQueryForTurn,
+        undefined,
+        "js", // RF-94: language hint — makes the prompt language-aware
+        recallLocale(), // RF-IO-15: UI locale
+      );
+      if (contextResult.state) {
+        try {
+          await session.execute(buildJsContextWriteSnippet(contextResult.state), { timeoutMs: 5000 });
+        } catch (err) {
+          appendEvent(journalPath, {
+            event: "context_write_failed",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      appendEvent(journalPath, {
+        event: "context",
+        merged: contextResult.merged,
+        llmUsed: contextResult.llmUsed,
+        ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+      });
+      const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
+      const { keys: stateKeys, dump } = await persistSnapshotSafe(session, timeoutMs);
+
       // RF-2003/RF-2008: situation capture + recommendations refresh (learner ON only).
       if (learningActive) {
         const situationResult = await generateSituation(
-          { envBody: "", contextGeneral: "", language: "js", ok: result.ok },
+          { envBody: "", contextGeneral: contextSection, language: "js", ok: result.ok },
           llmQueryForTurn,
           recallLocale(),
         );
@@ -180,10 +236,14 @@ export const jsreplTool = {
           }
         }
         appendEvent(journalPath, { event: "situation", llmUsed: situationResult.llmUsed, ...(situationResult.notice ? { notice: situationResult.notice } : {}) });
+        // RF-2015 (JS surface): the learner CLI is a PYTHON module. The JS session's
+        // interpreter is `node`, so it must never be forwarded here — resolve the
+        // Python that carries the learning deps (see src/repl/learner-python.ts).
+        learnerPython = await learnerCliOptionsFor(projectRoot, {
+          onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
+        });
         runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
-          // RF-2015: the learner CLI runs under the interpreter THIS session resolved.
-          pythonBin: session.interpreterBin || undefined,
-          argvPrefix: session.interpreterArgv.slice(1),
+          ...learnerPython,
           onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
         });
       }
@@ -260,8 +320,10 @@ export const jsreplTool = {
         learning: learningSections.learning,
         situation: learningSections.situation,
         recommendedActions: learningSections.recommendedActions,
+        context: contextSection,
         reflection,
-        dump,
+        // RF-POLY-02 (JS surface): the envelope carries NO [DUMP] section. The dump
+        // outcome stays observable through the journal event below.
       });
       lastStateKeys.set(projectRoot, stateKeys);
 
@@ -269,9 +331,14 @@ export const jsreplTool = {
       if (learningActive) {
         const turnScore = parseReinforcementScore(envelope);
         if (turnScore !== undefined) {
-          runRecordTurnCli(projectRoot, situationSection, "", turnScore, undefined, {
-            pythonBin: session.interpreterBin || undefined,
-            argvPrefix: session.interpreterArgv.slice(1),
+          runRecordTurnCli(
+            projectRoot,
+            situationSection,
+            actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, paramsObj.code),
+            turnScore,
+            undefined,
+            {
+            ...learnerPython,
             onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
           });
         } else {
@@ -312,6 +379,9 @@ export const jsreplTool = {
         scriptBytes: Buffer.byteLength(paramsObj.code),
         outputBytes: Buffer.byteLength(result.output),
         envelopeBytes,
+        // RF-POLY-02 (JS surface): the [DUMP] section is gone, so the snapshot
+        // outcome is reported here instead (never lost, just relocated).
+        dumpOk: dump.ok,
       });
 
       if (!result.ok) {

@@ -256,7 +256,11 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
             text = str(row.get("text") or "")[:RECOMMENDATION_TEXT_CAP]
             out["recommendations"].append({"rank": rank, "score": round(float(entry["score"]), 1),
                                            "text": text, "action_id": entry["action_id"],
-                                           "freq": int(entry["freq"])})
+                                           "freq": int(entry["freq"]),
+                                           # RF-2021/RF-2022: the k-NN cosine between the current
+                                           # environment and the matched environment row, so the
+                                           # [RECOMMENDED_ACTIONS] renderer can show the factor.
+                                           "similarity": round(float(entry.get("sim", 0.0)), 4)})
         if out["degraded"]:
             out["active"] = False
             out["reason"] = "encoder-degraded"
@@ -293,13 +297,25 @@ def _finish(project_root, out, started) -> dict:
 def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent=None, action_latent=None) -> dict:
     """One-call turn registration: env + action + pair (RF-2001/RF-2002/RF-2004).
 
-    Writes to BOTH:
-    - SQL (vectors, bodies, pairs) via uni.write + pv.append_pair
-    - JSONL (cold fallback) via uni.record_env/action + pv.append_pair JSONL half
+    RF-2019/RF-2020: `<uni>.write` is the ONLY writer of this turn's universe rows. It persists the
+    latent (+ zstd body) in SQL and, while `__polyrepl_bodies_enabled__` is false, ALSO the JSONL
+    cold-fallback line - carrying the SAME content-addressed turn_id the pair index references
+    (T-univ-04 / MED-4). The retired legacy `record_env`/`record_action` calls wrote a SECOND JSONL
+    line per universe under an unrelated UUID id, so `counts()` doubled (4 turns reported 8
+    environments) and that row could never join `pairs.env_id` / `pairs.action_id`.
 
-    Returns the integer turn_ids (from uni.write) as the canonical env/action IDs,
-    with the legacy UUID jsonl_id preserved as a sibling field for backward compat.
+    Returns the integer turn_ids (from uni.write) as the canonical env/action IDs; the `jsonl_id`
+    sibling mirrors them for backward compat (it used to carry the legacy UUID).
     """
+    # RF-2001/RF-2004/RF-2020: an EMPTY action narrative would collapse every such turn into
+    # ONE content-addressed action row (blake2b(kind + NUL + text) + INSERT OR REPLACE) — the
+    # reported "actions < environments" divergence. Reject BEFORE any write so the store can
+    # never half-record a turn: same policy as the score rule and the dimension guard below.
+    if not str(action_text or "").strip():
+        return {"env": {"ok": False, "id": None, "jsonl_id": None},
+                "action": {"ok": False, "id": None, "jsonl_id": None},
+                "pair": {"ok": False, "error": "action_text is required (an empty action collapses turns into one row)"},
+                "degraded": None}
     if env_latent is None:
         env_latent, env_info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(env_text))
     else:
@@ -308,26 +324,31 @@ def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent
         action_latent, act_info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(action_text))
     else:
         act_info = {"degraded": None}
-    # Cold fallback: legacy JSONL writes (preserved for backward compat with pre-CR pairs.jsonl consumers)
-    env_jsonl = uni.record_env(project_root, env_text, latent=env_latent, meta=meta)
-    act_jsonl = uni.record_action(project_root, action_text, latent=action_latent, meta=meta)
-    env = {"ok": env_jsonl.get("ok", False), "id": None, "jsonl_id": env_jsonl.get("id")}
-    act = {"ok": act_jsonl.get("ok", False), "id": None, "jsonl_id": act_jsonl.get("id")}
-    pair = {"ok": False, "error": "environment not recorded"}
-    if env["ok"] and act["ok"]:
-        # SQL path: write latents + bodies + pairs via Store. CRIT-3 of REDESIGN_NEW_UNSUPERVISED_LEARNING.
-        store = Store(project_root)
-        try:
-            env_turn_id = uni.write(store, kind="environment", text=env_text, latent=env_latent)
-            act_turn_id = uni.write(store, kind="action", text=action_text, latent=action_latent)
-            pv.append_pair(store, env_id=env_turn_id, action_id=act_turn_id,
-                           score=float(score), freq=1)
-            env["id"] = int(env_turn_id)
-            act["id"] = int(act_turn_id)
-            pair = {"ok": True, "env_id": env_turn_id, "action_id": act_turn_id,
-                    "score": float(score), "freq": 1}
-        finally:
-            store.close()
+    env = {"ok": False, "id": None, "jsonl_id": None}
+    act = {"ok": False, "id": None, "jsonl_id": None}
+    # Dimension guard kept from the retired legacy writer (universes._record): a wrong-dim latent is
+    # rejected before anything is persisted, so a turn can never half-write the store.
+    for latent in (env_latent, action_latent):
+        if latent is None or len(latent) != uni.LATENT_DIM:
+            got = None if latent is None else len(latent)
+            return {"env": env, "action": act,
+                    "pair": {"ok": False, "error": "latent must be a %d-dim vector (got %s)"
+                                                   % (uni.LATENT_DIM, got)},
+                    "degraded": env_info.get("degraded") or act_info.get("degraded") or None}
+    store = Store(project_root)
+    try:
+        env_turn_id = uni.write(store, kind="environment", text=env_text, latent=env_latent)
+        act_turn_id = uni.write(store, kind="action", text=action_text, latent=action_latent)
+        pv.append_pair(store, env_id=env_turn_id, action_id=act_turn_id,
+                       score=float(score), freq=1)
+        env = {"ok": True, "id": int(env_turn_id), "jsonl_id": int(env_turn_id)}
+        act = {"ok": True, "id": int(act_turn_id), "jsonl_id": int(act_turn_id)}
+        pair = {"ok": True, "env_id": env_turn_id, "action_id": act_turn_id,
+                "score": float(score), "freq": 1}
+    except Exception as exc:                                  # RNF-2006: report, never raise
+        pair = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        store.close()
     return {"env": env, "action": act, "pair": pair,
             "degraded": env_info.get("degraded") or act_info.get("degraded") or None}
 
@@ -351,6 +372,10 @@ def _serialize_line(r, *, body_zstd=None, store=None, project_root=None):
     # is not part of the wire record.
     line = {"rank": r.get("rank"), "score": r.get("score"),
             "text": r.get("text"), "action_id": r.get("action_id")}
+    # RF-2023: the similarity factor travels in the read model (4 decimals) so the renderer only
+    # formats it — the geometry stays owned by this module.
+    if r.get("similarity") is not None:
+        line["similarity"] = round(float(r["similarity"]), 4)
     action_id = r.get("action_id")
     if action_id is None or action_id == "":
         return line

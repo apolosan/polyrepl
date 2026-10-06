@@ -1,3 +1,32 @@
+## [0.16.3] - 2026-10-06
+
+### Fixed
+
+- **JSREPL rendered no `[CONTEXT]` section** — `src/tools/jsrepl.ts` never ran the RF-72..RF-76 rolling-session pipeline that `luarepl.ts`/`pyrepl.ts` run: the envelope was built without `context`, `generateSituation` always received `contextGeneral: ""` and the learner recorded `actionText: ""`. The JS surface now reads the previous general, generates and persists it BEFORE the snapshot dump (Memento), and feeds it to the envelope, to `[SITUATION]` and to the pair record. New JS snippet builders (`buildJsContextReadSnippet`/`buildJsContextWriteSnippet`/`parseJsContextReadOutput`) keep the transfer injection-safe, and `generateContext` normalises with `normalizeSituation` so a hostile sub-LLM answer cannot close the `[CONTEXT]` fence early.
+- **Stale protocol frame leaked into `[OUTPUT]`** — the JS OK branch prepended the RAW stdout capture instead of the sanitized text, so a frame left by an already-resolved internal turn rendered as `<<JSREPL:<nonce>:OK:>>`. `stripReplNoise` now drops frame lines (all three backends, `_RET` included) and the JS branch reuses that buffer (RNF-26).
+- **`[SITUATION]`/`[CONTEXT]` echoed the JS runtime** — the shared denylist stripped `REPL python`/`REPL lua`/ipykernel/kernel versions but had no JS entries, so every JSREPL narrative kept `REPL de JavaScript`/`JavaScript REPL`/`JSREPL`. Both mirrors (`src/repl/situation.ts`, `src/python/learning/envcapture.py`) now strip `JSREPL`, `JavaScript|JS REPL`, language-qualified REPL spans, `Node.js`, `node <x.y.z>` and `bridge.mjs` (RF-2012-JS).
+- **ACTION universe collapsed turns into one row** — `universes.write` is content-addressed (`blake2b(kind + NUL + text)`) with `INSERT OR REPLACE`, so an empty action text collapsed 96 turns into ONE action row (one `action_id` held 106 pairs — the reported "1320 acoes vs 1426 ambientes" divergence). The new `actionTextForTurn` records the context general, else a bounded excerpt of the executed script, and `learn_turn` now rejects an empty action narrative before any write (RF-2001-AT).
+
+### Changed
+
+- **JSREPL envelope carries no `[DUMP]` section** (RF-POLY-02 applied to the JS surface). The snapshot outcome stays observable through `dumpOk` on the `turn` journal event; LUAREPL/PYREPL keep the section.
+
+### Added
+
+- **Tests** — `context-js`, `jsrepl-context`, `protocol-frames`, `jsrepl-output-hygiene`, `learning/learning-repl-strip-js`, `learning-action-text-fallback` (TypeScript) plus `learning_repl_strip_js`, `learning_v3_action_text_guard` (Python); every battery was RED before its fix.
+- **Requirements** — `RF-74-JS`..`RNF-23-JS`, `RNF-26`, `RF-POLY-02-JS`, `RF-2012-JS`, `RF-2001-AT`/`RF-2001-AT-GUARD`/`RF-2020-REGIME` registered in `tests/REQUIREMENTS.md`.
+## [0.16.2] - 2026-10-05
+
+### Fixed
+
+- **JSREPL: `snapshot restore failed: Error: SyntaxError: Unexpected token ')'`** — `JsBackend.restoreSnippet()` / `dumpSnippet()` (`src/repl/backend-js.ts`) emit their body as ONE physical line (RF-01/RF-768) but embedded `//` line comments; with no newline to terminate them the comment swallowed every following statement, so `new AsyncFunction(...)` threw, the bridge answered `ERR` and `Session.restoreSnapshot()` failed — the JSREPL was unusable in any project that already had a snapshot on disk (the dump snippet was equally broken, so the snapshot was never written either). Emitted comments are now block comments (`/* ... */`); the RF-200/RNF-24 markers are preserved.
+- **Cross-REPL restore no longer drops keys** — restore UNIONs the native snapshot, the canonical zstd `agent_state.json` and the live in-process keys (precedence `native < canonical JSON < in-process`) and is fail-safe when either disk source is missing or corrupt (Lua `pcall` parity). The native dump write stays loud on a real I/O failure; the zstd bridge write is fail-safe.
+
+### Added
+
+- **JSREPL snapshot tests** — `tests/integration/js-snapshot-snippets.test.ts` (13 cases) and `tests/integration/jsrepl-snapshot-session.test.ts` (4 cases); all 18 were RED before the fix. They compile AND execute the generated snippets in the real bridge, so the one-physical-line invariant is enforced behaviourally.
+- **Requirements** — `RF-200`, `RF-95-JS`, `RNF-24`, `RNF-25` and `RF-795-RESTORE` registered in `tests/REQUIREMENTS.md`.
+
 ## [0.16.1] - 2026-09-29
 
 ### Fixed

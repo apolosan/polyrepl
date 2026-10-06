@@ -111,65 +111,135 @@ function valueToText(v) {
  * block comments, and bracket depth so `console.log("a; b"); 7*6` correctly
  * identifies `;` at depth 0 and splits there.
  */
-function injectReturnBeforeLastExpr(code) {
-  if (!code || !code.length) return code;
+const BACKSLASH_CHAR = String.fromCharCode(92);
+const QUOTE_D = String.fromCharCode(34);
+const QUOTE_S = String.fromCharCode(39);
+const BACKTICK = String.fromCharCode(96);
+const LF_CHAR = String.fromCharCode(10);
+const OB = String.fromCharCode(91);
+const CB = String.fromCharCode(93);
+const REGEX_FLAG = /[a-z]/i;
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
+const SPACE_CHAR = /[ \t\r\n]/;
+const KEYWORD_BEFORE_REGEX = /(return|typeof|instanceof|in|of|new|delete|void|case|do|else|yield|await|throw)/;
 
-  // Character-walk the WHOLE code (not just the last line) to find the last
-  // top-level `;` (depth 0, outside strings and block comments).
-  let inStr = null;          // '"' | "'" | "`"
+/** RF-JSL-08: classic lexer heuristic — can a `/` at src[index] open a regex? */
+function regexAllowedAfter(src, index) {
+  let k = index - 1;
+  while (k >= 0 && SPACE_CHAR.test(src[k])) k -= 1;
+  if (k < 0) return true;
+  const prev = src[k];
+  if (prev === String.fromCharCode(41)) return false;
+  if (prev === CB) return false;
+  if (IDENT_CHAR.test(prev)) {
+    let m = k;
+    while (m >= 0 && IDENT_CHAR.test(src[m])) m -= 1;
+    return KEYWORD_BEFORE_REGEX.test(src.slice(m + 1, k + 1));
+  }
+  return true;
+}
+
+/** RF-JSL-08: index just past a regex literal, honoring [..] classes and escapes. */
+function skipRegexLiteral(src, start) {
+  let j = start + 1;
+  let inClass = false;
+  while (j < src.length) {
+    const rc = src[j];
+    if (rc === BACKSLASH_CHAR) { j += 2; continue; }
+    if (rc === OB) { inClass = true; j += 1; continue; }
+    if (rc === CB) { inClass = false; j += 1; continue; }
+    if (rc === "/" && !inClass) { j += 1; break; }
+    if (rc === LF_CHAR) break;
+    j += 1;
+  }
+  while (j < src.length && REGEX_FLAG.test(src[j])) j += 1;
+  return j;
+}
+
+/** RF-JSL-07: statements that can never carry an injected `return `. */
+const NON_RETURNABLE = /^(const|let|var|function|class|if|for|while|switch|return|throw|break|continue|import|export|try|catch|finally|do|else|with|debugger|case|default)\b/;
+const LABELED_STATEMENT = /^[A-Za-z_$][A-Za-z0-9_$]*\s*:/;
+const SLASH = String.fromCharCode(47);
+const STAR = String.fromCharCode(42);
+const SEMI = String.fromCharCode(59);
+const OPAREN = String.fromCharCode(40);
+const CPAREN = String.fromCharCode(41);
+const OBRACK = String.fromCharCode(91);
+const CBRACK = String.fromCharCode(93);
+const OCURLY = String.fromCharCode(123);
+const CCURLY = String.fromCharCode(125);
+const SLASH_SLASH = String.fromCharCode(47, 47);
+const SLASH_STAR = String.fromCharCode(47, 42);
+const BLOCK_TAIL = /(else|do|try|finally)$/;
+
+/**
+ * RF-JSL-07: index just past the last TOP-LEVEL statement terminator.
+ *
+ * A `;` at depth 0 terminates a statement, but so does a statement-block `}`
+ * (function/class/if/for/while/switch/try bodies never carry a semicolon).
+ * Without the brace case, `try{..}catch(e){..}` + a following expression was
+ * returned as ONE chunk, so the value expression was never reached.
+ */
+function findLastTopLevelBoundary(code) {
+  let inStr = null;
   let inLineComment = false;
   let inBlockComment = false;
   let depth = 0;
-  let lastSemi = -1;
-  for (let i = 0; i < code.length; i++) {
+  const stack = [];
+  let boundary = -1;
+  for (let i = 0; i < code.length; i += 1) {
     const c = code[i];
     const next = code[i + 1];
-    if (inLineComment) {
-      if (c === "\n") inLineComment = false;
+    if (inLineComment) { if (c === LF_CHAR) inLineComment = false; continue; }
+    if (inBlockComment) { if (c === STAR && next === SLASH) { inBlockComment = false; i += 1; } continue; }
+    if (inStr) { if (c === BACKSLASH_CHAR) { i += 1; continue; } if (c === inStr) inStr = null; continue; }
+    if (c === SLASH && next === SLASH) { inLineComment = true; continue; }
+    if (c === SLASH && next === STAR) { inBlockComment = true; i += 1; continue; }
+    if (c === SLASH && regexAllowedAfter(code, i)) { i = skipRegexLiteral(code, i) - 1; continue; }
+    if (c === QUOTE_D || c === QUOTE_S || c === BACKTICK) { inStr = c; continue; }
+    if (c === OCURLY) {
+      let k = i - 1;
+      while (k >= 0 && SPACE_CHAR.test(code[k])) k -= 1;
+      const p = k >= 0 ? code[k] : "";
+      const isBlock = p === "" || p === CPAREN || p === CCURLY || p === OCURLY || p === SEMI ||
+        BLOCK_TAIL.test(code.slice(Math.max(0, k - 7), k + 1));
+      stack.push(isBlock);
+      depth += 1;
       continue;
     }
-    if (inBlockComment) {
-      if (c === "*" && next === "/") { inBlockComment = false; i++; }
+    if (c === CCURLY) {
+      const wasBlock = stack.pop() === true;
+      depth -= 1;
+      if (wasBlock) boundary = i + 1;
       continue;
     }
-    if (inStr) {
-      if (c === "\\") { i++; continue; }
-      if (c === inStr) inStr = null;
-      continue;
-    }
-    if (c === "/" && next === "/") { inLineComment = true; continue; }
-    if (c === "/" && next === "*") { inBlockComment = true; i++; continue; }
-    if (c === '"' || c === "'" || c === "`") { inStr = c; continue; }
-    if (c === "(" || c === "[" || c === "{") { depth++; continue; }
-    if (c === ")" || c === "]" || c === "}") { depth--; continue; }
-    if (c === ";" && depth === 0) lastSemi = i;
+    if (c === OPAREN || c === OBRACK) { depth += 1; continue; }
+    if (c === CPAREN || c === CBRACK) { depth -= 1; continue; }
+    if (c === SEMI && depth === 0) boundary = i + 1;
   }
-
-  // Determine the LAST statement: from after the last `;` to end of code.
+  return boundary;
+}
+function injectReturnBeforeLastExpr(code) {
+  if (!code || !code.length) return code;
+  const boundary = findLastTopLevelBoundary(code);
   let lastStmt;
-  if (lastSemi >= 0) {
-    const before = code.slice(0, lastSemi).trim();
+  if (boundary >= 0) {
+    const before = code.slice(0, boundary).trim();
     if (/\breturn\b/.test(before.split(/[;{}()]/).pop() || "")) return code;
-    lastStmt = code.slice(lastSemi + 1).trim();
+    lastStmt = code.slice(boundary).trim();
   } else {
     lastStmt = code.trim();
   }
-
-  // Skip injection if the last statement is empty / a comment / declaration /
-  // control-flow / itself a `return`.
   if (
     lastStmt.length === 0 ||
-    lastStmt.startsWith("//") ||
-    lastStmt.startsWith("/*") ||
-    /^(const|let|var|function|class|if|for|while|switch|return|throw|break|continue|import|export)\b/.test(lastStmt)
+    lastStmt.startsWith(SLASH_SLASH) ||
+    lastStmt.startsWith(SLASH_STAR) ||
+    NON_RETURNABLE.test(lastStmt) ||
+    LABELED_STATEMENT.test(lastStmt)
   ) {
     return code;
   }
-
-  // Inject `return ` before the last statement.
-  if (lastSemi >= 0) {
-    return code.slice(0, lastSemi + 1) + "\nreturn " + lastStmt;
-  }
+  if (boundary >= 0) return code.slice(0, boundary) + "return " + lastStmt;
   return "return " + lastStmt;
 }
 
@@ -228,7 +298,13 @@ function liftMultilineStrings(code) {
       i = j;
       continue;
     }
-    if (c === "/" && code[i + 1] === "/") {
+    if (c === "/" && code[i + 1] !== "/" && code[i + 1] !== "*" && regexAllowedAfter(code, i)) {
+        const after = skipRegexLiteral(code, i);
+        out += code.slice(i, after);
+        i = after;
+        continue;
+      }
+      if (c === "/" && code[i + 1] === "/") {
       // Line comment — skip to end of line.
       let j = i;
       while (j < n && code[j] !== "\n") j++;

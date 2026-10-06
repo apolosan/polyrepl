@@ -176,56 +176,70 @@ export class JsBackend implements InterpreterBackend {
 
   /** Snippet restoring AGENT_STATE from the snapshot path. */
   restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string {
-    // JS-side restore: read the file, JSON-parse, replace AGENT_STATE keys.
+    // JS-side restore: read both state sources, JSON-parse, rebuild AGENT_STATE.
+    // RF-200: detect zstd magic 0x28b52ffd (Python writes zstd-compressed JSON
+    // to the canonical cross-REPL bridge file agent_state.json). RF-95: every
+    // source is UNIONED so no cross-REPL key is ever dropped, with precedence
+    // native < canonical JSON < live in-process keys (the canonical JSON is the
+    // freshest cross-REPL source; live keys win per RF-03).
+    // RNF-24 (Lua pcall parity): a missing/corrupt jsonPath OR a missing/corrupt
+    // native snapshot degrades silently instead of killing the session.
+    //
+    // RF-01/RF-768: the emitted body is ONE physical line. Comments inside it MUST
+    // be block comments: a `//` comment has no newline to terminate it, so it
+    // swallows every following statement and the body stops parsing
+    // ("SyntaxError: Unexpected token ')'" — the reported field failure).
     const esc = JSON.stringify(snapshotPath);
     const jsonPath = opts?.jsonPath ? JSON.stringify(opts.jsonPath) : "null";
     return (
       `(function () {` +
       ` const fs = require("node:fs");` +
-      ` try {` +
-      `   let stashed = null;` +
-      `   if (globalThis.AGENT_STATE && typeof globalThis.AGENT_STATE === "object") {` +
-      `     stashed = {};` +
-      `     for (const k of Object.keys(globalThis.AGENT_STATE)) stashed[k] = globalThis.AGENT_STATE[k];` +
-      `   }` +
-      `   if (${jsonPath}) {` +
-      `     const raw = fs.readFileSync(${jsonPath}, "utf8");` +
-      `     const dec = JSON.parse(raw.replace(/^AGENT_STATE=/, ""));` +
-      `     globalThis.AGENT_STATE = dec;` +
-      `   }` +
-      `   const raw = fs.readFileSync(${esc}, "utf8");` +
-      `   const dec = JSON.parse(raw.replace(/^AGENT_STATE=/, ""));` +
-      `   if (stashed && typeof dec === "object" && dec) {` +
-      `     for (const k of Object.keys(stashed)) dec[k] = stashed[k];` +
-      `   }` +
-      `   globalThis.AGENT_STATE = dec;` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}:${nonce}:OK>>\\n");` +
-      ` } catch (e) {` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}:${nonce}:ERR:" + Buffer.from(String(e && e.message || e), "utf8").toString("hex") + ">>\\n");` +
+      ` const zlib = require("node:zlib");` +
+      ` const pick = function (o) { const out = {}; if (o && typeof o === "object") for (const k of Object.keys(o)) out[k] = o[k]; return out; };` +
+      ` const inProc = pick(globalThis.AGENT_STATE);` +
+      ` let fromJson = {};` +
+      ` if (${jsonPath}) {` +
+      `   try {` +
+      `     let buf = fs.readFileSync(${jsonPath});` +
+      `     if (buf.length >= 4 && buf[0] === 0x28 && buf[1] === 0xb5 && buf[2] === 0x2f && buf[3] === 0xfd) {` +
+      `       buf = zlib.zstdDecompressSync(buf);` +
+      `     }` +
+      `     fromJson = pick(JSON.parse(buf.toString("utf8").replace(/^AGENT_STATE=/, "")));` +
+      `   } catch (_je) { /* RNF-24 fail-safe: jsonPath missing/corrupt/zstd-broken -> skip silently */ }` +
       ` }` +
+      ` let fromNative = {};` +
+      ` try {` +
+      `   fromNative = pick(JSON.parse(fs.readFileSync(${esc}, "utf8").replace(/^AGENT_STATE=/, "")));` +
+      ` } catch (_ne) { /* RNF-24 fail-safe: native snapshot missing/corrupt -> keep the other sources */ }` +
+      ` globalThis.AGENT_STATE = Object.assign({}, fromNative, fromJson, inProc);` +
+      ` process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}:${nonce}:OK>>\\n");` +
       ` })();`
     );
   }
 
   /** Serializer snippet persisting AGENT_STATE to the snapshot path. */
   dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string {
+    // RF-01/RF-768: single physical line — block comments only; a `//` comment
+    // would swallow the rest of the emitted body (see restoreSnippet).
     const esc = JSON.stringify(snapshotPath);
     const jsonPath = opts?.jsonPath ? JSON.stringify(opts.jsonPath) : "null";
     return (
       `(function () {` +
       ` const fs = require("node:fs");` +
-      ` try {` +
-      `   const json = JSON.stringify(globalThis.AGENT_STATE || {}, null, 2);` +
-      `   fs.writeFileSync(${esc}, "AGENT_STATE=" + json + "\\n", "utf8");` +
-      `   if (${jsonPath}) fs.writeFileSync(${jsonPath}, json, "utf8");` +
-      `   const keys = Object.keys(globalThis.AGENT_STATE || {});` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(String(keys.length), "utf8").toString("hex") + "\\n");` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(keys.join(","), "utf8").toString("hex") + "\\n");` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(String(keys.length), "utf8").toString("hex") + "\\n");` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}:${nonce}:OK>>\\n");` +
-      ` } catch (e) {` +
-      `   process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}:${nonce}:ERR:" + Buffer.from(String(e && e.message || e), "utf8").toString("hex") + ">>\\n");` +
+      ` const zlib = require("node:zlib");` +
+      ` const st = (globalThis.AGENT_STATE && typeof globalThis.AGENT_STATE === "object") ? globalThis.AGENT_STATE : {};` +
+      ` const json = JSON.stringify(st, null, 2);` +
+      ` fs.writeFileSync(${esc}, "AGENT_STATE=" + json + "\\n", "utf8");` +
+      ` if (${jsonPath}) {` +
+      `   try {` +
+      `     fs.writeFileSync(${jsonPath}, zlib.zstdCompressSync(Buffer.from(json, "utf8")));` +
+      `   } catch (_je) { /* RF-200: cross-REPL bridge file is zstd JSON; RNF-24: a bridge write failure stays non-fatal */ }` +
       ` }` +
+      ` const keys = Object.keys(st);` +
+      ` process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(String(keys.length), "utf8").toString("hex") + "\\n");` +
+      ` process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(keys.join(","), "utf8").toString("hex") + "\\n");` +
+      ` process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(String(keys.length), "utf8").toString("hex") + "\\n");` +
+      ` process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}:${nonce}:OK>>\\n");` +
       ` })();`
     );
   }

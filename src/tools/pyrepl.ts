@@ -29,6 +29,7 @@ import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { takeProactiveProposal } from "../repl/learning-proactive.js";
 import {
+  actionTextForTurn,
   buildSituationBody,
   buildRecommendedActionsBody,
   runRecommendCli,
@@ -540,7 +541,13 @@ const envelope = buildEnvelope({
 if (learningActive) {
   const turnScore = parseReinforcementScore(envelope);
   if (turnScore !== undefined) {
-    runRecordTurnCli(projectRoot, situationSection, contextSection, turnScore, undefined, {
+    runRecordTurnCli(
+      projectRoot,
+      situationSection,
+      actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, params.code),
+      turnScore,
+      undefined,
+      {
       pythonBin: session.interpreterBin || undefined,
       argvPrefix: session.interpreterArgv.slice(1),
       onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),

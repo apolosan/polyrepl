@@ -231,6 +231,7 @@ export const ptBr: Record<string, string> = {
   "learning.v3.floor": "amostras minimas: {current}/{required}",
   "learning.v3.degraded": "degradado: {reason}",
   "learning.v3.line": "{letter}) Score {score} -> {text}",
+  "learning.v3.lineSimilarity": " -- Similaridade: {similarity}",
   "learning.recommendation.notice": "\"[aviso] Os itens acima sao RECOMENDACOES, nao obrigacoes. Cada item e uma acao observada no passado, no formato (ambiente_anterior | acao_anterior) -> score, onde ambiente_anterior e a situacao em que aquela acao se mostrou adequada, acao_anterior e a propria acao, e score mede a qualidade percebida daquela combinacao. Interprete segundo o seu criterio, ESPECIALMENTE quando seguir uma recomendacao causaria regressao ou um dano real (por exemplo, violacao de restricao critica, perda de dados ou acao destrutiva), ou quando voce nao estiver certo do que esta fazendo. Continue a sua tarefa a menos que uma recomendacao revele um bloqueio real.\"",
   "learning.recommendation.framed": "{letter}) {past_context}",
 };
