@@ -1,3 +1,68 @@
+## [Unreleased] - JSREPL (JavaScript REPL) - third language backend
+
+> Status: **partial** (core architecture working; integration tests + docs pending).
+> Plan: `docs/JSREPL_PLAN.md`. ADR: `docs/adr/0010-jsrepl-runtime.md`. RF-763..784 + RNF-808..812 added to `tests/REQUIREMENTS.md`.
+> Superseded - kept as the JSREPL pre-release record; the feature shipped in `[0.16.0]`..`[0.16.2]`.
+
+### Added
+- **JSREPL** — Node.js >= 18 third Adapter behind `InterpreterBackend` (RF-99 consolidation). Zero new npm dependencies.
+- New tool `jsreplTool` mirroring `luareplTool`/`pyreplTool` structure. 3-arm delegate in `polyrepl.ts`.
+- `/polyrepl js on|off|activate|deactivate` — 3-way mutual exclusion (js on ⇒ lua+python off; js off ⇒ python on).
+- `src/js/bridge.mjs` — child-process bridge with sentinel+nonce protocol, `node:vm.runInThisContext` engine, async IIFE for TLA. 6/7 probes passing.
+- `src/repl/backend-js.ts` — `JsBackend implements InterpreterBackend` (RF-78/763).
+- `src/repl/backend.ts` — `language` literal widened to `"lua" | "python" | "js"`.
+- `src/repl/session.ts` — `getHelpersPreamble` accepts `js` (RF-783).
+- `src/tools/repl-toggle.ts` — `ReplLanguage` widened, parser updated, `COMPLEMENT_REPL` updated.
+- `src/tools/polyrepl.ts` — `PolyreplLanguage` widened, 3-arm delegate, `jsreplTool` imported.
+- `scripts/copy-assets.mjs` — `src/js` → `dist/js` added to build assets.
+- i18n catalogs — `menu.cmd.js`, `menu.cmd.js.detail`, `repl.usage` updated in `en-us` + `pt-br`.
+
+### Changed
+- `AGENTS.md` — TWO language backends → THREE.
+
+### Pending
+- Integration tests (`tests/integration/js-*.test.ts`) — bridge end-to-end (RF-765..778, 780, 782).
+- `tests/unit/envelope-display-limit.test.ts` — JS truncation cases (RF-777).
+- Build verification (`bunx tsc --noEmit` — PASS; `bun run build` — pending).
+- Suite verification (`bun run test:all` — pending).
+
+### Tests added
+- `tests/unit/backend-js.test.ts` (RF-763)
+- `tests/unit/backend-js-candidates.test.ts` (RF-764)
+- `tests/unit/backend-js-snapshot.test.ts` (RF-768)
+- `tests/unit/js-routing.test.ts` (RF-771)
+- `tests/unit/polyrepl-js-command.test.ts` (RF-772)
+- `tests/unit/js-i18n.test.ts` (RF-781)
+- `tests/unit/no-new-deps.test.ts` (RNF-809)
+
+## [0.16.4] - 2026-10-07
+
+### Added
+
+- **JSREPL helper packs brought to parity (36 packs / 208 helpers, zero new runtime deps)** — `docs/HELPERS_JSREPL.md` planned the capability cliff (7 packs / 52 helpers vs Lua 19 / Python 32). Implemented the full set: sys, proc, crypto, random, math, log, retry, assertion, bench, shell, csv, web, webextract, feeds, pdf, dates, validate, vcs, learn, skills, libs, mcp, watch, df, duck, arrow, pi, rlm_pack — each registered through `helpers.def` so `helper.catalog()` advertises it in `[HELPERS]` and every `[INPUT]` can call it immediately.
+- **`scripts/gen-js-helpers.mjs` (+ `--check`)** — regenerates `src/js/helpers/index.js` from the pack sources and fails on drift; `bun run build` runs it first and `tests/unit/js-helpers-bundle-drift.test.ts` locks it.
+- **`helpers.unwrap()`** — lets a single-param helper accept both `helpers.csv.parse(text)` and `helpers.csv.parse({ text })` without changing the dispatch rules.
+- **JSREPL mid-turn host calls (RF-JSH-17)** — `llm_query`/`rlm_query` now work from JS: the bridge emits a `REQ` frame, keeps the turn pending and resumes on the host's `OK`/`ERR` frame, mirroring the Lua coroutine and the Python kernel bridge. `src/tools/jsrepl.ts` routes through `session.execWithHostCalls()` when RLM is available, and the backend preamble no longer shadows the globals with throwing stubs.
+- **MCP discovery at the real pi locations (RF-JSH-16)** — the JS MCP client now reads `~/.pi/agent/mcp-adapter.json` and every `~/.pi/extensions/*/.mcp.json` (plus the project candidates), expands `${VAR}` with `CLAUDE_PLUGIN_ROOT` bound to the extension directory, and supports stdio NDJSON + streamable HTTP with a spawn-error path that returns a tuple instead of hanging.
+- **Parity packs (RF-JSH-18)** — `llm` (token budgeting), `stats`, `data`, `ast_engine`, `schedule`, `psutil`, `resource_limit`, `traceback_format` and the Python `dates` surface (iso_to_unix/unix_to_iso/today/shift/relativedelta) bring the JSREPL to 44 packs / ~260 helper functions.
+- **JS `[HELPERS]` preamble (RF-JSH-19)** — the JS branch of `getHelpersPreamble()` no longer returns the Lua text: `helpers.preamble.js.{intro,mapping,note}` were added to both catalogs and teach `await`, the tuple contract, the dual call style, `catalog()/list()/help()/search()` and the host-call entry points.
+- **Fatal-error escape hatch** — packs may mark an error `jsreplFatal`, which `safeCall` re-throws so `assertion`/`validate.assert` fail loudly instead of returning a tuple that could pass for success.
+
+### Fixed
+- **Jev (`/polyrepl typesafeai on`) now works in EVERY REPL (RF-typesafeai-any-repl)** — the Jev snippets are PYTHON, but they were handed to the ACTIVE REPL kernel: a JSREPL turn sent Python source to node (`(Jev unavailable: empty_output)`) and a LUAREPL turn had no kernel at all (`no_kernel`), so only PYREPL ever produced a `[reinforcement]` score. The new `src/repl/jev_python_channel.ts` owns one warm Python interpreter per session (JSON-lines protocol, snippet stdout captured, timeout with lazy respawn, never throws), and `luarepl.ts` / `jsrepl.ts` now bind every Jev kernel — dispatch rerank, reflection gate/escalate and the score provider — to it. 13 new tests (9 unit + 4 integration) cover the warm-interpreter invariant and prove the non-Python REPLs reach a parsed score instead of a transport failure.
+
+- **`[RECOMMENDED_ACTIONS]` now shows exactly `k` items (RF-2024/RF-2025/RNF-2016)** — two defects made the section render fewer items than requested: the item letter came from the payload `rank` (so a skipped line produced gaps like `b)`, `c)`) and any line whose narrative decompressed to the empty string was silently dropped. Letters now follow the rendered position, an empty narrative renders the new `learning.v3.lineNoNarrative` fallback, and `recommend()` only ranks buckets whose action still resolves to a narrative, so a stale `action_id` can no longer steal a top-K slot. When the payload exceeds `RECOMMENDED_BODY_MAX`, each narrative is clamped to a shared per-item budget instead of the tail being cut away.
+- **top-K ceiling narrowed to 7 (RF-2024)** — `/polyrepl learning top-k <N>` is clamped to `[1, 7]` (was `[1, 10]`) in both the Python ranker (`TOP_K_MAX`) and the host (`TOP_K_MAX`), with the i18n messages, the requirements row and the docs updated to match.
+
+- **`[HELPERS]` was empty for the JS backend** — `JsBackend.catalogSnippet()` wrote the catalog to bare stdout, so `getHelpersCatalog()` found no RET frame and the envelope fell back to "(helpers catalog unavailable)". It now emits a `<<JSREPL_RET>>` frame.
+- **Async output leaked past the capture window** — the JS bridge restored `console` before the turn promise resolved, so anything logged after an `await` (or a raw `process.stdout.write`) reached the wire as a bare line. `runCaptured()` keeps console+stdout patched for the whole turn, passes protocol frames through untouched, and the turn is awaited inside the window.
+- **`learn` reads on the 3.x store** — node:sqlite throws on integers above 2^53; rows are now read in BigInt mode and normalised to JSON-safe values, `counts()` reports every table plus the legacy actions/environments aliases, and `learn.query` accepts SELECT/WITH only (read-only DB).
+
+### Tests
+
+- 79 new green tests over 5 vitest files (framework 13, core 27, web 16, project 11, data 10, bundle-drift 2), plus `tests/helpers/js-bridge-harness.ts` (real bridge process, nonce-matched, protocol-leak detection).
+- Requirement matrix registered in `tests/REQUIREMENTS.md` under RF-JSH-01..15 / RNF-JSH-01..06.
+
 ## [0.16.3] - 2026-10-06
 
 ### Fixed
@@ -15,6 +80,7 @@
 
 - **Tests** — `context-js`, `jsrepl-context`, `protocol-frames`, `jsrepl-output-hygiene`, `learning/learning-repl-strip-js`, `learning-action-text-fallback` (TypeScript) plus `learning_repl_strip_js`, `learning_v3_action_text_guard` (Python); every battery was RED before its fix.
 - **Requirements** — `RF-74-JS`..`RNF-23-JS`, `RNF-26`, `RF-POLY-02-JS`, `RF-2012-JS`, `RF-2001-AT`/`RF-2001-AT-GUARD`/`RF-2020-REGIME` registered in `tests/REQUIREMENTS.md`.
+
 ## [0.16.2] - 2026-10-05
 
 ### Fixed
@@ -100,42 +166,6 @@
 
 ## [0.15.1] - 2026-09-29
 
-## [Unreleased] - JSREPL (JavaScript REPL) — third language backend
-
-> Status: **partial** (core architecture working; integration tests + docs pending).
-> Plan: `docs/JSREPL_PLAN.md`. ADR: `docs/adr/0010-jsrepl-runtime.md`. RF-763..784 + RNF-808..812 added to `tests/REQUIREMENTS.md`.
-
-### Added
-- **JSREPL** — Node.js >= 18 third Adapter behind `InterpreterBackend` (RF-99 consolidation). Zero new npm dependencies.
-- New tool `jsreplTool` mirroring `luareplTool`/`pyreplTool` structure. 3-arm delegate in `polyrepl.ts`.
-- `/polyrepl js on|off|activate|deactivate` — 3-way mutual exclusion (js on ⇒ lua+python off; js off ⇒ python on).
-- `src/js/bridge.mjs` — child-process bridge with sentinel+nonce protocol, `node:vm.runInThisContext` engine, async IIFE for TLA. 6/7 probes passing.
-- `src/repl/backend-js.ts` — `JsBackend implements InterpreterBackend` (RF-78/763).
-- `src/repl/backend.ts` — `language` literal widened to `"lua" | "python" | "js"`.
-- `src/repl/session.ts` — `getHelpersPreamble` accepts `js` (RF-783).
-- `src/tools/repl-toggle.ts` — `ReplLanguage` widened, parser updated, `COMPLEMENT_REPL` updated.
-- `src/tools/polyrepl.ts` — `PolyreplLanguage` widened, 3-arm delegate, `jsreplTool` imported.
-- `scripts/copy-assets.mjs` — `src/js` → `dist/js` added to build assets.
-- i18n catalogs — `menu.cmd.js`, `menu.cmd.js.detail`, `repl.usage` updated in `en-us` + `pt-br`.
-
-### Changed
-- `AGENTS.md` — TWO language backends → THREE.
-
-### Pending
-- Integration tests (`tests/integration/js-*.test.ts`) — bridge end-to-end (RF-765..778, 780, 782).
-- `tests/unit/envelope-display-limit.test.ts` — JS truncation cases (RF-777).
-- Build verification (`bunx tsc --noEmit` — PASS; `bun run build` — pending).
-- Suite verification (`bun run test:all` — pending).
-
-### Tests added
-- `tests/unit/backend-js.test.ts` (RF-763)
-- `tests/unit/backend-js-candidates.test.ts` (RF-764)
-- `tests/unit/backend-js-snapshot.test.ts` (RF-768)
-- `tests/unit/js-routing.test.ts` (RF-771)
-- `tests/unit/polyrepl-js-command.test.ts` (RF-772)
-- `tests/unit/js-i18n.test.ts` (RF-781)
-- `tests/unit/no-new-deps.test.ts` (RNF-809)
-
 ### Added
 - **Learner ranker mode knob** (RF-785): `/polyrepl learning mode knn|xmeans` (alias `x-means` normalizes; any case). Persisted as `__polyrepl_learning_mode__` in `.agent/polyrepl-state.json` with the RF-634 merge discipline; default `xmeans`; an unknown value is reported as `invalid` instead of being silently applied. Both locales acknowledge the applied mode (`learning.mode.set`) and the help line lists `mode knn|xmeans`.
 - **Cluster-free cosine k-NN recommender** (RF-786, mode `knn`): recommendations come from an exact cosine k-NN over the usable environment latents — X-Means is NEVER invoked (structural guarantee `clusters == 0`, `cluster_id is null`). Intent grouping (RF-2007/RF-2008), the min-samples floor and the `top_k` clamp are kept; ordering is `(-similarity, -score, -freq, -ts)`; `recommend()` still never raises (RNF-2006). Covered by RNF-813 (ranking `< 1500 ms` for <= 100 env rows) and RNF-814 (absent/invalid/corrupt knob degrades to `xmeans`; `v3_status.json` carries the active `mode`).
@@ -193,6 +223,18 @@
 ### Changed
 - Version bump 0.11.3 → 0.14.0 (pre-1.0 phase per SemVer rule 7). MINOR bump in the 0.x series (ceiling rule resets PATCH on MINOR per rules 7-8). Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96), propagates the new version through the test fixtures (`tests/unit/learning-section.test.ts`, `tests/unit/libs-segment.test.ts`), the requirements matrix (RF-96 example in `tests/REQUIREMENTS.md`), and the docs that describe the package as the currently-deployed release (`docs/POLYREPL_FEATURE_LIST.md`, `docs/PENDENCIES_02.md`).
 
+## [0.10.8] - 2026-09-05
+
+### Changed
+- Version bump 0.10.5 -> 0.10.8 (pre-1.0 phase per SemVer rule 4). PATCH bump in the 0.10.x series; this release intentionally targets 0.10.8 per the release plan. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the test fixtures (RF-96 in `tests/REQUIREMENTS.md`) and the envelope-display-limit test fixture (`tests/unit/envelope-display-limit.test.ts`).
+
+### Fixed (PATCH)
+
+- **RF-202 — `[INPUT]` fence language follows the active backend**: Python turns now render a ```` ```python ```` fence (previously hardcoded ```` ```lua ```` — the envelope lied about the backend, which users read as "polyrepl invokes the Lua REPL even with `/polyrepl lua off`"; routing itself was already correct since RF-184).
+- **RF-203 — Python helpers as an attribute namespace from the FIRST turn**: `framework.py` gains a `HelpersNamespace` Facade exposing every eagerly-loaded pack as an attribute (`helpers.fs.read_file(...)`, `helpers.sh.run(...)`, …) plus discovery (`helpers.list()`, `helpers.help('<pack>.<fn>')`, `helpers.search('<kw>')`, `helpers.catalog()`). The kernel preamble now binds `helpers` to this namespace instead of the bare registry module (previously `helpers.fs.*` died with `AttributeError: module 'framework' has no attribute 'fs'` on the very first call).
+- **RF-204 — language-aware sub-LLM prompts**: the reflection analyst and the context narrator (specific + general-merge) prompts now say "Python REPL" on Python turns instead of the hardcoded "Lua REPL"; `buildGeneralPrompt` gained a `language` parameter threaded by `generateContext`.
+- **RF-906 — bare `/polyrepl` is a pure read-only menu (orthogonal builtin/extension toggles preserved)**: removed the legacy RF-130 side-effect that silently deactivated builtins + extensions on every bare `/polyrepl` invocation. With `/polyrepl on`, the user can now independently reach AND maintain any combination of the two families — including `[polyrepl]` only (both off). The user-reported complaint "se eu colocar builtin off, extension é ativada e vice-versa" was the bare-command side-effect undoing explicit user choices. The RF-12 invariant (builtins off by default at every agent turn) is enforced by `session_start` + `before_agent_start` hooks in `src/index.ts` — the bare command does not need to duplicate that responsibility. New exhaustive orthogonal-toggle matrix battery in `tests/unit/polyrepl-orthogonal-toggle.test.ts` (27 cases covering RF-901..RF-912: both-off stable, order-independent, before_agent_start invariance, lockout preservation, idempotency, reverse toggles, master on/off interaction, locale-agnostic). 3 legacy tests updated under Restriction 15 exception (e) — see `AGENT_STATE.tests_modified` for the verbatim user evidence justifying the change.
+
 ## [0.10.5] - 2026-09-03
 
 ### Changed
@@ -202,20 +244,6 @@
 
 ### Changed
 - Version bump 0.8.3 → 0.9.1 (pre-1.0 phase per SemVer rule 7). Note: ceiling rule would normally reset PATCH on MINOR bump (target would be 0.9.0); this release intentionally targets 0.9.1 per release plan. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the test fixtures, requirements matrix (RF-96 in `tests/REQUIREMENTS.md`), and the envelope-display-limit test fixture.
-
-## [0.10.8] - 2026-09-05
-
-### Changed
-- Version bump 0.10.5 -> 0.10.8 (pre-1.0 phase per SemVer rule 4). PATCH bump in the 0.10.x series; this release intentionally targets 0.10.8 per the release plan. Refreshes the canonical `polyrepl=` key surfaced by `[ENV]` (RF-96) and propagates the new version through the test fixtures (RF-96 in `tests/REQUIREMENTS.md`) and the envelope-display-limit test fixture (`tests/unit/envelope-display-limit.test.ts`).
-
-
-### Fixed (PATCH)
-
-- **RF-202 — `[INPUT]` fence language follows the active backend**: Python turns now render a ```` ```python ```` fence (previously hardcoded ```` ```lua ```` — the envelope lied about the backend, which users read as "polyrepl invokes the Lua REPL even with `/polyrepl lua off`"; routing itself was already correct since RF-184).
-- **RF-203 — Python helpers as an attribute namespace from the FIRST turn**: `framework.py` gains a `HelpersNamespace` Facade exposing every eagerly-loaded pack as an attribute (`helpers.fs.read_file(...)`, `helpers.sh.run(...)`, …) plus discovery (`helpers.list()`, `helpers.help('<pack>.<fn>')`, `helpers.search('<kw>')`, `helpers.catalog()`). The kernel preamble now binds `helpers` to this namespace instead of the bare registry module (previously `helpers.fs.*` died with `AttributeError: module 'framework' has no attribute 'fs'` on the very first call).
-- **RF-204 — language-aware sub-LLM prompts**: the reflection analyst and the context narrator (specific + general-merge) prompts now say "Python REPL" on Python turns instead of the hardcoded "Lua REPL"; `buildGeneralPrompt` gained a `language` parameter threaded by `generateContext`.
-- **RF-906 — bare `/polyrepl` is a pure read-only menu (orthogonal builtin/extension toggles preserved)**: removed the legacy RF-130 side-effect that silently deactivated builtins + extensions on every bare `/polyrepl` invocation. With `/polyrepl on`, the user can now independently reach AND maintain any combination of the two families — including `[polyrepl]` only (both off). The user-reported complaint "se eu colocar builtin off, extension é ativada e vice-versa" was the bare-command side-effect undoing explicit user choices. The RF-12 invariant (builtins off by default at every agent turn) is enforced by `session_start` + `before_agent_start` hooks in `src/index.ts` — the bare command does not need to duplicate that responsibility. New exhaustive orthogonal-toggle matrix battery in `tests/unit/polyrepl-orthogonal-toggle.test.ts` (27 cases covering RF-901..RF-912: both-off stable, order-independent, before_agent_start invariance, lockout preservation, idempotency, reverse toggles, master on/off interaction, locale-agnostic). 3 legacy tests updated under Restriction 15 exception (e) — see `AGENT_STATE.tests_modified` for the verbatim user evidence justifying the change.
-
 
 ## [0.8.3] - 2026-09-01
 
@@ -232,9 +260,6 @@
 
 ### Changed (PATCH → 0.7.2)
 - Pre-1.0 phase: 0.7.2 is a transitive PATCH release on the 0.7.0 line that introduced the canonical `polyrepl=` env key (RF-96) and per-turn dispose (RF-DISPOSE). No public-API breaking change.
-
-## [0.7.0] - 2026-08-30
-
 
 ## [0.7.0] - 2026-08-30
 
@@ -317,71 +342,7 @@
 - Integration: `pyrepl` 5/5 (real Jupyter kernel); pre-existing `luarepl` integration suite untouched.
 - TypeScript: `bunx tsc --noEmit` 0 errors / 0 warnings.
 
-## [0.4.1] — 2026-08-27
-
-### Fixed
-- **TUI whole-frame collapse (RF-59)**: ctrl+o left the luarepl result frame tall
-  (per-section truncation kept all six envelope sections). `buildCollapsedPreview` now
-  emits a compact few-line summary (env, state keys, INPUT/OUTPUT line counts, DUMP
-  status, expand hint) so the entire frame collapses like every other pi tool. Expanded
-  view and [INPUT] Lua syntax highlighting are unchanged; the full envelope still ships
-  to the model context.
-
-## [0.3.0] — 2026-08-26
-
-### Added (MINOR)
-- **RLM sub-LLM core (S0/M1)**: `llm_query`/`llm_query_batched` via the host's public `ctx.modelRegistry` facade — zero `pi-ai` import; injectable `FakeBackend` (RNF-14).
-  - Depth cap enforced before the network call (RF-15/RNF-10, `RLM_DEPTH_EXCEEDED`); per-turn budget on subcalls/tokens with reset (RF-16/RNF-17, `BUDGET_EXCEEDED`).
-  - Journal `sub_llm_start/end/error` with subcall_id/duration/tokens (RF-26); deterministic secrets redactor for `sk-*`/`Bearer`, default-on (RNF-12); registry failure propagates typed without killing the session (RNF-16/S0).
-- **M2**: programmatic chunking (`src/rlm/chunking.ts`) + JIT snippet compilation (`src/rlm/jit.ts`).
-- **M3**: local memory-store (`src/rlm/memory-store.ts`).
-- **M4**: real window telemetry with slope/ETA (RF-27); markdown notes with frontmatter (RF-21); transactional era compaction — ratio ≥10x, failure preserves the working set (RF-20/RNF-18).
-- **M7**: reflexion lite — convergence, max_iters, per-iteration journal (RF-22).
-- **M8**: resilience — circuit breaker CLOSED/OPEN/HALF_OPEN + clamped p50×1.5 adaptive timeout (RF-23/RF-24).
-- **M9**: progress throttle >2s (~1 ev/s, payload intact) (RF-25).
-- **M12**: OOLONG-lite benchmark (`bench/oolong-lite.bench.ts`).
-- Command `/luarepl extensions activate|deactivate` (RF-28/RF-29/RF-30): toggle tools from OTHER extensions/MCPs with anti-lockout (the `luarepl` tool is protected), idempotent and stateless (derived from getAllTools/getActiveTools).
-
-### Fixed
-- `LUAREPL_VERSION` aligned with the manifest: the `[ENV]` envelope reported `0.1.0` while `package.json` was at `0.2.0` — both now at `0.3.0`.
-
-### Infra
-- Suite expanded to ~132 tests (unit + integration + e2e), traceable to RF-01..RF-30 / RNF-01..RNF-18 in `tests/REQUIREMENTS.md`.
-- Planning docs: `docs/IMPROVEMENTS_REPORT.md`, `docs/IMPROVEMENTS_PLAN.md`, `docs/PENDENCIES.md`.
-- Pre-1.0 phase (SemVer rule 7): the public API is not yet declared stable; future breaking changes bump MINOR until 1.0.0.
-
-## [0.2.0] — 2026-08-26
-
-### Added (MINOR)
-- Tool `luarepl`: the agent's exclusive action execution environment — persistent Lua REPL with context-as-variable (RLM), print-gating, and active memory.
-  - `AGENT_STATE` persists across turns with Memento snapshot/restore (`.agent/snapshots/`).
-  - Custom sentinel-nonce protocol; hex-encoded returns; input echo discarded.
-  - 50KB / 2000-line truncation with the complete file at `.agent/last-full-output.log`.
-  - Append-only episodic journal (`.agent/events.log`) + auditable envelope `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]`.
-  - Configurable SIGKILL timeout (`timeout_ms`, default 60s); automatic re-spawn with restore.
-- Automatic resolution to the latest stable Lua interpreter (lua5.5→…→lua); override via `LUAREPL_LUA`.
-- Cooperative cancellation via `AbortSignal` (RF-09/RNF-05): interrupted turn finishes in <1s; pre-aborted signal fails without spawning.
-- E2E layer via real SDK (`createAgentSession`): luarepl activates with built-ins disabled (`noTools:"builtin"`).
-- TDD suite: 54 tests (unit + integration + e2e), traceable to RF-01..09 / RNF-01..06 in `tests/REQUIREMENTS.md`.
-- v8 coverage: global 94%, `src/tools/**` 94.2% (target ≥90%), `src/repl/**` ~95%.
-- MIT license (LICENSE).
-- COMMAND `/luarepl builtin activate|deactivate` (RF-10/RF-11): toggles pi's built-in tools — distinct from the `luarepl` TOOL. Idempotent, no closure state.
-- RF-12: built-ins DISABLED BY DEFAULT — applied at session_start + per-turn guard (usage invariant).
-
-### Changed
-- **Runtime**: **pure** Lua interpreter in `-i` mode — rep.lua/luarepl (luarocks) removed as a runtime dependency (user decision, 2026-08-26).
-- AGENTS.md rev 1.2.0 reflecting the new runtime and corresponding troubleshooting.
-
-### Infra
-- **M0** milestone reached: tool registered in pi (v0.84.3) + real smoke green (`SMOKE-DONE 42`); the BOOTSTRAP exception expired.
-- Repo versioned via colocated jj (git is user-exclusive).
-
-## [0.1.0] — 2026-08-26
-
-- Initial version declared in the manifest (greenfield; no extension code yet).
-
-
-## [0.5.0] — 2026-08-28
+## [0.5.0] - 2026-08-28
 
 ### Added (MINOR)
 - **Python REPL backend (M3b, RF-79..RF-86, RF-92)**: live `ipykernel` integration
@@ -429,7 +390,7 @@
 - Unit suite: 244 / 244 green.
 - TypeScript: `bunx tsc --noEmit` 0 errors / 0 warnings.
 
-## 0.5.0 — Jupyter Python REPL core (M3b)
+### Commit log - Jupyter Python REPL core (M3b)
 
 - feat(env): envelope [ENV] now branches on Lua/Python kernel — Lua turns carry { lua, rep, luarepl }; Python/Jupyter turns carry { lang:"python", py, ipykernel, jc, zmq, rep, luarepl }.
 - feat(repl): kill() awaits child 'exit' (3s timeout) with killGroup fallback; ensureAlive() awaits terminating before respawn; process.on('exit') + SIGINT handlers SIGKILL every tracked group pid — no more orphan Python children after a session ends.
@@ -438,3 +399,65 @@
 - docs: README + CHANGELOG updated for 0.5.0 (this release).
 - chore: tests/integration/pyrepl.test.ts — 8/10 green on real ipykernel 7.3.0 (RF-80/84/82-state/85-runtime/RNF-25/RF-92). Known slow-path issues tracked for follow-ups: RF-82 cold-boot timeout, RF-85 syntax iopub quirk, RF-86 respawn race.
 
+## [0.4.1] - 2026-08-27
+
+### Fixed
+- **TUI whole-frame collapse (RF-59)**: ctrl+o left the luarepl result frame tall
+  (per-section truncation kept all six envelope sections). `buildCollapsedPreview` now
+  emits a compact few-line summary (env, state keys, INPUT/OUTPUT line counts, DUMP
+  status, expand hint) so the entire frame collapses like every other pi tool. Expanded
+  view and [INPUT] Lua syntax highlighting are unchanged; the full envelope still ships
+  to the model context.
+
+## [0.3.0] - 2026-08-26
+
+### Added (MINOR)
+- **RLM sub-LLM core (S0/M1)**: `llm_query`/`llm_query_batched` via the host's public `ctx.modelRegistry` facade — zero `pi-ai` import; injectable `FakeBackend` (RNF-14).
+  - Depth cap enforced before the network call (RF-15/RNF-10, `RLM_DEPTH_EXCEEDED`); per-turn budget on subcalls/tokens with reset (RF-16/RNF-17, `BUDGET_EXCEEDED`).
+  - Journal `sub_llm_start/end/error` with subcall_id/duration/tokens (RF-26); deterministic secrets redactor for `sk-*`/`Bearer`, default-on (RNF-12); registry failure propagates typed without killing the session (RNF-16/S0).
+- **M2**: programmatic chunking (`src/rlm/chunking.ts`) + JIT snippet compilation (`src/rlm/jit.ts`).
+- **M3**: local memory-store (`src/rlm/memory-store.ts`).
+- **M4**: real window telemetry with slope/ETA (RF-27); markdown notes with frontmatter (RF-21); transactional era compaction — ratio ≥10x, failure preserves the working set (RF-20/RNF-18).
+- **M7**: reflexion lite — convergence, max_iters, per-iteration journal (RF-22).
+- **M8**: resilience — circuit breaker CLOSED/OPEN/HALF_OPEN + clamped p50×1.5 adaptive timeout (RF-23/RF-24).
+- **M9**: progress throttle >2s (~1 ev/s, payload intact) (RF-25).
+- **M12**: OOLONG-lite benchmark (`bench/oolong-lite.bench.ts`).
+- Command `/luarepl extensions activate|deactivate` (RF-28/RF-29/RF-30): toggle tools from OTHER extensions/MCPs with anti-lockout (the `luarepl` tool is protected), idempotent and stateless (derived from getAllTools/getActiveTools).
+
+### Fixed
+- `LUAREPL_VERSION` aligned with the manifest: the `[ENV]` envelope reported `0.1.0` while `package.json` was at `0.2.0` — both now at `0.3.0`.
+
+### Infra
+- Suite expanded to ~132 tests (unit + integration + e2e), traceable to RF-01..RF-30 / RNF-01..RNF-18 in `tests/REQUIREMENTS.md`.
+- Planning docs: `docs/IMPROVEMENTS_REPORT.md`, `docs/IMPROVEMENTS_PLAN.md`, `docs/PENDENCIES.md`.
+- Pre-1.0 phase (SemVer rule 7): the public API is not yet declared stable; future breaking changes bump MINOR until 1.0.0.
+
+## [0.2.0] - 2026-08-26
+
+### Added (MINOR)
+- Tool `luarepl`: the agent's exclusive action execution environment — persistent Lua REPL with context-as-variable (RLM), print-gating, and active memory.
+  - `AGENT_STATE` persists across turns with Memento snapshot/restore (`.agent/snapshots/`).
+  - Custom sentinel-nonce protocol; hex-encoded returns; input echo discarded.
+  - 50KB / 2000-line truncation with the complete file at `.agent/last-full-output.log`.
+  - Append-only episodic journal (`.agent/events.log`) + auditable envelope `[ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]`.
+  - Configurable SIGKILL timeout (`timeout_ms`, default 60s); automatic re-spawn with restore.
+- Automatic resolution to the latest stable Lua interpreter (lua5.5→…→lua); override via `LUAREPL_LUA`.
+- Cooperative cancellation via `AbortSignal` (RF-09/RNF-05): interrupted turn finishes in <1s; pre-aborted signal fails without spawning.
+- E2E layer via real SDK (`createAgentSession`): luarepl activates with built-ins disabled (`noTools:"builtin"`).
+- TDD suite: 54 tests (unit + integration + e2e), traceable to RF-01..09 / RNF-01..06 in `tests/REQUIREMENTS.md`.
+- v8 coverage: global 94%, `src/tools/**` 94.2% (target ≥90%), `src/repl/**` ~95%.
+- MIT license (LICENSE).
+- COMMAND `/luarepl builtin activate|deactivate` (RF-10/RF-11): toggles pi's built-in tools — distinct from the `luarepl` TOOL. Idempotent, no closure state.
+- RF-12: built-ins DISABLED BY DEFAULT — applied at session_start + per-turn guard (usage invariant).
+
+### Changed
+- **Runtime**: **pure** Lua interpreter in `-i` mode — rep.lua/luarepl (luarocks) removed as a runtime dependency (user decision, 2026-08-26).
+- AGENTS.md rev 1.2.0 reflecting the new runtime and corresponding troubleshooting.
+
+### Infra
+- **M0** milestone reached: tool registered in pi (v0.84.3) + real smoke green (`SMOKE-DONE 42`); the BOOTSTRAP exception expired.
+- Repo versioned via colocated jj (git is user-exclusive).
+
+## [0.1.0] - 2026-08-26
+
+- Initial version declared in the manifest (greenfield; no extension code yet).

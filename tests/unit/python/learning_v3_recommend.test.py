@@ -45,11 +45,11 @@ class TestRecommend(unittest.TestCase):
         self.assertEqual(rc.resolve_min_samples(1), 5)
         self.assertEqual(rc.resolve_min_samples(9999), 500)
 
-    def test_RF_2007_top_k_is_clamped_to_1_10(self):
+    def test_RF_2007_top_k_is_clamped_to_1_7(self):
         self.assertEqual(rc.resolve_top_k(None), 3)
         self.assertEqual(rc.resolve_top_k(5), 5)
         self.assertEqual(rc.resolve_top_k(0), 1)
-        self.assertEqual(rc.resolve_top_k(99), 10)
+        self.assertEqual(rc.resolve_top_k(99), 7)
 
     def test_RF_2006_RF_2007_above_floor_classifies_and_returns_top_k_ranked(self):
         seed_world(self.root, n_pairs=25)

@@ -180,9 +180,9 @@ describe("parseLearningToggle knobs (RF-2005/RF-2007)", () => {
 });
 
 describe("learner knob clamping (RF-2005/RF-2007)", () => {
-  it("RF-2007: top-K clamps to [1, 10] and defaults to 3 when unparsable", () => {
+  it("RF-2007/RF-2024: top-K clamps to [1, 7] and defaults to 3 when unparsable", () => {
     expect(clampTopK(0)).toBe(1);
-    expect(clampTopK(99)).toBe(10);
+    expect(clampTopK(99)).toBe(7);
     expect(clampTopK(4)).toBe(4);
     expect(clampTopK("abc")).toBe(TOP_K_DEFAULT);
     expect(clampTopK(undefined)).toBe(TOP_K_DEFAULT);
@@ -210,10 +210,10 @@ describe("learner knob persistence (RF-2005/RF-2007/RF-634)", () => {
   });
 
   it("RF-2007: persist + recall round-trips and clamps on write", () => {
-    expect(rememberLearningKnob(TOP_K_KEY, 8, root)).toBe(8);
-    expect(recallLearningTopK(root)).toBe(8);
-    expect(rememberLearningKnob(TOP_K_KEY, 99, root)).toBe(10);
-    expect(recallLearningTopK(root)).toBe(10);
+    expect(rememberLearningKnob(TOP_K_KEY, 6, root)).toBe(6);
+    expect(recallLearningTopK(root)).toBe(6);
+    expect(rememberLearningKnob(TOP_K_KEY, 99, root)).toBe(7);
+    expect(recallLearningTopK(root)).toBe(7);
   });
 
   it("RF-634: writing a knob preserves the learner flag, the language hint and the other knob", () => {

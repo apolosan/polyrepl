@@ -45,6 +45,7 @@ import {
 } from "../repl/context.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
+import { createJevPythonChannel } from "../repl/jev_python_channel.js";
 import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -153,7 +154,21 @@ export const jsreplTool = {
     try {
       const session = await getSession(projectRoot);
       const startedAt = Date.now();
-      const result = await session.execute(paramsObj.code, { timeoutMs, signal });
+      // M1 / RF-13 + RF-JSH-17: route the turn through the host-call bridge when RLM is
+      // available so JS code can await llm_query/rlm_query mid-turn (Lua/Python parity).
+      const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
+      const result = rlm
+        ? await session.execWithHostCalls(
+            paramsObj.code,
+            async (req) => {
+              if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
+                throw new Error(`Unknown HOST_CALL: ${req.kind}`);
+              }
+              return rlm.llmQuery(req.prompt, { signal });
+            },
+            { timeoutMs, signal },
+          )
+        : await session.execute(paramsObj.code, { timeoutMs, signal });
       const durationMs = Date.now() - startedAt;
 
       // RF-67: one-shot [HELPERS] gate — first jsrepl turn of the process only.
@@ -165,7 +180,6 @@ export const jsreplTool = {
 
       // Mirrors the pyrepl wiring. Returns null when the gate is closed (graceful
       // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
-      const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
       const llmQueryForTurn = rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined;
 
       const learningActive = recallLearningActive(projectRoot);
@@ -281,33 +295,12 @@ export const jsreplTool = {
         llmQueryForTurn,
         "js",
         recallLocale(),
-        {
-          // B.3.1: real JSREPL bridge — session.execute() routes JS code to the
-          // node child process. The Jev gate/escalate hooks activate.
-          execute: async (code: string, timeout?: number): Promise<unknown> => {
-            try {
-              const res = await session.execute(code, { timeoutMs: timeout ?? 30_000 });
-              return (res && typeof (res as { output?: unknown }).output === "string")
-                ? (res as { output: string }).output.trim()
-                : "";
-            } catch (e) {
-              return JSON.stringify({ error: String(e) });
-            }
-          },
-        },
+        // RF-typesafeai-any-repl: the Jev gate/escalate/score snippets are PYTHON. The node
+        // session evaluated them as JavaScript and every turn degraded to
+        // "(Jev unavailable: empty_output)"; the dedicated Python channel fixes the parity.
+        createJevPythonChannel(),
         // RF-typesafeai-toggle-reflect: [reinforcement] sourced from Jev when on.
-        createJevScoreProvider({
-          execute: async (code: string, timeout?: number): Promise<unknown> => {
-            try {
-              const res = await session.execute(code, { timeoutMs: timeout ?? 30_000 });
-              return (res && typeof (res as { output?: unknown }).output === "string")
-                ? (res as { output: string }).output.trim()
-                : "";
-            } catch (e) {
-              return JSON.stringify({ error: String(e) });
-            }
-          },
-        }),
+        createJevScoreProvider(createJevPythonChannel()),
       ));
 
       const envelope = buildEnvelope({

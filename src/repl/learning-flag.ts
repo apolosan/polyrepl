@@ -123,7 +123,7 @@ export const MIN_SAMPLES_KEY = "__polyrepl_learning_min_samples__";
 export const BODIES_ENABLED_KEY = "__polyrepl_bodies_enabled__";
 export const TOP_K_DEFAULT = 3;
 export const TOP_K_MIN = 1;
-export const TOP_K_MAX = 10;
+export const TOP_K_MAX = 7;
 export const MIN_SAMPLES_DEFAULT = 20;
 export const MIN_SAMPLES_MIN = 5;
 export const MIN_SAMPLES_MAX = 500;
@@ -135,7 +135,7 @@ function clampInt(value: unknown, lo: number, hi: number, fallback: number): num
   return Math.max(lo, Math.min(hi, Math.trunc(n)));
 }
 
-/** Clamp a raw top-K to [1, 10]; unparsable input falls back to the default (RF-2007). */
+/** Clamp a raw top-K to [1, 7]; unparsable input falls back to the default (RF-2007). */
 export function clampTopK(value: unknown): number {
   return clampInt(value, TOP_K_MIN, TOP_K_MAX, TOP_K_DEFAULT);
 }

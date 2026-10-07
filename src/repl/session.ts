@@ -700,12 +700,20 @@ function pythonEnv(): NodeJS.ProcessEnv {
  *  Lua branch: byte-identical to the pre-i18n text (regression guard). */
 export function getHelpersPreamble(language: "lua" | "python" | "js" = "lua", locale?: "en-us" | "pt-br"): string {
   const intro = t(
-    language === "python" ? "helpers.preamble.python.intro" : "helpers.preamble.lua.intro",
+    language === "python"
+      ? "helpers.preamble.python.intro"
+      : language === "js"
+        ? "helpers.preamble.js.intro"
+        : "helpers.preamble.lua.intro",
     undefined,
     locale,
   );
   const mapping = t(
-    language === "python" ? "helpers.preamble.python.mapping" : "helpers.preamble.lua.mapping",
+    language === "python"
+      ? "helpers.preamble.python.mapping"
+      : language === "js"
+        ? "helpers.preamble.js.mapping"
+        : "helpers.preamble.lua.mapping",
     undefined,
     locale,
   );

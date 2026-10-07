@@ -210,7 +210,7 @@ def recommend(project_root: str = None, env_text: str = None, env_latent=None, t
 
 
 def top_k(project_root: str = None) -> int:
-    """Resolved top-K for this project (state file > default 3), clamped to [1, 10]."""
+    """Resolved top-K for this project (state file > default 3), clamped to [1, 7]."""
     from learning import recommend as _rc
     return _rc.resolve_top_k(None, _root(project_root))
 

@@ -27,6 +27,9 @@ export const SITUATION_BODY_MAX = 2000;
 /** RNF-2003: the [RECOMMENDED_ACTIONS] body is bounded (2x the [CONTEXT] cap). */
 export const RECOMMENDED_BODY_MAX = 4000;
 
+/** RNF-2016: per-item narrative floor kept when the body budget has to be shared by k items. */
+export const RECOMMENDED_ITEM_MIN = 160;
+
 export interface V3Status {
   action_universe_size?: number;
   env_universe_size?: number;
@@ -120,30 +123,63 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
   // G3: no preamble; regime flag is preserved for back-compat but ignored in render.
   const framingEnabled = readBodiesEnabledFlag(projectRoot);
   const currentSignal = readCurrentSignal(projectRoot);
-  const rendered: string[] = [];
-  for (const line of lines) {
-    const rank = Number.isFinite(line.rank) ? Number(line.rank) : rendered.length + 1;
+  const notice = t("learning.recommendation.notice");
+  const fallbackNarrative = t("learning.v3.lineNoNarrative");
+  // RF-2024/RF-2025: ONE item per payload line, in payload order. The letter follows the RENDERED
+  // position, never the payload `rank`: deriving it from `rank` produced gaps ("b)", "c)") as soon
+  // as one line was skipped. A line without a narrative renders the catalog fallback instead of
+  // being dropped, so [RECOMMENDED_ACTIONS] always shows as many items as the payload carries.
+  const framed = lines.map((line, index) => {
     const score = Number.isFinite(line.score) ? Number(line.score).toFixed(1) : "0.0";
-    // Step 5 wire: prefer decompressed body_zstd_b64 (lossless), fall back to text.
-    const bodyText = decompressBodyField(line) ?? String(line.text ?? "").trim();
-    if (bodyText === "") continue;
-    // Score leads the item; frequency is intentionally NOT rendered (user: freq is not necessary).
     // RF-2021: the item closes with the similarity factor of the matched neighbour (k-NN cosine /
     // X-Means pass). RNF-2015: a legacy or degraded value is omitted, never rendered as NaN.
     const sim = line.similarity;
     const simText = typeof sim === "number" && Number.isFinite(sim) && sim >= 0 && sim <= 1
       ? sim.toFixed(4)
       : undefined;
-    rendered.push(t("learning.v3.line", {
-      letter: String.fromCharCode(0x61 + (rank - 1)),  // 'a','b','c',...
+    // Step 5 wire: prefer decompressed body_zstd_b64 (lossless), fall back to text.
+    const narrative = decompressBodyField(line) ?? String(line.text ?? "").trim();
+    return {
+      letter: String.fromCharCode(0x61 + index),  // 'a','b','c',... by rendered position
       score,
-      text: bodyText,
-    }) + (simText === undefined ? "" : t("learning.v3.lineSimilarity", { similarity: simText })));
-    rendered.push("");  // blank line between items for visual breathing room
-  }
-  if (rendered.length === 0) return undefined;
-  rendered.push(t("learning.recommendation.notice"));
-  return rendered.join("\n").slice(0, RECOMMENDED_BODY_MAX);
+      narrative: narrative === "" ? fallbackNarrative : narrative,
+      suffix: simText === undefined ? "" : t("learning.v3.lineSimilarity", { similarity: simText }),
+    };
+  });
+  const renderItems = (cap?: number): string[] => {
+    const out: string[] = [];
+    for (const item of framed) {
+      const text = cap === undefined ? item.narrative : clampNarrative(item.narrative, cap);
+      out.push(t("learning.v3.line", { letter: item.letter, score: item.score, text }) + item.suffix);
+      out.push("");  // blank line between items for visual breathing room
+    }
+    return out;
+  };
+  // RNF-2016: every payload line survives the body cap. Whole narratives are kept whenever the
+  // section already fits (no regression for small k); otherwise each narrative gets the same
+  // per-item budget so the LAST item is never the one the cap cuts away.
+  const whole = renderItems();
+  whole.push(notice);
+  const wholeBody = whole.join("\n");
+  if (wholeBody.length <= RECOMMENDED_BODY_MAX) return wholeBody;
+  const overhead = framed.reduce(
+    (sum, item) => sum + t("learning.v3.line", { letter: item.letter, score: item.score, text: "" }).length
+      + item.suffix.length + 2, 0);
+  const perItem = Math.max(RECOMMENDED_ITEM_MIN,
+    Math.floor((RECOMMENDED_BODY_MAX - notice.length - overhead - 1) / framed.length));
+  const fitted = renderItems(perItem);
+  fitted.push(notice);
+  return fitted.join("\n").slice(0, RECOMMENDED_BODY_MAX);
+}
+
+/**
+ * RNF-2016: hard clamp for a single narrative inside the [RECOMMENDED_ACTIONS] body budget.
+ * Truncation is marked with an ellipsis so the agent can tell a clamped narrative from a short one.
+ */
+export function clampNarrative(text: string, cap: number): string {
+  if (cap <= 0) return "";
+  if (text.length <= cap) return text;
+  return text.slice(0, Math.max(1, cap - 1)) + "\u2026";
 }
 
 // ---- T-rec-04 / T-zstd-01: zstd decompression helpers ----------------------------

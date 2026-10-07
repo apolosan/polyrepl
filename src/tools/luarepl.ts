@@ -19,6 +19,7 @@ import { Type } from "typebox";
 import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
+import { createJevPythonChannel } from "../repl/jev_python_channel.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { recallLocale } from "../i18n/index.js";
 import {
@@ -283,19 +284,12 @@ export const luareplTool = {
       // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: when
       // POLYREPL_JEV_FANOUT and POLYREPL_JEV_RERANK are unset, applyJevDispatchOptions
       // returns {} and the dispatch path is byte-identical to the pre-wire behavior.
-      // NOTE: the kernel stub here is a placeholder — the real PYREPL bridge is not
-      // currently exposed to the Lua REPL path. When the flag flips on, the inner
-      // jev_pre_router / jev_rerank modules' own guards short-circuit cleanly (RNF-32).
+      // RF-typesafeai-any-repl: the Jev hooks (F.1/F.2/B.3/B.5/F.3) run PYTHON snippets, so the
+      // Lua session cannot host them — they used to stay dormant here and every gate reported
+      // "(Jev unavailable: no_kernel)". The dedicated Python channel now serves every REPL.
       const dispatchOptions = applyJevDispatchOptions(
         { signal },
-        { kernel: { execute: async (_code: string) => {
-        // B.3.1 limitation: luarepl.ts is in Lua session mode. session.execute()
-        // routes through the active Lua child process — no Python child is spawned
-        // in this mode. Jev hooks (F.1/F.2/B.3/B.5/F.3) require PYTHON execution
-        // and therefore stay dormant for Lua turns. They activate ONLY when
-        // pyrepl.ts is the active tool (Python session). Tracked in TYPESAFE_WIRING.md.
-        return JSON.stringify({ noul: 0, reason: "lua-mode-no-python-kernel" });
-      } } },
+        { kernel: createJevPythonChannel() },
       );
       const dispatch = await dispatchSubtasks(
         subtasksState.subtasks,
@@ -367,8 +361,10 @@ export const luareplTool = {
         // overrides the sub-LLM's [reinforcement] line when /polyrepl typesafeai
         // is on. We load the credential from disk first so process.env.TYPESAFE_API_KEY
         // is visible to the Jev Python helper before the kernel call.
-        undefined /* no PYREPL kernel in Lua mode */,
-        createJevScoreProvider(undefined), // graceful fallback (returns no_kernel if invoked)
+        // RF-typesafeai-any-repl: the gate/escalate kernel and the score provider both run on
+        // the dedicated Python channel, so a Lua turn gets the same Jev behaviour as PYREPL.
+        createJevPythonChannel(),
+        createJevScoreProvider(createJevPythonChannel()),
       )),
 
     });

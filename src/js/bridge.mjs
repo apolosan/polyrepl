@@ -69,21 +69,48 @@ function bootHandshake() {
   emit(randomNonce(), SENTINEL_OK, payload);
 }
 
-function captureConsole(fn) {
+/** RF-JSH-05 / RNF-JSH-01: patches console.* AND process.stdout.write while
+ *  \`fn\` runs — including anything it awaits — so output emitted AFTER an await
+ *  still lands in the turn payload instead of leaking onto the wire as a bare
+ *  line. Protocol frames (lines starting with "<<") pass straight through: the
+ *  host RET/snapshot snippets write them and the host parses them by line. */
+const PROTOCOL_PREFIX = "<<";
+async function runCaptured(fn) {
   const chunks = [];
-  const origLog = console.log, origWarn = console.warn, origErr = console.error, origInfo = console.info;
-  const proxy = () => (...args) => {
-    try { chunks.push(args.map((v) => typeof v === "string" ? v : JSON.stringify(v)).join(" ")); }
-    catch { chunks.push("[unserializable]"); }
+  const orig = { log: console.log, warn: console.warn, error: console.error, info: console.info };
+  const origOut = process.stdout.write.bind(process.stdout);
+  const push = (text) => {
+    for (const line of String(text).split("\n")) if (line !== "") chunks.push(line);
   };
-  console.log = proxy(); console.warn = proxy(); console.error = proxy(); console.info = proxy();
+  const fmt = (args) => {
+    try { return args.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(" "); }
+    catch { return "[unserializable]"; }
+  };
+  const proxy = (...args) => { push(fmt(args)); };
+  console.log = proxy;
+  console.info = proxy;
+  console.warn = proxy;
+  console.error = proxy;
+  process.stdout.write = function (chunk, enc, cb) {
+    const text = typeof chunk === "string" ? chunk
+      : Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+    if (text.startsWith(PROTOCOL_PREFIX)) return origOut(chunk, enc, cb);
+    push(text.replace(/\n+$/, ""));
+    if (typeof enc === "function") enc();
+    else if (typeof cb === "function") cb();
+    return true;
+  };
   try {
-    const ret = fn();
-    return { kind: "ok", ret, captured: chunks };
+    const value = await fn();
+    return { kind: "ok", value, captured: chunks };
   } catch (e) {
     return { kind: "err", error: e, captured: chunks };
   } finally {
-    console.log = origLog; console.warn = origWarn; console.error = origErr; console.info = origInfo;
+    console.log = orig.log;
+    console.info = orig.info;
+    console.warn = orig.warn;
+    console.error = orig.error;
+    process.stdout.write = origOut;
   }
 }
 
@@ -162,6 +189,8 @@ const LABELED_STATEMENT = /^[A-Za-z_$][A-Za-z0-9_$]*\s*:/;
 const SLASH = String.fromCharCode(47);
 const STAR = String.fromCharCode(42);
 const SEMI = String.fromCharCode(59);
+const COMMA = String.fromCharCode(44);
+const PERIOD = String.fromCharCode(46);
 const OPAREN = String.fromCharCode(40);
 const CPAREN = String.fromCharCode(41);
 const OBRACK = String.fromCharCode(91);
@@ -210,7 +239,17 @@ function findLastTopLevelBoundary(code) {
     if (c === CCURLY) {
       const wasBlock = stack.pop() === true;
       depth -= 1;
-      if (wasBlock) boundary = i + 1;
+      // RF-JSH-01: a block-closing brace only ends a TOP-LEVEL statement when it
+      // is not followed by an expression continuation. Without this guard a value
+      // like `JSON.stringify(x.map(function(h){return h.name}))` was split at the
+      // function-expression brace and `return }))` was emitted (SyntaxError).
+      if (wasBlock) {
+        let k = i + 1;
+        while (k < code.length && SPACE_CHAR.test(code[k])) k += 1;
+        const nextCh = k < code.length ? code[k] : "";
+        const continuesExpression = nextCh === CPAREN || nextCh === CBRACK || nextCh === COMMA || nextCh === PERIOD || nextCh === OPAREN;
+        if (!continuesExpression) boundary = i + 1;
+      }
       continue;
     }
     if (c === OPAREN || c === OBRACK) { depth += 1; continue; }
@@ -364,27 +403,46 @@ async function executeTurn(code) {
   // (or before any setup turn) still sees defined objects instead of undefined.
   globalThis.AGENT_STATE = globalThis.AGENT_STATE || {};
   globalThis.helpers = globalThis.helpers || {};
-  const r = captureConsole(() => fn(globalThis.AGENT_STATE, globalThis.helpers));
-  if (r.kind === "err") return r;
-  try {
-    const value = await r.ret;
-    return { kind: "ok", value, captured: r.captured };
-  } catch (e) {
-    return { kind: "err", error: e, captured: r.captured };
-  }
+  // RNF-JSH-01: the capture window stays open across awaits (see runCaptured).
+  return runCaptured(() => fn(globalThis.AGENT_STATE, globalThis.helpers));
 }
 
-function readLine(cb) {
-  let buf = "";
-  const onData = (chunk) => {
-    buf += chunk.toString("utf8");
-    const idx = buf.indexOf("\n");
-    if (idx >= 0) {
-      process.stdin.removeListener("data", onData);
-      cb(buf.slice(0, idx));
+/** RF-JSH-17: single persistent stdin reader. Lines are either turns (queued for
+ *  turnLoop) or the host's answer to a pending call (llm_query/rlm_query). */
+const pendingLines = [];
+let lineWaiter = null;
+let stdinBuffer = "";
+
+function nextLine() {
+  if (pendingLines.length > 0) return Promise.resolve(pendingLines.shift());
+  return new Promise(function (resolve) { lineWaiter = resolve; });
+}
+
+function deliverLine(line) {
+  const frame = /^<<JSREPL:([0-9a-f]+):(OK|ERR|REQ):([0-9a-f]*)>>$/.exec(line.trim());
+  if (frame && frame[2] !== "REQ" && pendingHostCalls.length > 0) {
+    const pending = pendingHostCalls.shift();
+    const payload = Buffer.from(frame[3] || "", "hex").toString("utf8");
+    if (frame[2] === "OK") pending.settle(null, payload);
+    else pending.settle(new Error(payload || "host call failed"), null);
+    return;
+  }
+  if (lineWaiter) { const w = lineWaiter; lineWaiter = null; w(line); return; }
+  pendingLines.push(line);
+}
+
+function startStdinReader() {
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", function (chunk) {
+    stdinBuffer += chunk;
+    let idx = stdinBuffer.indexOf(String.fromCharCode(10));
+    while (idx >= 0) {
+      const line = stdinBuffer.slice(0, idx);
+      stdinBuffer = stdinBuffer.slice(idx + 1);
+      deliverLine(line);
+      idx = stdinBuffer.indexOf(String.fromCharCode(10));
     }
-  };
-  process.stdin.on("data", onData);
+  });
 }
 
 function parseTurnLine(line) {
@@ -395,7 +453,7 @@ function parseTurnLine(line) {
 
 async function turnLoop() {
   while (true) {
-    const line = await new Promise((resolve) => readLine(resolve));
+    const line = await nextLine();
     const turn = parseTurnLine(line);
     if (!turn) {
       emit("00000000", SENTINEL_ERR, "Bridge: malformed: " + line.slice(0, 80));
@@ -417,8 +475,40 @@ async function turnLoop() {
   }
 }
 
+/** RF-JSH-17: mid-turn host calls. Mirrors the Lua coroutine yield and the Python
+ *  kernel bridge: emit a REQ frame and keep the turn pending until the host
+ *  answers with a resume frame (OK = text, ERR = failure). */
+const HOST_CALL_TIMEOUT_MS = 180000;
+const pendingHostCalls = [];
+
+function hostCall(kind, prompt, opts) {
+  const timeoutMs = opts && typeof opts.timeout_ms === "number" ? opts.timeout_ms : HOST_CALL_TIMEOUT_MS;
+  return new Promise(function (resolve, reject) {
+    const entry = { nonce: randomNonce(), timer: null, settle: null };
+    entry.settle = function (err, value) {
+      clearTimeout(entry.timer);
+      if (err) reject(err); else resolve(value);
+    };
+    entry.timer = setTimeout(function () {
+      const idx = pendingHostCalls.indexOf(entry);
+      if (idx >= 0) pendingHostCalls.splice(idx, 1);
+      reject(new Error("host call timed out after " + timeoutMs + " ms"));
+    }, timeoutMs);
+    pendingHostCalls.push(entry);
+    emit(entry.nonce, "REQ", kind + String.fromCharCode(1) + String(prompt === undefined || prompt === null ? "" : prompt));
+  });
+}
+
+globalThis.llm_query = function (prompt, opts) { return hostCall("llm_query", prompt, opts); };
+globalThis.rlm_query = function (query, ctx, opts) {
+  const body = String(query) + String.fromCharCode(10, 10) + "<context>" + String.fromCharCode(10) +
+    String(ctx === undefined || ctx === null ? "" : ctx) + String.fromCharCode(10) + "</context>";
+  return hostCall("llm_query", body, opts);
+};
+
 loadHelpers();
 bootHandshake();
+startStdinReader();
 turnLoop().catch((e) => {
   emit("00000000", SENTINEL_ERR, "Bridge fatal: " + (e && e.message ? e.message : String(e)));
   process.exit(1);

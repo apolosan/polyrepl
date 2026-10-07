@@ -22,7 +22,7 @@ from .store import Store
 MIN_SAMPLES_DEFAULT = 20
 MIN_SAMPLES_MIN, MIN_SAMPLES_MAX = 5, 500
 TOP_K_DEFAULT = 3
-TOP_K_MIN, TOP_K_MAX = 1, 10
+TOP_K_MIN, TOP_K_MAX = 1, 7
 RECOMMENDATION_TEXT_CAP = 400
 STATUS_FILE = "v3_status.json"
 STATE_FILE = os.path.join(".agent", "polyrepl-state.json")
@@ -50,7 +50,7 @@ def _state_knob(project_root, key):
 
 
 def resolve_top_k(value=None, project_root=None) -> int:
-    """Explicit argument > `.agent/polyrepl-state.json` > default; clamped to [1, 10] (RF-2007)."""
+    """Explicit argument > `.agent/polyrepl-state.json` > default; clamped to [1, 7] (RF-2007/RF-2024)."""
     if value is None:
         value = _state_knob(project_root, STATE_TOP_K)
     return _clamp(value, TOP_K_MIN, TOP_K_MAX, TOP_K_DEFAULT)
@@ -147,9 +147,15 @@ def _intent_select(pairs, action_rows, keep, env_latent, latent_by_env, limit):
             continue
         sim = _cosine(env_latent, latent_by_env.get(env_id))
         action_id = pair.get("action_id")
+        # RF-2025: only a bucket whose action still resolves to a NARRATIVE is recommendable. Such a
+        # pair used to consume a top-K slot and reach the renderer with an empty body, which dropped
+        # the item — [RECOMMENDED_ACTIONS] then showed k-1 items and skipped a letter ("b)", "c)").
+        text = str((action_rows.get(action_id) or {}).get("text") or "")
+        if not text.strip():
+            continue
         key = intent_cache.get(action_id)
         if key is None:
-            key = intent_signature((action_rows.get(action_id) or {}).get("text") or "")
+            key = intent_signature(text)
             intent_cache[action_id] = key
         score = float(pair.get("score", 0.0))
         ts = float(pair.get("ts") or 0.0)

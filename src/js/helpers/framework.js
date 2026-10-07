@@ -15,6 +15,10 @@
     try {
       return fn(args || {});
     } catch (e) {
+      // Packs may mark an error as fatal (see assertion.js): those MUST reach the
+      // caller as a real exception — a test primitive that swallows its own
+      // failure would silently pass.
+      if (e && e.jsreplFatal === true) throw e;
       return [null, String(e && e.message ? e.message : e)];
     }
   }
@@ -86,6 +90,18 @@
     };
     helpers._packs[spec.pack][shortName] = wrapped;
     helpers[spec.pack][shortName] = wrapped;
+  };
+
+  /** Tolerates both call styles for SINGLE-param helpers without touching the
+   *  dispatch rules: helpers.csv.parse(text) and helpers.csv.parse({ text }).
+   *  Packs that opt in declare their one param WITHOUT a type so validate()
+   *  lets the envelope through, then unwrap it here. */
+  helpers.unwrap = function (value, name) {
+    if (value !== null && typeof value === "object" && !Array.isArray(value) &&
+        Object.prototype.hasOwnProperty.call(value, name)) {
+      return value[name];
+    }
+    return value;
   };
 
   helpers.def = function (pack, name, summary, params, fn) {

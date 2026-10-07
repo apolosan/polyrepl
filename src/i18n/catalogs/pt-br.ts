@@ -114,6 +114,9 @@ export const ptBr: Record<string, string> = {
   // Helpers preamble (RF-344)
   "helpers.preamble.python.intro": "Prefira os ajudantes (helpers) à stdlib pura do Python -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",
   "helpers.preamble.python.mapping": "open() -> fs.read_file | subprocess.run -> sh.run | print() -> fs.write_file | json.dumps manual -> json.encode",
+  "helpers.preamble.js.intro": "Prefira os helpers à stdlib pura do Node -- economizam tokens, aplicam guardas e falham cedo. Os helpers do JSREPL já vêm PRÉ-CARREGADOS como `helpers` (também globalThis.helpers): chame helpers.<pack>.<fn>() diretamente; não é preciso importar.",
+  "helpers.preamble.js.mapping": "open() -> fs.read_file | child_process -> sh.run / shell.run | print() -> console.log | JSON.parse/stringify -> json.decode/encode | fetch -> web.get | pandas -> df / duck / arrow",
+  "helpers.preamble.js.note": "Helpers assíncronos devolvem promises -- use await (const res = await helpers.web.get({ url, timeout_ms })). Os packs devolvem um valor cru ou uma tupla [valor, erro] -- desestruture (const [text, err] = helpers.fs.read_file(p)). Helper de parâmetro único aceita as duas formas (helpers.csv.parse(text) e helpers.csv.parse({ text })). Descubra com helpers.catalog(), helpers.list(), helpers.help('pack.fn') e helpers.search('kw'). Helpers de rede e subprocesso aceitam timeout_ms e max_bytes. Chamada ao sub-LLM no meio do turno: await llm_query(prompt) / await rlm_query(query, context).",
   "helpers.preamble.python.importNote": "helpers já está PRÉ-CARREGADO no namespace do kernel como global — use helpers.<pack>.<fn>() diretamente; NÃO precisa importar. `import helpers` também é seguro e equivalente (o pacote expõe a mesma superfície de packs e métodos de descoberta). Packs individuais também são injetados como globais diretos (fs, sh, state, ...) de modo que fs.read_file(...) / state.set(...) puros também funcionam.",
   "helpers.preamble.lua.intro": "Prefira os helpers à stdlib pura do Lua -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",
   "helpers.preamble.lua.mapping": "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | concat manual -> json.encode",
@@ -215,11 +218,11 @@ export const ptBr: Record<string, string> = {
   "context.prompt.specific.languageDirective": "Português brasileiro simples e acessível, voltado ao usuário; sem blocos de código, sem jargão técnico.",
   "context.prompt.merge.languageDirective": "Português brasileiro simples e acessível, voltado ao usuário; sem blocos de código.",
   "menu.cmd.learning.knobs": "top-k <N> | min-samples <N> | mode knn|xmeans",
-  "menu.cmd.learning.knobs.detail": "Parametriza o aprendizado: quantas recomendacoes [ACOES_RECOMENDADAS] exibe (top-k, limitado a [1, 10]) e o piso de pares que as ativa (min-samples, limitado a [5, 500]). Ambos persistem em .agent/polyrepl-state.json.",
+  "menu.cmd.learning.knobs.detail": "Parametriza o aprendizado: quantas recomendacoes [ACOES_RECOMENDADAS] exibe (top-k, limitado a [1, 7]) e o piso de pares que as ativa (min-samples, limitado a [5, 500]). Ambos persistem em .agent/polyrepl-state.json.",
   "menu.status.learningTopK": "Top-K do aprendizado",
   "menu.status.learningMinSamples": "Piso de min-samples do aprendizado",
-  "learning.topK.set": "polyrepl learning: top-k definido como {n} (limitado a [1, 10]).",
-  "learning.topK.invalid": "polyrepl learning: top-k deve ser um inteiro em [1, 10]; recebido '{raw}'.",
+  "learning.topK.set": "polyrepl learning: top-k definido como {n} (limitado a [1, 7]).",
+  "learning.topK.invalid": "polyrepl learning: top-k deve ser um inteiro em [1, 7]; recebido '{raw}'.",
   "learning.minSamples.set": "polyrepl learning: min-samples definido como {n} (limitado a [5, 500]).",
   "learning.minSamples.invalid": "polyrepl learning: min-samples deve ser um inteiro em [5, 500]; recebido '{raw}'.",
   "learning.mode.set": "polyrepl learning: modo definido como {mode} (xmeans = padrao com clustering, knn = k-NN por cosseno sem clustering).",
@@ -232,6 +235,9 @@ export const ptBr: Record<string, string> = {
   "learning.v3.degraded": "degradado: {reason}",
   "learning.v3.line": "{letter}) Score {score} -> {text}",
   "learning.v3.lineSimilarity": " -- Similaridade: {similarity}",
+  // RF-2025: exibido quando uma linha do payload nao carrega narrativa alguma (read model
+  // legado ou degradado). O item continua visivel para a secao nunca mostrar menos que k itens.
+  "learning.v3.lineNoNarrative": "(nenhuma narrativa registrada para esta acao)",
   "learning.recommendation.notice": "\"[aviso] Os itens acima sao RECOMENDACOES, nao obrigacoes. Cada item e uma acao observada no passado, no formato (ambiente_anterior | acao_anterior) -> score, onde ambiente_anterior e a situacao em que aquela acao se mostrou adequada, acao_anterior e a propria acao, e score mede a qualidade percebida daquela combinacao. Interprete segundo o seu criterio, ESPECIALMENTE quando seguir uma recomendacao causaria regressao ou um dano real (por exemplo, violacao de restricao critica, perda de dados ou acao destrutiva), ou quando voce nao estiver certo do que esta fazendo. Continue a sua tarefa a menos que uma recomendacao revele um bloqueio real.\"",
   "learning.recommendation.framed": "{letter}) {past_context}",
 };

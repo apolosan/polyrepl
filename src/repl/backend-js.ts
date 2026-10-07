@@ -40,12 +40,8 @@ globalThis.LUAREPL_DUMP = function(p) {
     return -1;
   }
 };
-globalThis.llm_query = function(prompt, _opts) {
-  throw new Error("llm_query not supported in JSREPL v1");
-};
-globalThis.rlm_query = function(query, ctx, _opts) {
-  throw new Error("rlm_query not supported in JSREPL v1");
-};
+// RF-JSH-17: llm_query/rlm_query are owned by the bridge host-call channel
+// (src/js/bridge.mjs). The preamble must NOT shadow them with throwing stubs.
 `;
 
 function jsQ(str: string): string {
@@ -246,7 +242,13 @@ export class JsBackend implements InterpreterBackend {
 
   /** Snippet producing the one-shot [HELPERS] catalog text (RET channel). */
   catalogSnippet(): string {
-    return "process.stdout.write(typeof helpers !== \"undefined\" && helpers.catalog ? helpers.catalog() : \"\");";
+    // RF-JSH-03: emit the catalog as a RET frame — the host reads [HELPERS] from
+    // the RET channel (session.ts) and a bare stdout write left the JSREPL
+    // section as "(helpers catalog unavailable)".
+    return (
+      `process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + ` +
+      `Buffer.from(typeof helpers !== "undefined" && helpers && helpers.catalog ? String(helpers.catalog()) : "", "utf8").toString("hex") + "\\n");`
+    );
   }
 
   /** [ENV] line for this language. */

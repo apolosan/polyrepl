@@ -112,6 +112,9 @@ export const enUs: Record<string, string> = {
   // Helpers preamble (RF-344)
   "helpers.preamble.python.intro": "Prefer helpers over raw Python stdlib -- they save tokens, enforce safety guards, and catch errors early.",
   "helpers.preamble.python.mapping": "open() -> fs.read_file | subprocess.run -> sh.run | print() -> fs.write_file | manual json.dumps -> json.encode",
+  "helpers.preamble.js.intro": "Prefer the helpers over raw Node built-ins -- they save tokens, enforce guards, and fail early. JSREPL helpers are PRE-LOADED as `helpers` (also globalThis.helpers): call helpers.<pack>.<fn>() directly; no import is needed.",
+  "helpers.preamble.js.mapping": "open() -> fs.read_file | child_process -> sh.run / shell.run | print() -> console.log | JSON.parse/stringify -> json.decode/encode | fetch -> web.get | pandas -> df / duck / arrow",
+  "helpers.preamble.js.note": "Async helpers return promises -- await them (const res = await helpers.web.get({ url, timeout_ms })). Packs return either a raw value or a [value, error] tuple -- destructure it (const [text, err] = helpers.fs.read_file(p)). A single-parameter helper accepts both forms (helpers.csv.parse(text) and helpers.csv.parse({ text })). Discover with helpers.catalog(), helpers.list(), helpers.help('pack.fn') and helpers.search('kw'). Network and subprocess helpers take timeout_ms and max_bytes. Mid-turn sub-LLM calls: await llm_query(prompt) / await rlm_query(query, context).",
   "helpers.preamble.python.importNote": "helpers is PRE-LOADED in the kernel namespace as a global — use helpers.<pack>.<fn>() directly; NO import needed. `import helpers` is also safe and equivalent (the package exposes the same pack surface and discovery methods). Individual packs are also injected as direct globals (fs, sh, state, ...) so even bare fs.read_file(...) / state.set(...) works.",
   "helpers.preamble.lua.intro": "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.",
   "helpers.preamble.lua.mapping": "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
@@ -213,11 +216,11 @@ export const enUs: Record<string, string> = {
   "context.prompt.specific.languageDirective": "Plain American English, user-facing; no code blocks, no jargon dump.",
   "context.prompt.merge.languageDirective": "Plain American English, user-facing; no code blocks.",
   "menu.cmd.learning.knobs": "top-k <N> | min-samples <N> | mode knn|xmeans",
-  "menu.cmd.learning.knobs.detail": "Parametrize the learner: how many recommendations [RECOMMENDED_ACTIONS] surfaces (top-k, clamped to [1, 10]) and the pair floor that activates them (min-samples, clamped to [5, 500]). Both persist in .agent/polyrepl-state.json.",
+  "menu.cmd.learning.knobs.detail": "Parametrize the learner: how many recommendations [RECOMMENDED_ACTIONS] surfaces (top-k, clamped to [1, 7]) and the pair floor that activates them (min-samples, clamped to [5, 500]). Both persist in .agent/polyrepl-state.json.",
   "menu.status.learningTopK": "Learner top-K",
   "menu.status.learningMinSamples": "Learner min-samples floor",
-  "learning.topK.set": "polyrepl learning: top-k set to {n} (clamped to [1, 10]).",
-  "learning.topK.invalid": "polyrepl learning: top-k must be an integer in [1, 10]; got '{raw}'.",
+  "learning.topK.set": "polyrepl learning: top-k set to {n} (clamped to [1, 7]).",
+  "learning.topK.invalid": "polyrepl learning: top-k must be an integer in [1, 7]; got '{raw}'.",
   "learning.minSamples.set": "polyrepl learning: min-samples set to {n} (clamped to [5, 500]).",
   "learning.minSamples.invalid": "polyrepl learning: min-samples must be an integer in [5, 500]; got '{raw}'.",
   "learning.mode.set": "polyrepl learning: mode set to {mode} (xmeans = clustered default, knn = cluster-free cosine k-NN).",
@@ -230,6 +233,9 @@ export const enUs: Record<string, string> = {
   "learning.v3.degraded": "degraded: {reason}",
   "learning.v3.line": "{letter}) Score {score} -> {text}",
   "learning.v3.lineSimilarity": " -- Similarity: {similarity}",
+  // RF-2025: rendered when a payload line carries no narrative at all (legacy or degraded
+  // read model). The item is still shown so the section never displays fewer than k items.
+  "learning.v3.lineNoNarrative": "(no narrative recorded for this action)",
   "learning.recommendation.notice": "[notice] The items above are RECOMMENDATIONS, not obligations. Each item is an action observed in the past, in the format (past_environment | past_action) -> score, where past_environment is the situation in which that action proved adequate, past_action is the action itself, and score measures the perceived quality of that combination. Interpret at your discretion, ESPECIALLY when following a recommendation would cause regression or real harm (for example, a critical-restriction violation, data loss, or a destructive action), or when you are not certain about what you are doing. Continue your task unless a recommendation reveals a real blocker.",
   "learning.recommendation.framed": "{letter}) {past_context}",
 };
