@@ -238,6 +238,23 @@ export const enUs: Record<string, string> = {
   "learning.v3.lineNoNarrative": "(no narrative recorded for this action)",
   "learning.recommendation.notice": "[notice] The items above are RECOMMENDATIONS, not obligations. Each item is an action observed in the past, in the format (past_environment | past_action) -> score, where past_environment is the situation in which that action proved adequate, past_action is the action itself, and score measures the perceived quality of that combination. Interpret at your discretion, ESPECIALLY when following a recommendation would cause regression or real harm (for example, a critical-restriction violation, data loss, or a destructive action), or when you are not certain about what you are doing. Continue your task unless a recommendation reveals a real blocker.",
   "learning.recommendation.framed": "{letter}) {past_context}",
+  // RF-330-PANEL: interactive `/polyrepl` panel (parity with the `/clm` panel).
+  "panel.title": "polyrepl control panel",
+  "panel.page.status": "Status",
+  "panel.page.commands": "Commands",
+  "panel.page.toggles": "Toggles",
+  "panel.page.settings": "Settings",
+  "panel.tab.status": "status",
+  "panel.tab.commands": "commands",
+  "panel.tab.toggles": "toggles",
+  "panel.tab.settings": "settings",
+  "panel.help.status": "\u2191\u2193 move \u00B7 1-4 or Tab pages \u00B7 q close",
+  "panel.help.commands": "\u2191\u2193 scroll \u00B7 1-4 or Tab pages \u00B7 q close",
+  "panel.help.toggles": "Enter toggle \u00B7 1-4 or Tab pages \u00B7 q close",
+  "panel.help.settings": "\u2190\u2192 adjust \u00B7 Enter step \u00B7 1-4 or Tab pages \u00B7 q close",
+  "panel.position": "lines {from}-{to}/{total}",
+  "panel.knob.mode": "Ranking mode",
+  "usage.panel": "usage: /polyrepl panel [status|commands|toggles|settings]",
 };
 
 export type LocaleId = "en-us" | "pt-br";

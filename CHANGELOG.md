@@ -35,6 +35,11 @@
 - `tests/unit/js-i18n.test.ts` (RF-781)
 - `tests/unit/no-new-deps.test.ts` (RNF-809)
 
+## [0.16.5] - 2026-10-08
+
+### Added
+- **Interactive TUI panel for `/polyrepl`** — typing `/polyrepl` now opens a `/clm-parity` interactive terminal UI panel (the previously-static menu is now a navigable surface for language, learning, typesafeai, builtin/extension toggles, libraries and the polyrepl on/off switch).
+
 ## [0.16.4] - 2026-10-07
 
 ### Added

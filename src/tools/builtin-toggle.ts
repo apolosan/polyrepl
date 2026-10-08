@@ -47,6 +47,12 @@ import {
   parseCapabilitySubcommand,
 } from "../repl/capabilities.js";
 import { POLYREPL_VERSION } from "../version.js";
+// RF-330-PANEL: the interactive panel (TUI) with `/clm` parity.
+import {
+  POLYREPL_PANEL_TABS,
+  shouldOpenPolyreplPanel,
+  showPolyreplPanel,
+} from "./polyrepl-panel.js";
 
 export interface BuiltinToggleApi {
   getActiveTools(): string[];
@@ -418,9 +424,24 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // followed by an innocent bare /polyrepl to view the menu. The user reported
       // this as "se eu colocar builtin off, extension é ativada e vice-versa"
       // (2026-09-05). Removing the side-effect is the fix.
-      if (parts.length === 0) {
-        const menu = buildMenu(api);
-        notify(menu, "info");
+      // RF-330-PANEL-8..10: bare `/polyrepl` (and `/polyrepl panel [<page>]`) opens the
+      // interactive TUI panel when the host can render an overlay; every other mode keeps
+      // the RF-330 text menu, so headless/print runs behave exactly as before.
+      if (parts.length === 0 || (parts[0] ?? "").toLowerCase() === "panel") {
+        const isPanel = parts.length > 0;
+        const requested = isPanel ? (parts[1] ?? "").toLowerCase() : "";
+        if (requested && !(POLYREPL_PANEL_TABS as readonly string[]).includes(requested)) {
+          notify(t("usage.panel"), "warning");
+          return;
+        }
+        const panelRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        if (shouldOpenPolyreplPanel(ctx)) {
+          const opened = await showPolyreplPanel(api, ctx, requested || POLYREPL_PANEL_TABS[0], {
+            projectRoot: panelRoot,
+          });
+          if (opened) return;
+        }
+        notify(buildMenu(api), "info");
         return;
       }
       // Plan Passo 0.0c (sub-task 3/3): typesafeai subdomain.
