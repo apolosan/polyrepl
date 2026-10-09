@@ -198,7 +198,7 @@ describe("RF-330-PANEL-4: commands page mirrors the text menu (parity guard)", (
     expect([...panelTokens].sort()).toEqual([...menuTokens].sort());
   });
 
-  it("RF-330-PANEL-4: each command row keeps the RNF-818 `[ ] /polyrepl <token> — <detail>` shape", () => {
+  it("RF-330-PANEL-4: each command row keeps the `/polyrepl <token> — <detail>` shape (no checkbox prefix)", () => {
     const rows = pageOf(buildPolyreplPanelModel(makeApi()), "commands").rows;
     expect(rows.length).toBeGreaterThanOrEqual(11);
     for (const row of rows) {

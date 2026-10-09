@@ -320,3 +320,50 @@ export function parseJsContextReadOutput(output: string): PreviousContext | null
   }
   return null;
 }
+
+// ============================================================================
+// RF-W5: sub-LLM prompt builder that accepts an optional MirrorSnapshot.
+// When a snapshot is provided, the prompt carries a [MIRROR] tag with the
+// sessionId, revision, and a one-line summary per block. Absent snapshot =
+// backward-compatible: the [MIRROR] tag is omitted.
+// ============================================================================
+export interface BuildContextPromptOpts {
+  /** When provided, surface a one-line [MIRROR] tag with block headers. */
+  mirrorSnapshot?: {
+    readonly meta: { readonly sessionId: string; readonly revision: number };
+    readonly headers: ReadonlyArray<{ readonly index: number; readonly role: string; readonly id: string; protected: boolean }>;
+  };
+}
+
+/**
+ * Build the prompt that will be sent to the sub-LLM for [CONTEXT] generation.
+ * The function is pure (string-in / string-out) and backward-compatible: when
+ * `opts.mirrorSnapshot` is undefined, the prompt does NOT include a [MIRROR]
+ * tag, preserving the pre-CLM behaviour byte-for-byte.
+ */
+export function buildContextPrompt(
+  evidence: { input: string; output: string; ok: boolean; error?: string },
+  opts: BuildContextPromptOpts = {},
+): string {
+  const out = evidence.output.length > 4000
+    ? evidence.output.slice(0, 4000) + "\n[truncated]"
+    : evidence.output;
+  const inp = evidence.input.length > 4000
+    ? evidence.input.slice(0, 4000) + "\n[truncated]"
+    : evidence.input;
+  const ok = evidence.ok ? "ok" : `error: ${evidence.error ?? "unknown"}`;
+  const lines: string[] = [];
+  lines.push(`[SUBTASK] context summarization`);
+  lines.push(`[INPUT] ${inp}`);
+  lines.push(`[OUTPUT] ${out}`);
+  lines.push(`[STATUS] ${ok}`);
+  if (opts.mirrorSnapshot) {
+    const s = opts.mirrorSnapshot;
+    lines.push(`[MIRROR] sessionId=${s.meta.sessionId} revision=${s.meta.revision} blocks=${s.headers.length}`);
+    for (const h of s.headers) {
+      lines.push(`  [${h.index}] ${h.role} (${h.id}${h.protected ? ", protected" : ""})`);
+    }
+  }
+  lines.push(`[TASK] produce a one-paragraph context_general describing the action above, max 2000 chars.`);
+  return lines.join("\n");
+}

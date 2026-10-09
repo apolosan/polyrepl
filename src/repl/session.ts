@@ -21,6 +21,8 @@ import {
   type BridgeLine,
 } from "./jupyter-wire.js";
 import { classifyMessage, renderTurn } from "./jupyter-parser.js";
+import { MirrorStore } from "../clm/mirror-store.js";
+import { isClmEnabled } from "../clm/config.js";
 export interface SessionOptions {
   projectRoot: string;
   luaBin?: string;
@@ -76,6 +78,9 @@ export class LuaReplSession {
   // per-project artifacts live. Set during construction; may be undefined
   // when the session is created without a per-root kernel hash.
   public kernelDir?: string;
+  /** RF-W2: live mirror of the session's CLM context. Constructed on start() when
+   *  POLYREPL_CLM is enabled; cleaned up on kill(). Always null when CLM is off. */
+  public mirrorStore: MirrorStore | null = null;
   /** M3b: set after the first python turn completes — guards the kernel-warm prewarm (RF-82). */
   private prewarmed = false;
   public luaVersion = "";
@@ -245,6 +250,25 @@ export class LuaReplSession {
       const res = await this.writeAndCollect(chunk + "\n", 10_000, rn);
       if (!res.ok) throw new Error(`snapshot restore failed: ${res.error}`);
     }
+    // RF-W2: construct the live mirror AFTER restore so the directory lives
+    // inside the project tree. Construction is fail-soft (never breaks the
+    // session) — failures are logged and the session keeps working.
+    if (isClmEnabled()) {
+      try {
+        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(this.projectRoot, ".agent", "clm");
+        // RF-W2: ensure the base directory exists; mkdtemp requires it.
+        try { fs.mkdirSync(baseDir, { recursive: true }); } catch { /* ignore */ }
+        this.mirrorStore = await MirrorStore.create({
+          sessionId: process.env.POLYREPL_SESSION_ID ?? `cli-${process.pid}`,
+          baseDir,
+        });
+      } catch (e) {
+        console.warn("polyrepl: failed to construct CLM mirror store; continuing without it", e);
+        this.mirrorStore = null;
+      }
+    } else {
+      this.mirrorStore = null;
+    }
   }
   /** RF-02: executes code in the live process; globals persist across turns. */
   async execute(code: string, opts: ExecuteOptions): Promise<TurnResult> {
@@ -348,6 +372,15 @@ export class LuaReplSession {
     });
   }
   kill(): void {
+    // RF-W2.4: best-effort cleanup of the live mirror directory. Fire-and-forget;
+    // a failure here must not delay the shutdown sequence.
+    if (this.mirrorStore) {
+      const ms = this.mirrorStore;
+      this.mirrorStore = null;
+      void ms.cleanup().catch((e) => {
+        console.warn("polyrepl: failed to cleanup CLM mirror store", e);
+      });
+    }
     this.killedByUser = true;
     if (this.child) {
       const pid = this.child.pid ?? 0;

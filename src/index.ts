@@ -18,6 +18,22 @@ import {
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
 import { runLearningHook } from "./repl/session-hooks.js";
+import { liveContextTool } from "./clm/live-context-tool.js";
+import { isClmEnabled } from "./clm/config.js";
+import {
+  flushClmEdits,
+  getClmSnapshotForSession,
+  setClmSnapshotForSession,
+  clmSessionId,
+  getClmBufferSize,
+  resetClmSessionForTests,
+} from "./clm/live-context-tool.js";
+import { renderContextDocument } from "./clm/context-document.js";
+import { findLatestLiveContextState, initialLiveContextState, LIVE_CONTEXT_STATE } from "./clm/state.js";
+import { digestMessages } from "./clm/projection.js";
+import { isLiveContextMessage } from "./clm/types.js";
+import { rotateDebugLogSync, defaultDebugLogPath } from "./clm/debug.js";
+import { recallClmActive } from "./clm/clm-flag.js";
 import { recallLearningActive } from "./repl/learning-flag.js";
 import {
   polyreplTool,
@@ -60,7 +76,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
 
   // RF-12: per-turn guard + initial state on the session
   setBuiltinGuard(() => deactivateBuiltins(pi));
-  pi.on("session_start", async () => {
+  pi.on("session_start", async (_event, _ctx) => {
     deactivateBuiltins(pi);
     // RF-140: Python is the default REPL on first boot / fresh install
     ensureDefaultRepl(pi);
@@ -74,7 +90,85 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   } catch {
     /* hooks must never break the session */
   }
+    // RF-W6: rehydrate the in-memory CLM snapshot from the latest persisted
+    // 'live-context-state' session entry. Fail-soft: any error leaves the
+    // session with an empty buffer/snapshot, ready for a fresh first turn.
+    if (isClmEnabled()) {
+      try {
+        const sm = (pi as { sessionManager?: { getBranch?: () => Array<{ customType?: string; data?: unknown }> } }).sessionManager;
+        const entries = sm?.getBranch?.() ?? [];
+        const latest = findLatestLiveContextState(entries as Parameters<typeof findLatestLiveContextState>[0]);
+        if (latest && Array.isArray(latest.messages) && latest.messages.length > 0) {
+          const snap = renderContextDocument(
+            latest.messages.filter(isLiveContextMessage) as never,
+            { revision: latest.revision ?? 0, documentSeed: latest.sourceDigest ?? "rehydrate" },
+          );
+          setClmSnapshotForSession(clmSessionId(), snap);
+        }
+      } catch (e) {
+        console.warn("polyrepl: failed to rehydrate CLM snapshot on session_start", e);
+      }
+    }
   });
+
+  // RF-W3: every 'context' event from pi triggers a render of the messages into
+  // a ContextDocumentSnapshot and persists it to the live mirror (best-effort).
+  // The handler returns the rendered snapshot's digest as a no-op to the event
+  // bus; it does NOT modify the messages array (pi would otherwise restore it).
+  if (isClmEnabled()) {
+    pi.on("context", async (event: unknown) => {
+      try {
+        const e = (event ?? {}) as { messages?: unknown };
+        const messages = Array.isArray(e.messages) ? (e.messages as Array<{ role: string; content?: unknown; timestamp?: number }>) : [];
+        if (messages.length === 0) return;
+        const sid = clmSessionId();
+        const prev = getClmSnapshotForSession(sid);
+        const revision = (prev?.revision ?? 0) + 1;
+        const snap = renderContextDocument(
+          messages.filter(isLiveContextMessage) as never,
+          { revision, documentSeed: digestMessages(messages as never).slice(0, 12) },
+        );
+        setClmSnapshotForSession(sid, snap);
+        // Best-effort mirror write (does not block the turn).
+        const mirror = (globalThis as { __clmMirrorWrite__?: (t: string) => Promise<void> }).__clmMirrorWrite__;
+        if (mirror) {
+          void mirror(snap.text).catch((err) => {
+            console.warn("polyrepl: context hook failed to write mirror", err);
+          });
+        }
+      } catch (err) {
+        console.warn("polyrepl: context hook failed", err);
+      }
+    });
+
+    // RF-W4 + RF-W7: turn_end drains the per-session ClmEditBuffer via
+    // applyContextDocument AND appends a 'live-context-state' entry to the
+    // session so the state survives a reload.
+    pi.on("turn_end", async (_event: unknown) => {
+      try {
+        const sid = clmSessionId();
+        const flushed = flushClmEdits(sid);
+        const snap = flushed?.snapshot ?? getClmSnapshotForSession(sid);
+        const state = {
+          ...initialLiveContextState(),
+          enabled: recallClmActive() !== "off",
+          revision: snap?.revision ?? 0,
+          sourceDigest: snap ? digestMessages(snap.messages as never) : undefined,
+          messages: snap?.messages,
+        };
+        // Debug-mode log rotation (P-08): best-effort, no-op on errors.
+        if (process.env.POLYREPL_DEBUG_LOG === "1") {
+          try { rotateDebugLogSync(defaultDebugLogPath(process.cwd())); } catch { /* ignore */ }
+        }
+        // Emit the persistence entry.
+        if (typeof (pi as { appendEntry?: (t: string, d: unknown) => void }).appendEntry === "function") {
+          (pi as { appendEntry: (t: string, d: unknown) => void }).appendEntry(LIVE_CONTEXT_STATE, state);
+        }
+      } catch (err) {
+        console.warn("polyrepl: turn_end hook failed", err);
+      }
+    });
+  }
   // S5/S7: before the session closes, ship what it learned (export) and, only when the learner is
   // active, make one final consolidation attempt. Both are detached and bounded by the runtime budget.
   pi.on("session_shutdown", async () => {
@@ -102,5 +196,13 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
 
   // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off
   registerPolyreplCommand(pi);
+
+  // RF-CLM-MENU + RF-W1 (user instruction 2026-10): register live_context tool when CLM is enabled (default ON).
+  if (isClmEnabled()) {
+    // The liveContextTool's Typebox parameters (a discriminated union) do not
+    // match pi.registerTool's generic ToolDefinition constraint exactly; the
+    // cast keeps the public contract intact while the runtime dispatch uses `any`.
+    pi.registerTool(liveContextTool as Parameters<typeof pi.registerTool>[0]);
+  }
 
 }

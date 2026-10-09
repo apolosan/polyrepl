@@ -103,13 +103,14 @@ export function recallLearningActive(projectRoot?: string): boolean {
   try {
     const root = projectRoot ?? process.cwd();
     const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-    if (!fs.existsSync(p)) return false;
+    if (!fs.existsSync(p)) return true;   // user instruction 2026-10: default ON (was false pre-2026-10)
     const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
     return data[LEARNING_ACTIVE_KEY] === true;
   } catch (e) {
-    // RF-188: read errors MUST be visible (no silent swallow) — and they fail CLOSED to OFF.
+    // RF-188: read errors MUST be visible (no silent swallow) — and they fail OPEN to ON
+    // (user instruction 2026-10 supersedes 2026-09-19 'default OFF' amendment).
     console.warn("polyrepl: failed to read learning active state", e);
-    return false;
+    return true;
   }
 }
 
@@ -182,11 +183,11 @@ export function recallLearningBodiesEnabled(projectRoot?: string): boolean {
 export const LEARNING_MODE_KEY = "__polyrepl_learning_mode__";
 export type LearningMode = "knn" | "xmeans";
 
-/** Resolved ranker mode for this project: persisted knob > default `xmeans` (RF-785/RNF-814). */
+/** Resolved ranker mode for this project: persisted knob > default `knn` (RF-785/RNF-814, user instruction 2026-10). */
 export function recallLearningMode(projectRoot?: string): LearningMode {
   const raw = readState(projectRoot ?? process.cwd())[LEARNING_MODE_KEY];
   const norm = typeof raw === "string" ? raw.trim().toLowerCase().replace(/-/g, "") : "";
-  return norm === "knn" || norm === "xmeans" ? norm : "xmeans";
+  return norm === "knn" || norm === "xmeans" ? norm : "knn";
 }
 
 /** Persist the ranker mode with the RF-634 merge discipline (sibling keys preserved). */

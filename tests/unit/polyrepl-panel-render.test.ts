@@ -232,6 +232,19 @@ describe("RF-330-PANEL-2: render purity and localization", () => {
     expect(panel.render(90)).toEqual(panel.render(90));
   });
 
+
+  // Nielsen #8 minimalist: command rows MUST NOT carry the fake-checkbox "[ ]" prefix
+  // (it suggests an actionable checkbox that does not exist — affordance violation).
+  it("Nielsen #8: command rows have no [ ] checkbox prefix", () => {
+    const { panel } = makePanel({ tab: "commands" });
+    const text = panel.render(120).join("\n");
+    const commandLines = text.split("\n").filter((l) => l.includes("/polyrepl "));
+    expect(commandLines.length).toBeGreaterThan(0);
+    for (const line of commandLines) {
+      expect(line).not.toMatch(/\u203A \[(?:x| )\] \/polyrepl/); // toggles still keep [x]/[ ]
+      expect(line).not.toMatch(/^\s*\[\s\] \/polyrepl/);           // bare [ ] prefix must be gone
+    }
+  });
   it("RNF-330-PANEL-8: the pt-br panel renders translated copy with no [key] fallback", () => {
     rememberLocale("pt-br", tmpDir);
     try {

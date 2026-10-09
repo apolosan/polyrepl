@@ -616,7 +616,9 @@ export class PolyreplPanel implements Component {
       case "knob":
         return `${head}[ ] ${row.label}  < ${row.value} >  (${row.min}\u2013${row.max})`;
       case "command":
-        return `${head}[ ] /polyrepl ${row.spec ?? row.token ?? ""} \u2014 ${row.detail ?? ""}`;
+        // Nielsen #4 + #8: removed the fake "[ ]" checkbox prefix —
+        // it suggested an actionable checkbox that does not exist (affordance violation).
+        return `${head}/polyrepl ${row.spec ?? row.token ?? ""} \u2014 ${row.detail ?? ""}`;
       default:
         return `${head}${row.label}  ${row.value}`;
     }

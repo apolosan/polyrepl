@@ -70,6 +70,7 @@ export interface ToggleResult {
 export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
 import { handleTypesafeaiSubcommand, isTypesafeaiEnabled } from "./typesafeai-toggle.js";
+import { parseClmToggle, recallClmActive, rememberClmActive } from "../clm/clm-flag.js";
 export { handleTypesafeaiSubcommand };
 
 function builtinNames(api: BuiltinToggleApi): Set<string> {
@@ -220,6 +221,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const topK = recallLearningTopK();
   const minSamples = recallLearningMinSamples();
   const typesafeaiOn = isTypesafeaiEnabled();
+  const clmMode = recallClmActive();
 
   // WCAG 1.4.1: status indicators use icon + text (color-blind safe).
   const yes = "\u2713"; // ✓
@@ -231,6 +233,10 @@ export function buildMenu(api: BuiltinToggleApi): string {
   type Pair = { label: string; value: string };
   const statusRows: Pair[][] = [
     [
+      { label: t("menu.status.clm"), value: clmMode },
+      { label: t("menu.status.clmTool"), value: yn(clmMode !== "off") },
+    ],
+    [
       { label: t("menu.status.activeRepl"), value: replLang },
       { label: t("menu.status.tool"), value: yn(polyreplActive) },
     ],
@@ -241,6 +247,9 @@ export function buildMenu(api: BuiltinToggleApi): string {
     [
       { label: t("menu.status.learningMinSamples"), value: String(minSamples) },
       { label: t("menu.status.typesafeai"), value: yn(typesafeaiOn) },
+    ],
+    [
+      { label: t("menu.status.clm"), value: clmMode },
     ],
     [
       // Mixed format matches polyrepl-menu-js.test.ts regex expectations:
@@ -283,6 +292,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
     { token: t("menu.cmd.typesafeai"), detail: t("menu.cmd.typesafeai.detail") },
+    { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
     { token: t("menu.cmd.toolOnOff"), detail: t("menu.cmd.toolOnOff.detail") },
   ];
@@ -331,7 +341,27 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-510 (R2): `/polyrepl caps` and `/polyrepl learn <sub>` are READ-ONLY diagnostics and
       // are routed before the language/tool/subdomain dispatch. Unknown input falls through to
       // the existing menu path (no side effects, no new writer of tool state).
-      // RF-630: `/polyrepl learning on|off` - the unsupervised learner toggle. OFF by default
+      // RF-CLM-MENU: `/polyrepl clm on|off|debug|status` — the CLM (mirror+tool) toggle. OFF by default.
+      if (parts[0] === "clm") {
+        const clmRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        const clmCmd = parseClmToggle(args ?? "");
+        if (clmCmd.kind === "clm") {
+          if (clmCmd.state === "on" || clmCmd.state === "off" || clmCmd.state === "debug") {
+            rememberClmActive(clmCmd.state, clmRoot);
+            notify(t("notice.clm.set", { mode: clmCmd.state }), "info");
+            return;
+          }
+          if (clmCmd.state === "status") {
+            notify(t("notice.clm.status", { mode: recallClmActive(clmRoot) }), "info");
+            return;
+          }
+          if (clmCmd.state === "invalid") {
+            notify(t("notice.clm.invalid"), "warning");
+            return;
+          }
+        }
+      }
+            // RF-630: `/polyrepl learning on|off` - the unsupervised learner toggle. OFF by default
       // (RF-636 amended 2026-09-19);
       // the choice is persisted in .agent/polyrepl-state.json and applies to the VERY NEXT
       // polyrepl invocation (the file is the single source of truth - no cache, RF-631).

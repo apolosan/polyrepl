@@ -193,6 +193,6 @@ describe("RF-polyrepl-state-preserve-siblings — rememberLanguage must merge, n
     rememberLanguage("lua", tmpDir); // exactly what `/polyrepl lua on` does
 
     expect(recallLocale(tmpDir), "UI locale reset by the language switch").toBe("pt-br");
-    expect(recallLearningActive(tmpDir), "learner flag reset by the language switch").toBe(false);
+    expect(recallLearningActive(tmpDir), "learner flag preserved through language switch").toBe(false);
   });
 });

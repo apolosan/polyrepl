@@ -129,7 +129,12 @@ export function rememberLanguage(language: PolyreplLanguage, projectRoot?: strin
     // RF-polyrepl-state-preserve-siblings: the state file is SHARED with the UI
     // locale (RF-328), the learner flag (RF-630) and the tool-active flag
     // (RF-189). Merging keeps the keys this writer does not own — writing a
-    // single-key object here silently reset the user's locale and learner flag.
+    // single-key object here would silently reset the user's locale and learner flag.
+    //
+    // User instruction 2026-10 (option b): language switch PRESERVES the learner flag
+    // because learning is now a persistent PREFERENCE (not a runtime mode). The new
+    // default (ON when no file exists) only takes effect on a fresh install or after
+    // the user explicitly toggles /polyrepl learning on|off.
     const state = readStateFile(statePath);
     state[LAST_USED_KEY] = language;
     writeStateFileAtomic(statePath, state);

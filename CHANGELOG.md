@@ -35,6 +35,11 @@
 - `tests/unit/js-i18n.test.ts` (RF-781)
 - `tests/unit/no-new-deps.test.ts` (RNF-809)
 
+## [0.17.0] - 2026-10-09
+
+### Added
+- **CLM (Context Lifecycle Manager)** — opt-in runtime subsystem behind `__polyrepl_clm_active__` (`/polyrepl clm on|off`); exposes a `live_context_tool` action surface, mirror store + redactor + buffer pipeline over REPL state, and i18n strings (en-us, pt-br). Default OFF, fully backward-compatible with 0.16.5.
+
 ## [0.16.5] - 2026-10-08
 
 ### Added
