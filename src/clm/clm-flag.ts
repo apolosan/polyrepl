@@ -2,7 +2,7 @@
 // RF-CLM-MENU: /polyrepl clm on|off|debug|status — feature flag for the Live Context Module.
 // Pattern mirrors src/repl/learning-flag.ts (RF-630..RNF-631).
 //
-// D5: the CLM is OFF by default. Users opt in with `/polyrepl clm on`.
+// D5: the CLM is ON by default. Users opt in with `/polyrepl clm on`.
 // The choice persists in `.agent/polyrepl-state.json` — the SAME file that
 // holds the language hint, the tool-active flag, and the learner flag. Every
 // write merges sibling keys (RF-634), so toggling never clobbers.

@@ -22,6 +22,19 @@ import { createJevScoreProvider } from "../repl/jev_score_provider.js";
 import { createJevPythonChannel } from "../repl/jev_python_channel.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { recallLocale } from "../i18n/index.js";
+import { resolveExtensionRoot } from "../repl/extension-root.js";
+import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
+import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
+import { takeProactiveProposal } from "../repl/learning-proactive.js";
+import {
+  buildSituationBody,
+  buildRecommendedActionsBody,
+  runRecommendCli,
+} from "../repl/learning-v3.js";
+import { generateSituation, writeSituation } from "../repl/situation.js";
+import { triggerSurfaceMark } from "../repl/learning-telemetry.js";
+import { learnerCliOptionsFor } from "../repl/learner-python.js";
+
 import {
   buildContextReadSnippet,
   buildContextWriteSnippet,
@@ -49,6 +62,11 @@ import { getPolyreplVersion } from "../version.js";
 // Kept as LUAREPL_VERSION for backward compatibility with the existing
 // public API (re-exports, snapshots, etc.).
 export const LUAREPL_VERSION: string = getPolyreplVersion();
+// RF-typesafeai-extension-root (parity with pyrepl.ts): resolved once at module load
+// so triggerSurfaceMark() in the v3 learner pipeline receives the same path the
+// extension would resolve on its own. resolveExtensionRoot fails loudly when it
+// cannot find the package root.
+const extensionRootPath = resolveExtensionRoot();
 const sessions = new Map<string, LuaReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
@@ -325,6 +343,92 @@ export const luareplTool = {
     // the previous `.slice(0, 20)` hid audit data. No arbitrary cap.
     const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
     if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
+    // RF-2003 / RF-2006 / RF-2008 / RF-2015-lua / RNF-2011 / RNF-205: drive the v3
+    // unsupervised-learning pipeline from the Lua tool's execute path, mirroring
+    // pyrepl.ts so the autoencoder + X-Means/k-NN clustering pass runs on every
+    // Lua turn when the learner is ON. luarepl does NOT own a Python session, so
+    // the learner CLI is launched under the interpreter resolved by
+    // learner-python.ts (PYREPL_PYTHON -> uv -> python3 chain). A missing
+    // learner never breaks the turn (graceful degradation).
+    const learningActive = recallLearningActive(projectRoot);
+    const { card: learningCard } = readLearningState(projectRoot);
+    // S3 (parity with pyrepl.ts): the [LEARNING] proposal is recorded once before
+    // render so it is never re-proposed in the same session.
+    const proposal = takeProactiveProposal(learningCard, { active: learningActive });
+    if (proposal) {
+      const requested = triggerSurfaceMark({
+        projectRoot,
+        extensionRoot: extensionRootPath,
+        signature: proposal.sig,
+      });
+      appendEvent(journalPath, {
+        event: "proactive_surfaced",
+        outcome: requested ? "requested" : "unavailable",
+        sig: proposal.sig,
+        source: "ts",
+      });
+    }
+    if (learningActive) {
+      // (1) Generate the situation interpretation (sub-LLM, <= 2000 chars).
+      const situationResult = await generateSituation(
+        { envBody: "", contextGeneral: contextSection, language: "lua", ok: result.ok },
+        rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
+        recallLocale(),
+      );
+      if (situationResult.state) {
+        try { writeSituation(projectRoot, situationResult.state); }
+        catch (err) {
+          appendEvent(journalPath, {
+            event: "situation_write_failed",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      appendEvent(journalPath, {
+        event: "situation",
+        llmUsed: situationResult.llmUsed,
+        ...(situationResult.notice ? { notice: situationResult.notice } : {}),
+      });
+      // (2) RF-2006/RF-2007: refresh the recommendations before the envelope
+      //     renders, so the [RECOMMENDED_ACTIONS] section always reflects the
+      //     latest pair universe (autoencoder + X-Means/k-NN pass).
+      const learnerOpts = await learnerCliOptionsFor(projectRoot, {
+        onDegrade: (reason) =>
+          appendEvent(journalPath, { event: "learner_python_degraded", reason }),
+      });
+      runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
+        pythonBin: learnerOpts.pythonBin,
+        argvPrefix: learnerOpts.argvPrefix,
+        onError: (info) =>
+          appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+      });
+    }
+    // Build [LEARNING] / [SITUATION] / [RECOMMENDED_ACTIONS] bodies (omitted when
+    // the learner is off or the corresponding file is absent).
+    const situationSection = learningActive ? buildSituationBody(projectRoot) : undefined;
+    const recommendedActionsSection = learningActive
+      ? buildRecommendedActionsBody(projectRoot)
+      : undefined;
+    const effectiveCardForProactive = (
+      card: { proactive?: Array<{ sig?: string; label?: string }> } | undefined,
+      proposalArg: { sig: string; label?: string } | null | undefined,
+    ): { proactive?: Array<{ sig?: string; label?: string }> } | undefined => {
+      if (!proposalArg || !card) return card;
+      return {
+        ...card,
+        proactive: [
+          ...(card.proactive ?? []),
+          { sig: proposalArg.sig, label: proposalArg.label ?? proposalArg.sig },
+        ],
+      };
+    };
+    const learningSections = learningSectionsFor({
+      active: learningActive,
+      card: effectiveCardForProactive(learningCard, proposal),
+      situationBody: situationSection,
+      recommendedActionsBody: recommendedActionsSection,
+      projectRoot,
+    });
     const envelope = buildEnvelope({
       env: session.backend.language === "python" && session.pyBoot
         ? { lang: "python", py: session.pyBoot.py, ipykernel: session.pyBoot.ipykernel, jc: session.pyBoot.jc, zmq: session.pyBoot.zmq, rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`, polyrepl: LUAREPL_VERSION }
@@ -335,6 +439,9 @@ export const luareplTool = {
       output: buildToolText(result, null),
       helpers: helpersCatalog,
       context: contextSection,
+      learning: learningSections.learning,
+      situation: learningSections.situation,
+      recommendedActions: learningSections.recommendedActions,
       subtasks: subtasksState
         ? {
             tasks: subtasksState.subtasks,

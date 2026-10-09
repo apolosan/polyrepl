@@ -21,6 +21,8 @@ export const ptBr: Record<string, string> = {
   "menu.status.no": "não",
   "menu.commandsHeading": "Comandos",
   "menu.cmd.builtin": "builtin ativar|on | desativar|off",
+  "menu.cmd.clm": "clm ativar|on | desativar|off",
+  "menu.cmd.clm.detail": "Liga/desliga o Context Lifecycle Manager (espelho vivo + ferramenta live_context_tool). off|on|debug, sendo `debug` log verboso. Persiste em .agent/polyrepl-state.json (`__polyrepl_clm_active__`) e tem efeito na próxima invocação do polyrepl. Inativo por padrão conforme a flag RF-CLM-MENU.",
   "menu.cmd.builtin.detail": "Restaurar ou remover as ferramentas nativas do pi (extensões + polyrepl permanecem).",
   "menu.cmd.extension": "extension ativar|on | desativar|off",
   "menu.cmd.extension.detail": "Restaurar ou remover ferramentas de outras extensões/MCP (polyrepl permanece).",
