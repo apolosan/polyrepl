@@ -71,6 +71,10 @@ export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
 import { handleTypesafeaiSubcommand, isTypesafeaiEnabled } from "./typesafeai-toggle.js";
 import { parseClmToggle, recallClmActive, rememberClmActive } from "../clm/clm-flag.js";
+import { summarizeClmState } from "../clm/status-summary.js";
+import { getClmSnapshotForSession, getClmBufferSize, clmSessionId } from "../clm/live-context-tool.js";
+import { isClmDebug } from "../clm/config.js";
+import { defaultDebugLogPath } from "../clm/debug.js";
 export { handleTypesafeaiSubcommand };
 
 function builtinNames(api: BuiltinToggleApi): Set<string> {
@@ -352,7 +356,20 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             return;
           }
           if (clmCmd.state === "status") {
-            notify(t("notice.clm.status", { mode: recallClmActive(clmRoot) }), "info");
+            const mode = recallClmActive(clmRoot);
+            const sessionId = clmSessionId();
+            const snap = getClmSnapshotForSession(sessionId);
+            const pendingOps = getClmBufferSize(sessionId);
+            const debugLogPath = isClmDebug() ? defaultDebugLogPath(clmRoot) : undefined;
+            const locale = recallLocale(clmRoot);
+            const summary = summarizeClmState({
+              mode, sessionId,
+              snapshot: snap,
+              pendingBufferOps: pendingOps,
+              debugLogPath,
+              locale,
+            });
+            notify(summary.text, "info");
             return;
           }
           if (clmCmd.state === "invalid") {

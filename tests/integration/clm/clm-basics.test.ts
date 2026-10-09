@@ -46,7 +46,7 @@ describe('integration/clm-basics (P-04: 5 concrete E2E assertions)', () => {
     const ms = makeMirrorSnapshot(snap, 'session-int');
     expect(ms.headers.length).toBe(snap.blocks.length);
     for (let i = 0; i < ms.headers.length; i++) {
-      expect(ms.headers[i].id).toBe(snap.blocks[i].id);
+      expect(ms.headers[i]!.id).toBe(snap.blocks[i]!.id);
     }
   });
 
@@ -54,21 +54,22 @@ describe('integration/clm-basics (P-04: 5 concrete E2E assertions)', () => {
   it('P-04.c: bodiesById_returns_correct_body', () => {
     const snap = buildSnap();
     const ms = makeMirrorSnapshot(snap, 'session-int');
-    const bodies = ms.bodiesById([snap.blocks[0].id]);
-    expect(bodies.has(snap.blocks[0].id)).toBe(true);
+    const b0 = snap.blocks[0]!;
+    const bodies = ms.bodiesById([b0.id]);
+    expect(bodies.has(b0.id)).toBe(true);
   });
 
   // P-04.d: live_context({op:'edit'}) registers the intent in buffer
   it('P-04.d: live_context_edit_registers_in_buffer', async () => {
     const snap = buildSnap();
-    const r = await liveContextTool.execute('c1', { op: 'edit', block_id: snap.blocks[0].id, body: 'patched' });
+    const r = await liveContextTool.execute('c1', { op: 'edit', block_id: snap.blocks[0]!.id, body: 'patched' });
     expect(r.details && r.details.pending).toBe(true);
   });
 
   // P-04.e: applyContextDocument returns accepted + reduced projection
   it('P-04.e: applyContextDocument_returns_accepted_with_reduced_projection', () => {
     const snap = buildSnap();
-    const edited = snap.text.replace(snap.blocks[0].body, 'patched-short');
+    const edited = snap.text.replace(snap.blocks[0]!.body, 'patched-short');
     const result = applyContextDocument(snap, edited, { editingMode: 'clm' });
     expect(result.accepted).toBe(true);
   });

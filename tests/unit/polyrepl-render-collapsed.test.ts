@@ -9,8 +9,13 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 // Capture calls to buildCollapsedPreview; render the chosen header so the
 // Markdown component receives a syntactically valid string.
 const buildCollapsedPreviewSpy = vi.fn(
-  (envelope: string, language: "lua" | "python"): string => {
-    const header = language === "python" ? "## [PYREPL]" : "## [LUAREPL]";
+  (envelope: string, language: "lua" | "python" | "js"): string => {
+    const header =
+      language === "python"
+        ? "## [PYREPL]"
+        : language === "js"
+        ? "## [JSREPL]"
+        : "## [LUAREPL]";
     return [header, envelope, "_ctrl+o to expand_"].join("\n");
   },
 );
@@ -57,7 +62,7 @@ function fakeTheme(): never {
   return {} as never;
 }
 
-function makeResult(envelope: string, language?: "lua" | "python") {
+function makeResult(envelope: string, language?: "lua" | "python" | "js") {
   return {
     content: [{ type: "text" as const, text: envelope }],
     details: language === undefined ? { envelope } : { envelope, polyreplLanguage: language },
@@ -103,7 +108,7 @@ describe("RF-171: polyreplTool.renderResult observes result.details.polyreplLang
     );
   });
 
-  it("RF-171.3: missing polyreplLanguage → falls back to DEFAULT_REPL (no detection)", () => {
+  it("RF-171.3: missing polyreplLanguage → falls back to the persisted hint via recallLanguage (no envelope detection)", () => {
     try {
       polyreplTool.renderResult(
         makeResult(LUA_FULL),
@@ -114,11 +119,34 @@ describe("RF-171: polyreplTool.renderResult observes result.details.polyreplLang
       /* ignore */
     }
     expect(buildCollapsedPreviewSpy).toHaveBeenCalledTimes(1);
-    // DEFAULT_REPL is "python" (per repl-toggle.ts). renderResult must NOT
-    // inspect the envelope to pick a language; it just falls back.
+    // RF-335 fix (LLM-feedback): when details.polyreplLanguage is absent
+    // (e.g., synthetic error result), renderResult consults recallLanguage(cwd) —
+    // the SAME persisted hint that drove execute()'s routing — so the header
+    // reflects the active backend even without the threaded field. The project
+    // .agent/polyrepl-state.json here stores hint="lua", so the fallback
+    // resolves to "lua" rather than the DEFAULT_REPL="python" that previously
+    // produced the spurious [PYREPL] under LUAREPL mode. renderResult must
+    // NOT inspect the envelope to pick a language.
     expect(buildCollapsedPreviewSpy).toHaveBeenCalledWith(
       expect.any(String),
-      "python",
+      "lua",
+    );
+  });
+
+  it("RF-171.6: details.polyreplLanguage='js' → buildCollapsedPreview(envelope, 'js') — honors the third language", () => {
+    try {
+      polyreplTool.renderResult(
+        makeResult(LUA_FULL, "js"),
+        { expanded: false, isPartial: false },
+        fakeTheme(),
+      );
+    } catch {
+      /* ignore */
+    }
+    expect(buildCollapsedPreviewSpy).toHaveBeenCalledTimes(1);
+    expect(buildCollapsedPreviewSpy).toHaveBeenCalledWith(
+      expect.stringContaining("lua=Lua 5.5"),
+      "js",
     );
   });
 

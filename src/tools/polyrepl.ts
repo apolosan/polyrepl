@@ -418,11 +418,20 @@ export const polyreplTool = {
       details?.envelope ??
       result.content.find((c) => c.type === "text")?.text ??
       "";
-    const language: PolyreplLanguage = details?.polyreplLanguage ?? DEFAULT_REPL;
+    // RF-335 + LLM-feedback: prefer details.polyreplLanguage (threaded by execute() from the same
+    // hint that drove routing); if absent (e.g., synthetic error result from pi's framework), fall
+    // back to the persisted hint via recallLanguage (same source as execute()'s routing) so the
+    // header always reflects the active backend. Final fallback 'lua' is a neutral default that
+    // does NOT mislead about Python. The previous DEFAULT_REPL='python' fallback reproduced
+    // [PYREPL] under LUAREPL mode.
+    const language: PolyreplLanguage =
+      details?.polyreplLanguage ??
+      recallLanguage(process.cwd()) ??
+      "lua";
     const COLLAPSE_MIN_LINES = 25;
     const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
     return new Markdown(
-      expanded ? envelope : buildCollapsedPreview(envelope, language as "lua" | "python"),
+      expanded ? envelope : buildCollapsedPreview(envelope, language),
       1,
       1,
       getMarkdownTheme(),

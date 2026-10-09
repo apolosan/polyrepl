@@ -54,7 +54,7 @@ export function rotateDebugLogSync(logPath: string): void {
     console.warn(`polyrepl: failed to rotate CLM debug log at ${logPath}`, e);
   }
 }
-/** Path helper: the canonical CLM debug log lives at <projectRoot>/.agent/clm/debug.log. */
+/** Path helper: the canonical CLM debug log lives at <projectRoot>/.agent/polyrepl-clm/debug.log. */
 export function defaultDebugLogPath(projectRoot: string): string {
   return path_join(projectRoot, ".agent", "clm", "debug.log");
 }

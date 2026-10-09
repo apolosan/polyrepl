@@ -23,7 +23,7 @@ describe("clm/buffer (F-03 / P-03)", () => {
     for (let i = 0; i < MAX_OPS_PER_TURN; i++) buf.push({ kind: "edit", block_id: "b" + i, body: "x" });
     const r = buf.push({ kind: "edit", block_id: "overflow", body: "x" });
     expect(r.ok).toBe(false);
-    expect(r.reason).toMatch(/limit|100|ops|turn/i);
+    if (!r.ok) expect(r.reason).toMatch(/limit|100|ops|turn/i);
   });
 
   it("F-03: drain() returns the buffered ops and resets the buffer", () => {
