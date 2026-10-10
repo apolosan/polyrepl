@@ -89,8 +89,9 @@ describe("/polyrepl builtin toggle (RF-110, RF-111, RF-112)", () => {
   it("RF-112: invalid args do not touch setActiveTools and report usage", async () => {
     const pi = makeFakePi();
     // NOTE: args undefined/empty are NOT invalid — they trigger the default (help + deactivate-all).
+    // NOTE: bare `activate` is also valid under RF-189 (tool activation toggle), so we only test
+    // the genuinely invalid `builtin explode` form here.
     await run(pi, "builtin explode");
-    await run(pi, "activate"); // missing subdomain builtin
     expect(pi.setActiveTools).not.toHaveBeenCalled();
     expect(pi.notify.mock.calls[0]![0]).toMatch(/usage/i);
   });

@@ -35,6 +35,10 @@
 - `tests/unit/js-i18n.test.ts` (RF-781)
 - `tests/unit/no-new-deps.test.ts` (RNF-809)
 
+## [0.18.0] - 2026-10-10
+### Changed
+- Release 0.18.0: roll-up over the 0.17.x line — CLM integration test + wiring, i18n catalog refresh (en-us, pt-br), `/polyrepl` menu refinements (learning/typesafeai), and a package.json version bump to 0.18.0 (single source of truth via `getPolyreplVersion()`).
+
 ## [0.17.0] - 2026-10-09
 
 ### Added

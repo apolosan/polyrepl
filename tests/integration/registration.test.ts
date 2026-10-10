@@ -7,9 +7,9 @@ describe("polyreplExtension — registro e RF-12", () => {
   it("registra tool+comando e desativa builtins no session_start", async () => {
     const registerTool = vi.fn();
     const on = vi.fn();
-    let startHandler: ((evt: unknown, ctx: unknown) => Promise<void>) | null = null;
+    const startHandlers: Array<(evt: unknown, ctx: unknown) => Promise<void>> = [];
     on.mockImplementation(((evt: string, cb: never) => {
-      if (evt === "session_start") startHandler = cb as typeof startHandler;
+      if (evt === "session_start") startHandlers.push(cb as (evt: unknown, ctx: unknown) => Promise<void>);
     }) as never);
 
     const active = ["read", "bash", "polyrepl"];
@@ -29,13 +29,21 @@ describe("polyreplExtension — registro e RF-12", () => {
     };
     polyreplExtension(fakePi as never);
 
-    // TOOL registrada
-    expect(registerTool).toHaveBeenCalledTimes(1);
+    // TOOLs registradas (RF-01 + RF-W-CLM-1): polyrepl + 3 CLM tools (live_context,
+    // live_context_annotate, live_context_recall) via installClmExtension. The wiring
+    // is a layered extension; pi supports multiple tools per extension. RF-01 still holds
+    // for the FIRST registration (the polyrepl tool itself). RF-W-CLM-1 is the new contract
+    // (wired by this same turn — see tests/integration/clm/extension-wiring.test.ts).
+    const registeredToolNames = (registerTool.mock.calls as Array<[{ name: string }]>).map((c) => c[0].name);
+    expect(registeredToolNames).toContain("polyrepl");
+    expect(registeredToolNames).toContain("live_context");
+    expect(registeredToolNames).toContain("live_context_annotate");
+    expect(registeredToolNames).toContain("live_context_recall");
     expect(active).toEqual(["read", "bash", "polyrepl"]); // nada muda no load
 
     // listener session_start registrado
     expect(on).toHaveBeenCalledWith("session_start", expect.any(Function));
-    await startHandler!({}, {});
+    expect(startHandlers.length).toBeGreaterThanOrEqual(2); for (const h of startHandlers) await h({}, {});
 
     // RF-12: após session_start, somente polyrepl permanece
     expect(active).toEqual(["polyrepl"]);

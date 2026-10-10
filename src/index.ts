@@ -19,6 +19,7 @@ import {
 } from "./tools/builtin-toggle.js";
 import { runLearningHook } from "./repl/session-hooks.js";
 import { liveContextTool } from "./clm/live-context-tool.js";
+import { installClmExtension } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
 import {
   flushClmEdits,
@@ -197,12 +198,24 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off
   registerPolyreplCommand(pi);
 
-  // RF-CLM-MENU + RF-W1 (user instruction 2026-10): register live_context tool when CLM is enabled (default ON).
+  // RF-W1..W9: delegate the rest of the CLM wiring to installClmExtension, which
+  // owns the three CLM tools (live_context, live_context_annotate, live_context_recall),
+  // the /polyrepl clm command, and the lifecycle hooks (turn_end, session_*,
+  // session_before_compact, before_agent_start, tool_call). The inline handlers above
+  // cover the live-mirror slice (rehydrate on session_start, render on context, persist
+  // on turn_end); the wiring adds the governance, steering, and recovery layer on top. Pi
+  // supports layered extensions, so the duplicate pi.on(event, ...) calls are intentional.
+  // live_context is registered exactly once because the wiring owns it; the inline
+  // pi.registerTool(liveContextTool) that used to live here was removed to avoid
+  // double-registration.
+  //
+  // pi 1.1.0+ tightens `ExtensionAPI.registerTool` to require `ToolDefinition`
+  // (with a 5-arg execute + required `details`). The CLM wiring contract
+  // (`MinimalExtensionAPI`) accepts the looser `{name, execute}` shape that
+  // the integration mocks rely on, so the call site uses an explicit cast
+  // to bypass the contravariant-parameter check on the host method.
   if (isClmEnabled()) {
-    // The liveContextTool's Typebox parameters (a discriminated union) do not
-    // match pi.registerTool's generic ToolDefinition constraint exactly; the
-    // cast keeps the public contract intact while the runtime dispatch uses `any`.
-    pi.registerTool(liveContextTool as Parameters<typeof pi.registerTool>[0]);
+    installClmExtension(pi as unknown as Parameters<typeof installClmExtension>[0]);
   }
 
 }

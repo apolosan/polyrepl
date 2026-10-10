@@ -26,6 +26,11 @@ import type { ContextDocumentSnapshot } from "./types.js";
  * Minimal API surface the CLM extension needs. The real pi ExtensionAPI is
  * a structural superset; a test mock that satisfies this interface is enough
  * to drive the wiring.
+ *
+ * NB: the host's `ExtensionAPI.registerTool` (pi 1.1.0+) accepts the stricter
+ * `ToolDefinition` shape, so the call site `installClmExtension(pi)` in
+ * src/index.ts uses an explicit cast (`pi as unknown as MinimalExtensionAPI`)
+ * to bypass the contravariant-parameter check on the host method.
  */
 export interface MinimalExtensionAPI {
   registerTool(tool: { name: string; execute: (id: string, params: any) => Promise<any> | any }): void;

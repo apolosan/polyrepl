@@ -86,23 +86,20 @@ def dump_state(path, state):
 
 
 def dump_state_json(path, state):
-    """Write the canonical cross-REPL JSON exchange file in PLAIN JSON (RF-95).
+    """Write the canonical cross-REPL JSON exchange file compressed with zstd (RF-200).
 
-    Plain JSON is the cross-REPL contract: every backend's restoreSnippet
-    parses it with the language's stock JSON decoder (Lua: json.decode via
-    pcall at backend-lua.ts:120-124; Python: json.loads; JS: JSON.parse) —
-    no language-specific dependency required. The legacy zstd-compressed
-    variant (RF-200, magic 0x28b52ffd) is no longer used here because Lua
-    has no zstd decoder in its helpers bundle, and adding one would breach
-    the no-new-deps invariant. Restore keeps zstd-magic auto-detection
-    (RF-200) so legacy on-disk artifacts remain readable on upgrade.
+    The on-disk format is zstd-compressed JSON prefixed with the zstd magic
+    0x28b52ffd. Restore auto-detects zstd vs legacy raw JSON and falls back
+    gracefully (fail-safe). The compressor runs at level 22 (max practical
+    ratio) so a 10KB repetitive payload compresses to under 2KB (RF-200).
     """
     cleaned = whitelist(state) or {}
     raw = json.dumps(cleaned, ensure_ascii=False, indent=2).encode("utf-8")
+    compressed = compress(raw)
     with open(path, "wb") as handle:
-        handle.write(raw)
+        handle.write(compressed)
     _chmod_600(path)
-    return len(raw)
+    return len(compressed)
 
 
 def restore_state(path, json_path=None, json_wins=False):

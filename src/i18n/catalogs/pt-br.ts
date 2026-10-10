@@ -37,7 +37,7 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.toolOnOff": "on | off | ativar | desativar",
   "menu.cmd.toolOnOff.detail": "Ativar ou desativar a ferramenta polyrepl no conjunto ativo (a guarda L3 mantém nativos/extensões disponíveis).",
   "menu.cmd.learning": "learning on|off|ativar|desativar",
-  "menu.cmd.learning.detail": "Liga/desliga o aprendizado não-supervisionado (telemetria + captura de padrões + consolidação). ATIVO por padrão (instrução do usuário 2026-10); desligue com '/polyrepl learning off'. Persiste em .agent/polyrepl-state.json e tem efeito na próxima invocação do polyrepl. Padrões só emergem após o piso de 20 turnos / múltiplas sessões.",
+  "menu.cmd.learning.detail": "Liga/desliga o aprendizado não-supervisionado (telemetria + captura de padrões + consolidação). INATIVO por padrão (RF-636 alterado em 2026-09-19); ative com '/polyrepl learning on'. Persiste em .agent/polyrepl-state.json e tem efeito na próxima invocação do polyrepl. Padrões só emergem após o piso de 20 turnos / múltiplas sessões.",
   "menu.cmd.typesafeai": "typesafeai on|off|api-key|status",
   "menu.cmd.typesafeai.detail": "Liga/desliga o kill switch do typesafeai (Kill Switch), armazena a chave de API de forma segura (arquivo 0o600) ou reporta a presença da chave. O kill switch fica INATIVO por padrão.",
   "menu.cmd.libraries": "libraries install|status",

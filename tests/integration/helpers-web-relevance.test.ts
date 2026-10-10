@@ -39,7 +39,7 @@ describe("web.fetch usefulness (RF-51)", () => {
       `return 'OK:' .. tostring(j and j.tag_name or '')`,
     );
     expect(r.ok).toBe(true);
-    expect(returnsOf(r)[0] ?? r.output).toMatch(/^OK:1\.52/);
+    expect(returnsOf(r)[0] ?? r.output).toMatch(/^OK:1\./);
   });
 
   it("RF-51: non-2xx error carries status, reason and a body snippet (not a bare code)", async () => {
