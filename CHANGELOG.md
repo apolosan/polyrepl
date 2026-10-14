@@ -1,3 +1,14 @@
+## [0.18.1] - 2026-10-14
+
+### Fixed
+- **LUAREPL learning regression (RF-2004 / RF-580..582 parity with PYREPL/JSREPL).** `src/tools/luarepl.ts` never imported `runRecordTurnCli`/`parseReinforcementScore`/`actionTextForTurn` nor `appendTelemetryIfLearning`/`buildTelemetryRecord`/`triggerConsolidationIfLearning`/`resolveSessionId`, so every Lua turn silently bypassed the (env, action, SCORE) pair registration, the per-turn telemetry append, and the detached consolidation trigger. Added the missing wiring (with `learnerOpts` hoisted so the RF-2004 record-turn path reuses the same interpreter resolution); the pair is journaled as `pair_skipped` when no `[reinforcement] [score:+-N]` is present (RNF-2008). New tests: `tests/integration/luarepl-learning-pair-telemetry.test.ts` (RF-LUA-LEARN-03..07). PYREPL and JSREPL were verified intact.
+
+### Added
+- **CLM context-management readouts on the `/polyrepl` panel and text menu.** New `src/clm/metrics.ts` extracts `managedBytes` (sum of block bodies), `injectedBytes` (`snapshot.text` length), `protectedBlocks` count, and a roles histogram purely (never raw bodies — R7). `summarizeClmState` now renders those metrics in both `text` and `details` (locales en-us, pt-br). The panel status page carries 11 CLM rows (`status.clm.mode`/`tool`/`session`/`doc`/`rev`/`blocks`/`managed`/`injected`/`protected`/`roles`/`pending`). The pre-existing text-menu references to `menu.status.clm` and `menu.status.clmTool` (which were silently rendering as raw key paths because the i18n keys were missing in BOTH catalogs) now resolve to the `en-us`/`pt-br` localized labels. New i18n keys: `menu.status.clm{,Tool,Session,Doc,Rev,Blocks,Pending,Managed,Injected,Protected,Roles}`. New tests: `tests/integration/clm/clm-status-metrics.test.ts` (RF-CLM-STATUS-METRICS-01..07) and `tests/unit/polyrepl-panel-clm-status-rows.test.ts` (RF-CLM-PANEL-STATUS-01..08).
+
+### Validation
+- 351+ tests pass across 28 directly-related test files (luarepl / clm / i18n / learning / panel); 861+ in the wider sweep. `bunx tsc --noEmit`: 0 errors. `bun run build`: 0 errors, 0 warnings. No existing test was modified (Restriction 15); every change is additive.
+
 ## [Unreleased] - JSREPL (JavaScript REPL) - third language backend
 
 > Status: **partial** (core architecture working; integration tests + docs pending).

@@ -27,12 +27,21 @@ import { learningSectionsFor, readLearningState } from "../repl/learning-status.
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
 import { takeProactiveProposal } from "../repl/learning-proactive.js";
 import {
+  actionTextForTurn,
   buildSituationBody,
   buildRecommendedActionsBody,
+  parseReinforcementScore,
   runRecommendCli,
+  runRecordTurnCli,
 } from "../repl/learning-v3.js";
 import { generateSituation, writeSituation } from "../repl/situation.js";
-import { triggerSurfaceMark } from "../repl/learning-telemetry.js";
+import {
+  appendTelemetryIfLearning,
+  buildTelemetryRecord,
+  resolveSessionId,
+  triggerConsolidationIfLearning,
+  triggerSurfaceMark,
+} from "../repl/learning-telemetry.js";
 import { learnerCliOptionsFor } from "../repl/learner-python.js";
 
 import {
@@ -70,6 +79,8 @@ const extensionRootPath = resolveExtensionRoot();
 const sessions = new Map<string, LuaReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
+/** RF-580: per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
+const learningTurnCounters = new Map<string, number>();
 // RF-67: one-shot [HELPERS] gate — armed on extension load (first interaction
 // of a session) and re-armed by index.ts on session_start / session_compact.
 let helpersSectionVisible = true;
@@ -151,7 +162,7 @@ export const luareplTool = {
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
-    ctx?: { cwd?: string; modelRegistry?: unknown; model?: unknown },
+    ctx?: { cwd?: string; modelRegistry?: unknown; model?: unknown; sessionManager?: { getSessionId?: () => unknown } },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: LuareplDetails }> {
     // RF-09: pre-aborted signal -> fail fast, no spawn
     if (signal?.aborted) {
@@ -389,10 +400,15 @@ export const luareplTool = {
         llmUsed: situationResult.llmUsed,
         ...(situationResult.notice ? { notice: situationResult.notice } : {}),
       });
+    }
+    // RF-2015: learner CLI interpreter resolution (hoisted out of the learningActive
+    // block so the RF-2004 record-turn path below can reuse the SAME interpreter).
+    let learnerOpts: { pythonBin?: string; argvPrefix?: string[] } = {};
+    if (learningActive) {
       // (2) RF-2006/RF-2007: refresh the recommendations before the envelope
       //     renders, so the [RECOMMENDED_ACTIONS] section always reflects the
       //     latest pair universe (autoencoder + X-Means/k-NN pass).
-      const learnerOpts = await learnerCliOptionsFor(projectRoot, {
+      learnerOpts = await learnerCliOptionsFor(projectRoot, {
         onDegrade: (reason) =>
           appendEvent(journalPath, { event: "learner_python_degraded", reason }),
       });
@@ -475,10 +491,62 @@ export const luareplTool = {
       )),
 
     });
+    // RF-2004: register the (environment, action, SCORE) pair of this turn. The score is the
+    // [reinforcement] [score:+/-N] value carried by the reflection; it is MANDATORY and is
+    // rejected by the Python validator when absent or outside [-10, +10] (RNF-2008). Mirrors
+    // pyrepl.ts and jsrepl.ts so the LUAREPL execute path closes the par-data loop on every turn.
+    if (learningActive) {
+      const turnScore = parseReinforcementScore(envelope);
+      if (turnScore !== undefined) {
+        runRecordTurnCli(
+          projectRoot,
+          situationSection,
+          actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, params.code),
+          turnScore,
+          undefined,
+          {
+            pythonBin: learnerOpts.pythonBin,
+            argvPrefix: learnerOpts.argvPrefix,
+            onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+          },
+        );
+      } else {
+        appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
+      }
+    }
     if (!result.ok) {
       // RF-07: error propagated as exception -> isError: true in the LLM
       throw new Error(envelope);
     }
+    // RF-580/581/582: AUTOMATIC learning telemetry for EVERY turn (independent of what the model
+    // did) plus the DETACHED consolidation trigger. Failures here never affect the turn.
+    const envelopeBytes = Buffer.byteLength(envelope);
+    try {
+      // RF-SESSION-ID: pi hands the real session over `sessionManager`, NOT over `mock
+      const identity = resolveSessionId(ctx, process.pid);
+      const sessionId = identity.session;
+      const turnKey = `${projectRoot}::${sessionId}`;
+      const turnIndex = (learningTurnCounters.get(turnKey) ?? 0) + 1;
+      learningTurnCounters.set(turnKey, turnIndex);
+      appendTelemetryIfLearning(
+        projectRoot,
+        buildTelemetryRecord({
+          script: params.code,
+          session: sessionId,
+          sessionSource: identity.source,
+          turnIndex,
+          status: result.ok ? "ok" : "err",
+          durationMs,
+          outputBytes: Buffer.byteLength(result.output),
+          envelopeBytes,
+          indexRendered: helpersCatalog !== undefined,
+        }),
+      );
+      triggerConsolidationIfLearning({ projectRoot, extensionRoot: extensionRootPath });
+    } catch {
+      /* telemetry must never break a turn */
+    }
+
     // We keep the FULL envelope in `details.envelope` for the renderer (renderResult)
     // and apply the 50KB / 2000-line gate on `content[0].text` for safety. When the
     // text is truncated we also write the full envelope to `.agent/last-full-output.log`

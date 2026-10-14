@@ -44,6 +44,9 @@ import {
   rememberLearningKnob,
   rememberLearningMode,
 } from "../repl/learning-flag.js";
+import { recallClmActive } from "../clm/clm-flag.js";
+import { computeClmMetrics, formatBytes, formatRolesBreakdown } from "../clm/metrics.js";
+import { clmSessionId, getClmBufferSize, getClmSnapshotForSession } from "../clm/live-context-tool.js";
 import { recallLanguage, rememberLanguage } from "./polyrepl.js";
 
 /** The four pages, mirroring the `/clm` panel (overview · input · edits · settings). */
@@ -134,6 +137,35 @@ function cycleValue(choices: readonly string[], current: string, delta: number):
 }
 
 /**
+ * RF-CLM-PANEL-STATUS-02..07: build the per-snapshot readouts (doc id, revision,
+ * managed bytes, injected bytes, protected blocks, roles breakdown, pending edits).
+ * Pure: no I/O beyond the in-memory snapshot Map. Returns `[]` when CLM is off or
+ * no turn has rendered a snapshot yet (so the panel doesn't carry stale rows).
+ */
+function buildClmSnapshotReadouts(projectRoot: string | undefined): PolyreplPanelRow[] {
+  const snapshot = getClmSnapshotForSession(clmSessionId());
+  const metrics = computeClmMetrics(snapshot);
+  const pending = getClmBufferSize(clmSessionId());
+  const out: PolyreplPanelRow[] = [
+    { id: "status.clm.blocks", kind: "readout", label: t("menu.status.clmBlocks"), value: String(snapshot?.blocks.length ?? 0) },
+    { id: "status.clm.managed", kind: "readout", label: t("menu.status.clmManaged"), value: formatBytes(metrics.managedBytes) },
+    { id: "status.clm.injected", kind: "readout", label: t("menu.status.clmInjected"), value: formatBytes(metrics.injectedBytes) },
+    { id: "status.clm.protected", kind: "readout", label: t("menu.status.clmProtected"), value: String(metrics.protectedBlocks) },
+    { id: "status.clm.roles", kind: "readout", label: t("menu.status.clmRoles"), value: formatRolesBreakdown(metrics.rolesBreakdown) },
+  ];
+  if (pending > 0) {
+    out.push({ id: "status.clm.pending", kind: "readout", label: t("menu.status.clmPending"), value: String(pending) });
+  }
+  if (snapshot) {
+    out.unshift(
+      { id: "status.clm.doc", kind: "readout", label: t("menu.status.clmDoc"), value: snapshot.documentId },
+      { id: "status.clm.rev", kind: "readout", label: t("menu.status.clmRev"), value: String(snapshot.revision) },
+    );
+  }
+  return out;
+}
+
+/**
  * RF-330-PANEL-1..5: build the panel view model from LIVE state. Read-only by contract.
  */
 export function buildPolyreplPanelModel(
@@ -166,6 +198,11 @@ export function buildPolyreplPanelModel(
   const statusRows: PolyreplPanelRow[] = [
     { id: "status.repl", kind: "readout", label: t("menu.status.activeRepl"), value: repl },
     { id: "status.tool", kind: "readout", label: t("menu.status.tool"), value: yn(polyreplActive) },
+    // RF-CLM-PANEL-STATUS-01..08: CLM context-management readouts.
+    { id: "status.clm.mode", kind: "readout", label: t("menu.status.clm"), value: recallClmActive(root) },
+    { id: "status.clm.tool", kind: "readout", label: t("menu.status.clmTool"), value: yn(recallClmActive(root) !== "off") },
+    { id: "status.clm.session", kind: "readout", label: t("menu.status.clmSession"), value: clmSessionId() },
+    ...buildClmSnapshotReadouts(root),
     { id: "status.learning", kind: "readout", label: t("menu.status.learning"), value: yn(learningOn) },
     { id: "status.learning.topk", kind: "readout", label: t("menu.status.learningTopK"), value: String(topK) },
     {

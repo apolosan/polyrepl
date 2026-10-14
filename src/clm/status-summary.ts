@@ -1,10 +1,12 @@
 // src/clm/status-summary.ts
 // RF-CLM-STATUS: pure renderer for /polyrepl clm status. Converts session
-// observables (mode, snapshot, buffer counters, paths) into a concise multi-line
-// text + machine-readable DTO. Read-only, security-aware (R7: never raw bodies).
+// observables (mode, snapshot, buffer counters, paths, managed-vs-injected bytes,
+// roles breakdown) into a concise multi-line text + machine-readable DTO.
+// Read-only, security-aware (R7: never raw bodies — only metadata totals).
 
 import type { ContextDocumentSnapshot } from './types.js';
 import type { ClmMode } from './config.js';
+import { computeClmMetrics, formatBytes, formatRolesBreakdown, type ClmMetrics } from './metrics.js';
 
 export interface ClmStatusInput {
   mode: ClmMode;
@@ -27,6 +29,14 @@ export interface ClmStatusSummary {
     pendingBufferOps?: number;
     liveContextPath?: string;
     debugLogPath?: string;
+    /** RF-CLM-STATUS-METRICS: total bytes the CLM is managing across every block body. */
+    managedBytes?: number;
+    /** RF-CLM-STATUS-METRICS: bytes of `snapshot.text` actually injected into the LLM. */
+    injectedBytes?: number;
+    /** RF-CLM-STATUS-METRICS: count of `protected === true` blocks. */
+    protectedBlocks?: number;
+    /** RF-CLM-STATUS-METRICS: compact role histogram. */
+    rolesBreakdown?: Record<string, number>;
   };
 }
 
@@ -40,6 +50,10 @@ type Templates = {
   pending: (n: number) => string;
   mirror: (p: string) => string;
   debug: (p: string) => string;
+  managed: (bytes: string) => string;
+  injected: (bytes: string) => string;
+  protected: (n: number) => string;
+  roles: (breakdown: string) => string;
 };
 
 const TEMPLATES: Record<'en-us' | 'pt-br', Templates> = {
@@ -52,6 +66,10 @@ const TEMPLATES: Record<'en-us' | 'pt-br', Templates> = {
     pending: (n) => `${n} pending edits`,
     mirror: (p) => `mirror=${p}`,
     debug: (p) => `debug-log=${p}`,
+    managed: (b) => `managed=${b}`,
+    injected: (b) => `injected=${b}`,
+    protected: (n) => `${n} protected`,
+    roles: (b) => `roles: ${b}`,
   },
   'pt-br': {
     header: (m) => `CLM [${m}]`,
@@ -62,13 +80,18 @@ const TEMPLATES: Record<'en-us' | 'pt-br', Templates> = {
     pending: (n) => `${n} edicoes pendentes`,
     mirror: (p) => `espelho=${p}`,
     debug: (p) => `log-debug=${p}`,
+    managed: (b) => `gerenciado=${b}`,
+    injected: (b) => `injetado=${b}`,
+    protected: (n) => `${n} protegidos`,
+    roles: (b) => `papeis: ${b}`,
   },
 };
 
 /**
  * Pure renderer. No I/O. Returns {text, details} where text is the user-facing
  * multi-line summary and details is a machine-readable DTO. R7: bodies never
- * appear in text; only header-level metadata (revision, documentId, blockCount).
+ * appear in text; only header-level metadata (revision, documentId, blockCount,
+ * managed/injected bytes, protected count, roles breakdown).
  */
 export function summarizeClmState(input: ClmStatusInput): ClmStatusSummary {
   const locale: 'en-us' | 'pt-br' = input.locale ?? 'en-us';
@@ -94,6 +117,31 @@ export function summarizeClmState(input: ClmStatusInput): ClmStatusSummary {
     details.revision = input.snapshot.revision;
     details.documentId = input.snapshot.documentId;
     details.blockCount = input.snapshot.blocks.length;
+  }
+
+  // RF-CLM-STATUS-METRICS: managed vs injected bytes + protected + roles breakdown.
+  // Computed ONCE here, exposed in BOTH `text` (human-readable lines) and `details`
+  // (machine-readable DTO). Skipped when there is no snapshot (mode=off or first turn).
+  let metrics: ClmMetrics | null = null;
+  if (input.snapshot) {
+    metrics = computeClmMetrics(input.snapshot);
+    if (metrics.managedBytes > 0) {
+      lines.push(T.managed(formatBytes(metrics.managedBytes)));
+      details.managedBytes = metrics.managedBytes;
+    }
+    if (metrics.injectedBytes > 0) {
+      lines.push(T.injected(formatBytes(metrics.injectedBytes)));
+      details.injectedBytes = metrics.injectedBytes;
+    }
+    if (metrics.protectedBlocks > 0) {
+      lines.push(T.protected(metrics.protectedBlocks));
+      details.protectedBlocks = metrics.protectedBlocks;
+    }
+    const breakdown = formatRolesBreakdown(metrics.rolesBreakdown);
+    if (breakdown !== "—") {
+      lines.push(T.roles(breakdown));
+      details.rolesBreakdown = { ...metrics.rolesBreakdown };
+    }
   }
 
   // Pending buffer ops (only when > 0; anti-noise).
