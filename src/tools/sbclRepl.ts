@@ -21,7 +21,15 @@ export const sbclReplTool = {
   ) {
     const { getSbclSession } = await import("../repl/sbcl-session.js");
     const session = getSbclSession();
-    const r = await session.execute(params.code);
+    let r: import("../repl/sbcl-session.js").SbclExecuteResult;
+    try {
+      r = await session.execute(params.code);
+    } catch (e) {
+      return {
+        content: [{ type: "text" as const, text: `SBCL session error: ${e instanceof Error ? e.message : String(e)}. Is sbcl on PATH?` }],
+        details: { backend: "lisp", version: "2.4.0", ok: false, error: String(e) },
+      };
+    }
     return {
       content: [{ type: "text" as const, text: r.ok ? r.value : `SBCL error: ${r.error}` }],
       details: { backend: "lisp", version: "2.4.0", ok: r.ok },

@@ -21,7 +21,15 @@ export const juliaReplTool = {
   ) {
     const { getJuliaSession } = await import("../repl/julia-session.js");
     const session = getJuliaSession();
-    const r = await session.execute(params.code);
+    let r: import("../repl/julia-session.js").JuliaExecuteResult;
+    try {
+      r = await session.execute(params.code);
+    } catch (e) {
+      return {
+        content: [{ type: "text" as const, text: `Julia session error: ${e instanceof Error ? e.message : String(e)}. Is julia on PATH?` }],
+        details: { backend: "julia", version: "1.10.0", ok: false, error: String(e) },
+      };
+    }
     return {
       content: [{ type: "text" as const, text: r.ok ? r.value : `Julia error: ${r.error}` }],
       details: { backend: "julia", version: "1.10.0", ok: r.ok },
