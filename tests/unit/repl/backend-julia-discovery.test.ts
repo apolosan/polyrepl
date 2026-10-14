@@ -16,7 +16,7 @@ describe("Julia backend discovery (RF-JR-01..02)", () => {
   });
 
   it("RF-JR-01: discoverJulia returns null when no julia binary is in PATH", async () => {
-    const { discoverJulia } = await import("../../../src/repl/backend-julia.js");
+    const { discoverJulia } = await import("../../../src/repl/backend-julia-discovery.js");
     const result = await discoverJulia({
       paths: ["/nonexistent/julia"],
       probeTimeoutMs: 1000,
@@ -25,7 +25,7 @@ describe("Julia backend discovery (RF-JR-01..02)", () => {
   });
 
   it("RF-JR-02: discoverJulia returns version + path when julia is present", async () => {
-    const { discoverJulia } = await import("../../../src/repl/backend-julia.js");
+    const { discoverJulia } = await import("../../../src/repl/backend-julia-discovery.js");
     const fake = path.join(tmpDir, "julia");
     fs.writeFileSync(fake, "#!/bin/sh\necho 'julia version 1.10.0'\nexit 0\n");
     fs.chmodSync(fake, 0o755);
@@ -36,7 +36,7 @@ describe("Julia backend discovery (RF-JR-01..02)", () => {
   });
 
   it("RNF-JR-01: juliaInitPreamble seeds AGENT_STATE and prints julia version", async () => {
-    const { juliaInitPreamble } = await import("../../../src/repl/backend-julia.js");
+    const { juliaInitPreamble } = await import("../../../src/repl/backend-julia-discovery.js");
     const preamble = juliaInitPreamble("1.10.0");
     expect(preamble).toContain("AGENT_STATE");
     expect(preamble).toContain("1.10.0");

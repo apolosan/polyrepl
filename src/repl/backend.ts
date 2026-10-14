@@ -32,6 +32,8 @@ export interface PreambleOpts {
   /** M3b: python source dir for the serializer module import. */
   pythonSrcDir?: string;
   helpersDir?: string;
+  /** Backend version (passed to the preamble template). */
+  version?: string;
 }
 export interface RestoreOpts {
   pythonSrcDir?: string;
@@ -52,9 +54,13 @@ export interface DiscoverOpts {
   projectRoot?: string;
   fakeBridge?: string;
   pythonProbe?: () => Promise<{ bin: string; version: string; args: string[]; mode: string } | null>;
+  /** Path candidates (Julia/Lisp/SBCL/LuaJIT discovery). */
+  paths?: string[];
+  /** Probe timeout in ms (default 2000). */
+  probeTimeoutMs?: number;
 }
 export interface InterpreterBackend {
-  readonly language: "lua" | "python" | "js";
+  readonly language: "lua" | "python" | "js" | "julia" | "lisp";
   discover(opts?: DiscoverOpts): Promise<BackendDiscovery>;
   /** Args appended to the interpreter binary at spawn. */
   /** Args appended to the interpreter binary at spawn; python needs the bridge script + kernel dir (ctx). */

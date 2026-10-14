@@ -2,7 +2,9 @@
 
 ## [0.19.0] - 2026-10-25
 
-### Added
+> **WARNING**: alpha pre-release. Foundation only — full integration pending. `/polyrepl julia on` and `/polyrepl lisp on` are NOT yet functional. See `docs/JULIAREPL_DEVELOPMENT_PLAN.html` and `docs/LISPREPL_DEVELOPMENT_PLAN.html` for the full roadmap.
+
+### Added (Foundation only — full integration pending)
 - **Unified `AGENT_STATE` schema across Lua/Python/JS REPLs (RF-AGENT-STATE-01..08).** New canonical JSON document `{version, backend, created_at, data}` persisted to `.agent/agent_state.json`, with atomic write (tmp+rename), legacy-format detection, and a 1-shot migration helper (`migrateLegacyToCanonical` renames legacy dump to `.bak` before writing the canonical document). `writeCanonical` refuses to silently overwrite a legacy dump; the migration path bypasses the guard. Type-tagged wrappers (`{__type, …}`) round-trip non-JSON values. 8 RED-first tests in `tests/unit/repl/agent-state-canonical.test.ts`. Plan reference: `docs/GENERAL_FIX_PLAN.md` §3.1.
 - **LuaJIT detection + version probe (RF-LJ-01..03 / RNF-LJ-01).** New `src/repl/luajit-probe.ts` — `detectLuaJit({paths, timeoutMs})` runs `<bin> -v` with SIGKILL on hang, parses the stderr banner via `parseVersion`, returns `{version, path}` or `null`. Ignores non-LuaJIT binaries (e.g. plain Lua). 4 RED-first tests in `tests/unit/repl/luajit-probe.test.ts`. Plan reference: `docs/LUAJIT_DEVELOPMENT_PLAN.html` (Marco 1).
 - **Julia REPL discovery + preamble (RF-JR-01..02 / RNF-JR-01).** New `src/repl/backend-julia.ts` — `discoverJulia` probes candidate paths; `juliaInitPreamble(version)` seeds `AGENT_STATE` as a Julia `Dict{String,Any}` and exports `__polyrepl_dump` emitting canonical JSON. 3 RED-first tests in `tests/unit/repl/backend-julia-discovery.test.ts`. Plan reference: `docs/JULIAREPL_DEVELOPMENT_PLAN.html` (Marco 1).

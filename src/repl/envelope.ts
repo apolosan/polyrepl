@@ -363,7 +363,7 @@ function sectionBody(sections: ParsedSection[], label: string): string[] {
 export function buildCollapsedPreview(
   envelope: string,
   /** RF-93: active REPL tool's language. Default "lua" for backward compatibility. */
-  language: "lua" | "python" | "js" = "lua",
+  language: "lua" | "python" | "js" | "julia" | "lisp" = "lua",
 ): string {
   const sections = parseEnvelopeSections(envelope);
   if (sections.length === 0) return envelope;

@@ -558,7 +558,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           const TAG_BY_LANG: Record<ReplLanguage, string> = {
             lua: "LUAREPL",
             python: "PYREPL",
-            js: "JSREPL",
+            js: "JSREPL", julia: "julia", lisp: "lisp",
           };
           const tag = `[${TAG_BY_LANG[tagLang]}]`;
           notify(`${tag} ${r.message}`, "info");

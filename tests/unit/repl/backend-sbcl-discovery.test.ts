@@ -16,7 +16,7 @@ describe("SBCL backend discovery (RF-LP-01..02)", () => {
   });
 
   it("RF-LP-01: discoverSbcl returns null when sbcl is absent", async () => {
-    const { discoverSbcl } = await import("../../../src/repl/backend-sbcl.js");
+    const { discoverSbcl } = await import("../../../src/repl/backend-sbcl-discovery.js");
     const result = await discoverSbcl({
       paths: ["/nonexistent/sbcl"],
       probeTimeoutMs: 1000,
@@ -25,7 +25,7 @@ describe("SBCL backend discovery (RF-LP-01..02)", () => {
   });
 
   it("RF-LP-02: discoverSbcl returns version + path when sbcl is present", async () => {
-    const { discoverSbcl } = await import("../../../src/repl/backend-sbcl.js");
+    const { discoverSbcl } = await import("../../../src/repl/backend-sbcl-discovery.js");
     const fake = path.join(tmpDir, "sbcl");
     fs.writeFileSync(fake, "#!/bin/sh\necho 'SBCL 2.4.1'\nexit 0\n");
     fs.chmodSync(fake, 0o755);
@@ -36,7 +36,7 @@ describe("SBCL backend discovery (RF-LP-01..02)", () => {
   });
 
   it("RNF-LP-01: sbclInitPreamble seeds AGENT_STATE hash table and exports dump", async () => {
-    const { sbclInitPreamble } = await import("../../../src/repl/backend-sbcl.js");
+    const { sbclInitPreamble } = await import("../../../src/repl/backend-sbcl-discovery.js");
     const preamble = sbclInitPreamble("2.4.1");
     expect(preamble).toContain("AGENT_STATE");
     expect(preamble).toContain("2.4.1");

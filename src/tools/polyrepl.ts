@@ -51,6 +51,8 @@ import { luareplTool } from "./luarepl.js";
 import { serializeSession } from "./_session_queue.js";
 import { pyreplTool } from "./pyrepl.js";
 import { jsreplTool } from "./jsrepl.js";
+import { juliaReplTool } from "./juliaRepl.js";
+import { sbclReplTool } from "./sbclRepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
@@ -73,7 +75,7 @@ export function consumeHelpersSection(): boolean {
   return visible;
 }
 
-export type PolyreplLanguage = "lua" | "python" | "js";
+export type PolyreplLanguage = "lua" | "python" | "js" | "julia" | "lisp";
 
 /** Persisted "last-used" language so a session's next call picks up where it left off. */
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
@@ -364,7 +366,11 @@ export const polyreplTool = {
     // NEVER a caller's per-call arg. A legacy caller passing `language`
     // gets a silent ignore: routing is decided exclusively by the hint.
     if (hinted === null) rememberLanguage(language, projectRoot);
-    const delegate = language === "lua" ? luareplTool : language === "python" ? pyreplTool : jsreplTool;
+    const delegate = language === "lua" ? luareplTool
+              : language === "python" ? pyreplTool
+              : language === "julia" ? juliaReplTool
+              : language === "lisp" ? sbclReplTool
+              : jsreplTool;
     // RF-309 + audit patch P-09: Branch by Abstraction. When the
     // intelligence v1 flag is ON, route to the new path; otherwise the
     // legacy delegate path is used. The flag is read fresh on every call

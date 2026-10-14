@@ -9,7 +9,7 @@ import type { BuiltinToggleApi } from "./builtin-toggle.js";
 import { t } from "../i18n/index.js";
 import { rememberLanguage, recallLanguage, rememberToolActive, recallToolActive } from "./polyrepl.js";
 
-export type ReplLanguage = "lua" | "python" | "js";
+export type ReplLanguage = "lua" | "python" | "js" | "julia" | "lisp";
 
 // RF-99: a single consolidated tool handles BOTH languages. The "lua"/"python"
 // hint is the SESSION-LEVEL mode that decides which backend runs the next call.
@@ -17,7 +17,7 @@ export type ReplLanguage = "lua" | "python" | "js";
 export const REPL_TOOL_NAME: Record<ReplLanguage, string> = {
   lua: "polyrepl",
   python: "polyrepl",
-  js: "polyrepl",
+  js: "polyrepl", julia: "polyrepl", lisp: "polyrepl",
 };
 
 /** The default REPL language on first boot / fresh install (RF-140). */
@@ -27,7 +27,7 @@ export const DEFAULT_REPL: ReplLanguage = "python";
 export const COMPLEMENT_REPL: Record<ReplLanguage, ReplLanguage> = {
   lua: "python",
   python: "lua",
-  js: "python",
+  js: "python", julia: "python", lisp: "python",
 };
 
 export interface ReplToggleResult {
