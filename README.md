@@ -151,3 +151,26 @@ Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `g
 ## Language
 
 All authored content (code, comments, docs, commit messages, envelopes) MUST be in American English (en-US). See AGENTS.md Restriction 13.
+
+## REPL Backends
+
+`polyrepl` ships adapters for five REPL languages:
+
+| Backend | Binary | Sentinel | State format |
+|---|---|---|---|
+| Lua | `lua` (any 5.x) | `<<LUAREPL:n:KIND:payload>>` | `AGENT_STATE={k=v,...}` |
+| Python | `python3` (3.11+) | `<<PYREPL:n:KIND:payload>>` via ZMQ | JSON via `_pyrepl_state` |
+| JavaScript | `node` (18+) | `<<JSREPL:n:KIND:payload>>` | JSON via `globalThis.AGENT_STATE` |
+| Julia | `julia` (1.10+) | `<<JULIAREPL:n:KIND:payload>>` | `Dict{String,Any}` → JSON |
+| SBCL (Common Lisp) | `sbcl` (2.4+) | `<<LISPREPL:n:KIND:payload>>` | `*agent-state*` hash-table → JSON |
+
+All backends persist to the same canonical `AgentStateDocument` JSON in `.agent/agent_state.json` (see `src/repl/agent-state.ts`). The host invokes each REPL via `src/<lang>/bridge.<ext>` (e.g. `src/julia/bridge.jl`, `src/sbcl/bridge.lisp`).
+
+Switch backends at runtime with:
+- `/polyrepl lua on` / `off`
+- `/polyrepl python on` / `off`
+- `/polyrepl js on` / `off`
+- `/polyrepl julia on` / `off`
+- `/polyrepl lisp on` / `off`
+
+Note: Julia and SBCL require the respective binaries to be on `PATH` at runtime.
