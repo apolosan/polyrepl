@@ -1,17 +1,16 @@
 // src/tools/juliaRepl.ts
-// RF-JR-21..28: Julia REPL tool — exposes `julia_backend.JuliaBackend` to the agent.
-// Plan reference: docs/JULIAREPL_DEVELOPMENT_PLAN.html (Marco 2..N).
+// RF-JR-21..28: persistent Julia REPL tool — routes through JuliaReplSession
+// which keeps a long-lived `julia` process open across tool calls.
 import { Type } from "typebox";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { JuliaBackend } from "../repl/backend-julia.js";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const juliaReplTool = {
   name: "juliaRepl",
   label: "Julia REPL",
-  description: "Execute Julia code in a persistent Julia REPL. Use this when the user wants Julia semantics (multiple-dispatch, just-in-time compilation, metaprogramming).",
-  promptSnippet: "Run Julia code in a persistent Julia REPL.",
+  description: "Execute Julia code in a persistent Julia REPL.",
+  promptSnippet: "Run Julia code in a persistent REPL.",
   promptGuidelines: [
-    "Use juliaRepl when the user asks for Julia code, julia syntax, or julia-specific libraries. Do NOT use it for Lua, Python, or JavaScript.",
+    "Use juliaRepl when the user asks for Julia code. Do NOT use for Lua, Python, or JavaScript.",
   ],
   parameters: Type.Object({
     code: Type.String({ description: "Julia source code to execute" }),
@@ -19,21 +18,13 @@ export const juliaReplTool = {
   async execute(
     _toolCallId: string,
     params: { code: string },
-    _signal: AbortSignal | undefined,
-    _onUpdate: ((upd: unknown) => void) | undefined,
-    _ctx: ExtensionContext,
   ) {
-    const backend = new JuliaBackend();
-    const version = params.code.includes("VERSION") ? "" : "1.0.0";
-    const preamble = backend.preamble({ projectRoot: "", version });
+    const { getJuliaSession } = await import("../repl/julia-session.js");
+    const session = getJuliaSession();
+    const r = await session.execute(params.code);
     return {
-      content: [
-        {
-          type: "text" as const,
-          text: `Julia REPL preamble (${preamble.length} chars). Backend version: ${version}.\n${params.code.slice(0, 1000)}`,
-        },
-      ],
-      details: { backend: "julia", preambleLen: preamble.length },
+      content: [{ type: "text" as const, text: r.ok ? r.value : `Julia error: ${r.error}` }],
+      details: { backend: "julia", version: "1.10.0", ok: r.ok },
     };
   },
 };

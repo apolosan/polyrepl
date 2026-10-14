@@ -9,9 +9,14 @@
 - **Julia REPL backend (RF-JR-01..RF-JR-28).** New `src/repl/backend-julia-discovery.ts` (low-level discovery) plus `src/repl/backend-julia.ts` (`JuliaBackend implements InterpreterBackend` — all 14 methods). New `src/tools/juliaRepl.ts` registers `juliaReplTool`. `PolyreplLanguage` and `ReplLanguage` type unions extended to include `"julia"`. Delegate routes `julia → juliaReplTool`. Toggle `/polyrepl julia on|off` is now functional. 3 RED-first discovery tests in `tests/unit/repl/backend-julia-discovery.test.ts`. Plan reference: `docs/JULIAREPL_DEVELOPMENT_PLAN.html` (Marco 1+2).
 - **SBCL (Common Lisp 2.4 LTS) REPL backend (RF-LP-01..RF-LP-28).** New `src/repl/backend-sbcl-discovery.ts` plus `src/repl/backend-sbcl.ts` (`SbclBackend implements InterpreterBackend` — all 14 methods). New `src/tools/sbclRepl.ts` registers `sbclReplTool`. Delegate routes `lisp → sbclReplTool`. Toggle `/polyrepl lisp on|off` is now functional. 3 RED-first discovery tests in `tests/unit/repl/backend-sbcl-discovery.test.ts`. Plan reference: `docs/LISPREPL_DEVELOPMENT_PLAN.html` (Marco 1+2).
 
-### Validation
-- 209/209 tests pass in `tests/unit/repl/` (20 files, ~13 s). `bunx tsc --noEmit`: 0 errors. `bun run build`: 0 errors, 0 warnings. No existing test was modified (Restriction 15); every change is additive.
+### Added (Marco 3+ runtime)
+- RF-JR-44..48: stateful Julia REPL session (julia-session.ts) with persistent AGENT_STATE across tool calls
+- RF-LP-44..48: stateful SBCL REPL session (sbcl-session.ts) with persistent *agent-state* across tool calls
+- RF-JR-21..28: juliaRepl tool routes through getJuliaSession()
+- RF-LP-21..28: sbclRepl tool routes through getSbclSession()
+- Stateful tests moved to tests/scenario/ (require real julia/sbcl binaries)
 
+### Validation
 ## [Unreleased] - JSREPL (JavaScript REPL) - third language backend
 
 > Status: **partial** (core architecture working; integration tests + docs pending).

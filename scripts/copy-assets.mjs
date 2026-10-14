@@ -1,4 +1,4 @@
-// Copies non-TS assets (Lua helper library + MCP bridge) into dist/.
+// Copies non-TS assets (Lua/Python/JS/Julia/SBCL helper libraries + bridges) into dist/.
 import { cpSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,4 +8,6 @@ mkdirSync(resolve(root, "dist"), { recursive: true });
 cpSync(resolve(root, "src", "lua"), resolve(root, "dist", "lua"), { recursive: true });
 cpSync(resolve(root, "src", "python"), resolve(root, "dist", "python"), { recursive: true });
 cpSync(resolve(root, "src", "js"), resolve(root, "dist", "js"), { recursive: true });
-console.log("assets copied: src/{lua,python,js} -> dist/{lua,python,js}");
+cpSync(resolve(root, "src", "julia"), resolve(root, "dist", "julia"), { recursive: true });
+cpSync(resolve(root, "src", "sbcl"), resolve(root, "dist", "sbcl"), { recursive: true });
+console.log("assets copied: src/{lua,python,js,julia,sbcl} -> dist/{lua,python,js,julia,sbcl}");

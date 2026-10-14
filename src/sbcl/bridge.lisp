@@ -25,7 +25,14 @@
 (defun read-line-or-nil ()
   (read-line *standard-input* nil nil))
 
-(defun prelude-loop ()
+((defun bridge-dir ()
+  (or *load-truename* *default-pathname-defaults*))
+
+(defun load-helpers ()
+  (let ((path (make-pathname :defaults (bridge-dir) :name "helpers" :type "lisp")))
+    (when (probe-file path) (load path))))
+
+(defun prelude-loop ()()
   "Drain the prelude that the host sends before normal commands."
   (loop for line = (read-line-or-nil)
         while (and line (not (search "polyrepl-prelude-end" line :test #'string=)))

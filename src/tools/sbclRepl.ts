@@ -1,17 +1,16 @@
 // src/tools/sbclRepl.ts
-// RF-LP-21..28: SBCL (Common Lisp 2.4) REPL tool — exposes `backend_sbcl.SbclBackend` to the agent.
-// Plan reference: docs/LISPREPL_DEVELOPMENT_PLAN.html (Marco 2..N).
+// RF-LP-21..28: persistent SBCL REPL tool — routes through SbclReplSession
+// which keeps a long-lived `sbcl --script` process open across tool calls.
 import { Type } from "typebox";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { SbclBackend } from "../repl/backend-sbcl.js";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const sbclReplTool = {
   name: "sbclRepl",
   label: "SBCL REPL",
-  description: "Execute Common Lisp code in a persistent SBCL REPL. Use this when the user wants CL semantics (s-expression, macros, CLOS).",
+  description: "Execute Common Lisp code in a persistent SBCL REPL.",
   promptSnippet: "Run Common Lisp code in a persistent SBCL REPL.",
   promptGuidelines: [
-    "Use sbclRepl when the user asks for Common Lisp, lisp, or CL syntax. Do NOT use it for Lua, Python, Julia, or JavaScript.",
+    "Use sbclRepl when the user asks for Common Lisp code. Do NOT use for Lua, Python, Julia, or JavaScript.",
   ],
   parameters: Type.Object({
     code: Type.String({ description: "Common Lisp source code to execute" }),
@@ -19,21 +18,13 @@ export const sbclReplTool = {
   async execute(
     _toolCallId: string,
     params: { code: string },
-    _signal: AbortSignal | undefined,
-    _onUpdate: ((upd: unknown) => void) | undefined,
-    _ctx: ExtensionContext,
   ) {
-    const backend = new SbclBackend();
-    const version = params.code.includes("VERSION") ? "" : "2.4.0";
-    const preamble = backend.preamble({ projectRoot: "", version });
+    const { getSbclSession } = await import("../repl/sbcl-session.js");
+    const session = getSbclSession();
+    const r = await session.execute(params.code);
     return {
-      content: [
-        {
-          type: "text" as const,
-          text: `SBCL REPL preamble (${preamble.length} chars). Backend version: ${version}.\n${params.code.slice(0, 1000)}`,
-        },
-      ],
-      details: { backend: "lisp", preambleLen: preamble.length },
+      content: [{ type: "text" as const, text: r.ok ? r.value : `SBCL error: ${r.error}` }],
+      details: { backend: "lisp", version: "2.4.0", ok: r.ok },
     };
   },
 };
