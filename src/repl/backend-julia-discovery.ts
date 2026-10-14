@@ -1,34 +1,36 @@
 // src/repl/backend-julia-discovery.ts
-// Internal helpers for JuliaBackend. Same pattern as backend-sbcl-discovery.ts.
+// Resolve Julia executables on PATH and validate them with a bounded version probe.
 import { spawn } from "node:child_process";
-import * as fs from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
-export interface JuliaDiscovery {
-  version: string;
-  path: string;
+export interface JuliaDiscovery { version: string; path: string; }
+export interface JuliaDiscoveryOptions { paths: string[]; probeTimeoutMs?: number; }
+const DEFAULT_TIMEOUT_MS = 2_000;
+
+function candidates(input: string): string[] {
+  if (isAbsolute(input) || input.includes("/") || input.includes("\\")) return [input];
+  return (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, input));
 }
-
-export interface JuliaDiscoveryOptions {
-  paths: string[];
-  probeTimeoutMs?: number;
-}
-
-const DEFAULT_TIMEOUT_MS = 2000;
 
 export async function discoverJulia(opts: JuliaDiscoveryOptions): Promise<JuliaDiscovery | null> {
   const timeoutMs = opts.probeTimeoutMs ?? DEFAULT_TIMEOUT_MS;
-  for (const p of opts.paths) {
-    try {
-      const stat = await fs.stat(p);
-      if (!stat.isFile()) continue;
-    } catch {
-      continue;
+  const seen = new Set<string>();
+  for (const input of opts.paths) {
+    for (const path of candidates(input)) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      try {
+        const info = await stat(path);
+        if (!info.isFile()) continue;
+        await access(path, fsConstants.X_OK);
+      } catch { continue; }
+      const banner = await probeBinary(path, timeoutMs);
+      if (banner === null) continue;
+      const version = parseVersion(banner);
+      if (version !== null) return { version, path };
     }
-    const banner = await probeBinary(p, timeoutMs);
-    if (banner === null) continue;
-    const version = parseVersion(banner);
-    if (version === null) continue;
-    return { version, path: p };
   }
   return null;
 }
@@ -37,43 +39,39 @@ function probeBinary(path: string, timeoutMs: number): Promise<string | null> {
   return new Promise((resolve) => {
     let done = false;
     const child = spawn(path, ["--version"], { stdio: ["ignore", "pipe", "pipe"] });
-    let buf = "";
+    let buffer = "";
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
-      try { child.kill("SIGKILL"); } catch { /* ignore */ }
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
       resolve(null);
     }, timeoutMs);
-    const onChunk = (chunk: Buffer): void => { buf += chunk.toString("utf8"); };
+    const onChunk = (chunk: Buffer): void => { buffer += chunk.toString("utf8"); };
     child.stdout.on("data", onChunk);
     child.stderr.on("data", onChunk);
     child.on("error", () => {
       if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve(null);
+      done = true; clearTimeout(timer); resolve(null);
     });
     child.on("close", () => {
       if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve(buf);
+      done = true; clearTimeout(timer); resolve(buffer);
     });
   });
 }
 
 export function parseVersion(banner: string): string | null {
-  const m = banner.match(/(?:julia)\s+version\s+(\d+\.\d+(?:\.\d+)?(?:[^\s]*)?)/i);
-  return m ? m[1]! : null;
+  const match = banner.match(/(?:julia)\s+version\s+(\d+\.\d+(?:\.\d+)?(?:[^\s]*)?)/i);
+  return match?.[1] ?? null;
 }
 
 export function juliaInitPreamble(version: string): string {
   return [
-    "#=julia=" + version + "=",
-    "AGENT_STATE = AGENT_STATE === nothing ? Dict{String,Any}() : AGENT_STATE",
+    "#=julia=" + version + "=#",
+    "if !isdefined(Main, :AGENT_STATE); @eval const AGENT_STATE = Dict{String,Any}(); end",
     "function __polyrepl_dump(p::AbstractString)",
     "  open(p, \"w\") do io",
-    "    JSON.json.print(io, Dict(\"version\" => 1, \"backend\" => \"julia\", \"created_at\" => string(now()), \"data\" => AGENT_STATE))",
+    "    write(io, JSON.json(Dict(\"version\" => 1, \"backend\" => \"julia\", \"created_at\" => string(Dates.now()), \"data\" => AGENT_STATE)))",
     "  end",
     "  return length(AGENT_STATE)",
     "end",

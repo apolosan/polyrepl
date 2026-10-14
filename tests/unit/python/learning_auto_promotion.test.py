@@ -102,10 +102,11 @@ class TestAutomaticPromotion(unittest.TestCase):
         path = J.journal_path(self.root)
         self.assertTrue(os.path.exists(path), f"the journal must exist: {path}")
         events = []
-        for line in open(path, encoding="ascii", errors="replace").read().splitlines():
-            line = line.strip()
-            if line:
-                events.append(json.loads(line))
+        with open(path, encoding="ascii", errors="replace") as journal:
+            for line in journal:
+                line = line.strip()
+                if line:
+                    events.append(json.loads(line))
         promo = [e for e in events if e.get("event") == "promote"]
         self.assertTrue(promo, f"an automatic promotion must be auditable, events={events}")
         event = promo[0]
@@ -193,9 +194,11 @@ class TestKillSwitch(unittest.TestCase):
         CO.consolidate(self.root)
         # flip the kill switch AFTER the first run (which created nothing yet)
         path = os.path.join(C.learning_dir(self.root), "config.json")
-        cfg = json.loads(open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as config_file:
+            cfg = json.load(config_file)
         cfg["auto_promote"] = False
-        open(path, "w", encoding="utf-8").write(json.dumps(cfg))
+        with open(path, "w", encoding="utf-8") as config_file:
+            json.dump(cfg, config_file)
         report = CO.consolidate(self.root)
         self.assertGreaterEqual(report["candidates"], 1, f"the corpus is still valid: {report}")
         self.assertEqual(int(report.get("promoted") or 0), 0,
@@ -228,14 +231,17 @@ class TestExistingContractHolds(unittest.TestCase):
                          "the store primitive must stay inert: promotion belongs to the pipeline")
 
     def test_P7_two_failures_still_demote_a_promoted_skill(self):
-        _seed(self.root, _two_families())
-        CO.consolidate(self.root)
-        CO.consolidate(self.root)
-        slugs = [row["slug"] for row in SK.list_skills(self.root)
-                 if SK.is_promoted(self.root, row["slug"])]
-        if not slugs:
-            self.skipTest("no promoted skill in this corpus; the demotion contract is covered by RF-574")
-        slug = slugs[0]
+        # Seed the lifecycle state directly: this test validates demotion, not
+        # the corpus-dependent promotion gate (covered above by P1/P2/P8).
+        cluster = {"id": 7, "label": "read -> write", "size": 40, "sessions": 4,
+                   "intra_sim": 0.9, "separation": 0.3, "stability": 0.9,
+                   "stages": [{"verb": "read", "pack": "fs"}, {"verb": "write", "pack": "fs"}]}
+        artifact = SK.synthesize(cluster)
+        SK.write_skill(self.root, artifact)
+        slug = artifact["slug"]
+        self.assertFalse(SK.is_promoted(self.root, slug), "write_skill alone must not promote")
+        self.assertTrue(SK.promote(self.root, slug), "fixture must start from promoted state")
+        self.assertTrue(SK.is_promoted(self.root, slug))
         SK.record_run(self.root, slug, ok=False, error="boom")
         self.assertFalse(SK.is_demoted(self.root, slug), "one failure is tolerated")
         SK.record_run(self.root, slug, ok=False, error="boom")

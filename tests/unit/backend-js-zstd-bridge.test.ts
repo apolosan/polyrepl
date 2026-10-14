@@ -1,6 +1,5 @@
-// RF-200 + RF-95 cross-REPL bridge: JS restoreSnippet / dumpSnippet must handle
-// zstd-compressed agent_state.json (the format Python writes per RF-200), with
-// RNF-24 fail-safe behavior (corrupt / missing jsonPath falls through silently).
+// RF-200 + RF-95 cross-REPL bridge: JS restore supports legacy zstd snapshots and current raw JSON;
+// dumpSnippet writes plain shared JSON with atomic replacement. RNF-24 keeps missing/corrupt paths fail-safe.
 //
 // Strategy: assert on the SOURCE of the generated snippets (string match). The
 // bridge itself executes these snippets via eval with globalThis.require set
@@ -27,10 +26,12 @@ describe("backend-js cross-REPL bridge (RF-95 + RF-200 + RNF-24)", () => {
     expect(snip).toMatch(/fs\.readFileSync\([^,)]+\)/);
   });
 
-  it("RF-200-D: dumpSnippet writes agent_state.json as zstd-compressed JSON (RF-200)", () => {
+  it("RF-200-D: dumpSnippet writes plain shared JSON with atomic replacement", () => {
     const snip = b.dumpSnippet("/tmp/native.js", "deadbeef", { jsonPath: "/tmp/json.json" });
-    expect(snip).toContain("zstdCompressSync");
-    expect(snip).toContain("RF-200"); // The marker comment in the dump snippet.
+    expect(snip).not.toContain("zstdCompressSync");
+    expect(snip).toContain("JSON.stringify(merged, null, 2)");
+    expect(snip).toContain("fs.renameSync(sharedTmp");
+    expect(snip).toContain(".lock");
   });
 
   it("RF-200-FMT: zstd magic bytes are 0x28 0xb5 0x2f 0xfd in file order (RFC 8478)", () => {

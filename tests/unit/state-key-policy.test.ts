@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 
-const PY = "/home/einar/Documentos/polyrepl/src/python";
+const PY = `${process.cwd()}/src/python`;
 
 function runPy(code: string): { stdout: string; stderr: string; status: number } {
   const r = spawnSync("python3", ["-c", `import sys; sys.path.insert(0, "${PY}"); ${code}`], { encoding: "utf8" });

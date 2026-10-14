@@ -18,6 +18,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
+const ROOT = process.cwd();
 
 // Fake MCP server: speaks NDJSON, responds to initialize / notifications/initialized
 // / tools/list / tools/call. Identical contract to the Lua integration test fixture.
@@ -86,7 +87,8 @@ afterEach(() => {
 function runPy(script: string): { status: number | null; stdout: string; stderr: string } {
   const wrapped = `
 import sys
-sys.path.insert(0, "/home/einar/Documentos/polyrepl/src/python")
+
+sys.path.insert(0, "${ROOT}/src/python")
 from helpers import mcp
 ${script}
 `;

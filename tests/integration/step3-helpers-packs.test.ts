@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-const ROOT = "/home/einar/Documentos/polyrepl";
+const ROOT = process.cwd();
 const REQUIREMENTS_TXT = `${ROOT}/src/python/requirements.txt`;
 
 function pyWithUv(src: string) {

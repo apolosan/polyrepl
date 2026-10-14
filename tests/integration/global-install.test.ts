@@ -32,8 +32,8 @@ describe("RF-32: polyrepl is registered globally for the user", () => {
     // declaring the `pi` field with at least one extension entry.
     const candidate = existsSync(extDir + "/package.json")
       ? extDir
-      : existsSync("/home/einar/Documentos/polyrepl/package.json")
-        ? "/home/einar/Documentos/polyrepl"
+      : existsSync(join(process.cwd(), "package.json"))
+        ? process.cwd()
         : null;
     expect(candidate).not.toBeNull();
     const pkg = JSON.parse(
@@ -44,7 +44,7 @@ describe("RF-32: polyrepl is registered globally for the user", () => {
   });
 
   it("RF-32: dist/ is up to date with the current build (entry point loads)", async () => {
-    const dist = "/home/einar/Documentos/polyrepl/dist/index.js";
+    const dist = join(process.cwd(), "dist", "index.js");
     expect(existsSync(dist)).toBe(true);
     // The compiled module must export a default function (the extension factory).
     const mod = (await import(dist)) as { default: unknown };

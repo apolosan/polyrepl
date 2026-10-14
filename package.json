@@ -1,6 +1,6 @@
 {
   "name": "polyrepl",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Lua + Python) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; Python is the default.",
   "keywords": [
@@ -29,7 +29,7 @@
   "scripts": {
     "build": "node scripts/gen-js-helpers.mjs && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "test": "vitest run",
-    "test:py": "set -u; TMP=$(mktemp -d); { find tests/unit/python -name '*.test.py' -type f; find tests/unit -maxdepth 1 -name 'python*.test.py' -type f; } | sort -u | xargs -P 8 -I{} sh -c 'python3 \"$1\" >\"$2/$(echo \"$1\" | tr / _).log\" 2>&1 || echo \"FAIL: $1\" >>\"$2/FAILED\"' _ {} \"$TMP\"; FAIL=0; if [ -f \"$TMP/FAILED\" ]; then cat \"$TMP/FAILED\" >&2; FAIL=1; fi; rm -rf \"$TMP\"; [ \"$FAIL\" = 0 ] || exit 1",
+    "test:py": "bash scripts/test-python.sh",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",

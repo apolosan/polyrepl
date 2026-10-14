@@ -4,7 +4,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-const ROOT = "/home/einar/Documentos/polyrepl";
+const ROOT = process.cwd();
 
 function pyWithEnv(src: string, env: Record<string, string> = {}): SpawnSyncReturns<string> {
   return spawnSync("python3", ["-c", src], {

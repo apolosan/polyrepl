@@ -9,6 +9,7 @@
 // (RF-100..RF-122, RF-140, RF-184..RF-187).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as path from "node:path";
 import { t } from "./i18n/index.js";
 import {
   activateBuiltins,
@@ -34,6 +35,7 @@ import { findLatestLiveContextState, initialLiveContextState, LIVE_CONTEXT_STATE
 import { digestMessages } from "./clm/projection.js";
 import { isLiveContextMessage } from "./clm/types.js";
 import { rotateDebugLogSync, defaultDebugLogPath } from "./clm/debug.js";
+import { writeMirrorForSession } from "./clm/mirror-store.js";
 import { recallClmActive } from "./clm/clm-flag.js";
 import { recallLearningActive } from "./repl/learning-flag.js";
 import {
@@ -78,6 +80,8 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-12: per-turn guard + initial state on the session
   setBuiltinGuard(() => deactivateBuiltins(pi));
   pi.on("session_start", async (_event, _ctx) => {
+    // Resolve the real host session ID before any tools or panels query CLM state.
+    clmSessionId(_ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined);
     deactivateBuiltins(pi);
     // RF-140: Python is the default REPL on first boot / fresh install
     ensureDefaultRepl(pi);
@@ -117,12 +121,12 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // The handler returns the rendered snapshot's digest as a no-op to the event
   // bus; it does NOT modify the messages array (pi would otherwise restore it).
   if (isClmEnabled()) {
-    pi.on("context", async (event: unknown) => {
+    pi.on("context", async (event: unknown, ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } | null }) => {
       try {
         const e = (event ?? {}) as { messages?: unknown };
         const messages = Array.isArray(e.messages) ? (e.messages as Array<{ role: string; content?: unknown; timestamp?: number }>) : [];
         if (messages.length === 0) return;
-        const sid = clmSessionId();
+        const sid = clmSessionId(ctx);
         const prev = getClmSnapshotForSession(sid);
         const revision = (prev?.revision ?? 0) + 1;
         const snap = renderContextDocument(
@@ -130,13 +134,13 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
           { revision, documentSeed: digestMessages(messages as never).slice(0, 12) },
         );
         setClmSnapshotForSession(sid, snap);
-        // Best-effort mirror write (does not block the turn).
-        const mirror = (globalThis as { __clmMirrorWrite__?: (t: string) => Promise<void> }).__clmMirrorWrite__;
-        if (mirror) {
-          void mirror(snap.text).catch((err) => {
-            console.warn("polyrepl: context hook failed to write mirror", err);
-          });
-        }
+        // Persist to the real session-scoped mirror. Tests may inject a sink;
+        // production always writes atomically under .agent/clm/<session>/.
+        const testSink = (globalThis as { __clmMirrorWrite__?: (t: string) => Promise<void> }).__clmMirrorWrite__;
+        const projectRoot = ctx?.cwd ?? process.cwd();
+        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
+        if (testSink) await testSink(snap.text);
+        else await writeMirrorForSession({ sessionId: sid, baseDir, text: snap.text });
       } catch (err) {
         console.warn("polyrepl: context hook failed", err);
       }
@@ -145,10 +149,16 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     // RF-W4 + RF-W7: turn_end drains the per-session ClmEditBuffer via
     // applyContextDocument AND appends a 'live-context-state' entry to the
     // session so the state survives a reload.
-    pi.on("turn_end", async (_event: unknown) => {
+    pi.on("turn_end", async (event: unknown, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
       try {
-        const sid = clmSessionId();
-        const flushed = flushClmEdits(sid);
+        const eventSessionId = (event as { sessionId?: unknown } | null)?.sessionId;
+        const sid = clmSessionId(ctx, eventSessionId);
+        const projectRoot = process.cwd();
+        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
+        const flushed = await flushClmEdits(sid, {
+          write: (text) => writeMirrorForSession({ sessionId: sid, baseDir, text }),
+        });
+        if (flushed?.reason) console.warn("polyrepl: CLM edit batch was not committed", flushed.reason);
         const snap = flushed?.snapshot ?? getClmSnapshotForSession(sid);
         const state = {
           ...initialLiveContextState(),

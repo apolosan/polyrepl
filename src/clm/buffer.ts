@@ -25,9 +25,23 @@ export class ClmEditBuffer {
     return { ok: true };
   }
   size(): number { return this.ops.length; }
+  hasPendingAddId(id: string): boolean {
+    return this.ops.some((op) => op.kind === 'add' && op.new_id === id);
+  }
+  hasPendingRemoveId(id: string): boolean {
+    return this.ops.some((op) => op.kind === 'remove' && op.block_id === id);
+  }
   drain(): ClmEditOp[] {
     const out = this.ops;
     this.ops = [];
     return out;
+  }
+  /** Restore drained work after a failed validation or disk write. */
+  requeue(ops: readonly ClmEditOp[]): void {
+    if (ops.length === 0) return;
+    if (this.ops.length + ops.length > MAX_OPS_PER_TURN) {
+      throw new Error(`cannot restore ${ops.length} CLM operations: buffer limit ${MAX_OPS_PER_TURN} would be exceeded`);
+    }
+    this.ops = [...ops, ...this.ops];
   }
 }

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+const ROOT = process.cwd();
 
 describe("RF-97: pyrepl helpers.mcp — discover servers + dispatch tools/list", () => {
   it("RF-97: helpers.mcp.servers() reads project .pi/mcp.json + returns the server list", () => {
@@ -19,7 +20,7 @@ describe("RF-97: pyrepl helpers.mcp — discover servers + dispatch tools/list",
     );
     const script = `
 import sys
-sys.path.insert(0, "/home/einar/Documentos/polyrepl/src/python")
+sys.path.insert(0, "${ROOT}/src/python")
 from helpers import mcp
 servers = mcp.servers("${projectRoot}");\nprint(sum(1 for s in servers if s["name"] == "code_review"))
 `;
@@ -33,7 +34,8 @@ servers = mcp.servers("${projectRoot}");\nprint(sum(1 for s in servers if s["nam
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rf97-mcp-"));
     const script = `
 import sys
-sys.path.insert(0, "/home/einar/Documentos/polyrepl/src/python")
+
+sys.path.insert(0, "${ROOT}/src/python")
 from helpers import mcp
 out = mcp.tools("nonexistent_server", "${projectRoot}")
 print(out)

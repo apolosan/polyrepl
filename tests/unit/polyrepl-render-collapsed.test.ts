@@ -4,7 +4,10 @@
 // the routing language and the preview header both observe the persisted
 // state written by `/polyrepl <lang> on|off`. The wire-up is verified by
 // spying on buildCollapsedPreview through vi.mock.
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Capture calls to buildCollapsedPreview; render the chosen header so the
 // Markdown component receives a syntactically valid string.
@@ -30,7 +33,8 @@ vi.mock("../../src/repl/envelope.js", async () => {
   };
 });
 
-const { polyreplTool } = await import("../../src/tools/polyrepl.js");
+const { polyreplTool, rememberLanguage } = await import("../../src/tools/polyrepl.js");
+let isolatedRoot = "";
 
 const LUA_FULL = [
   "## [ENV]", "```text",
@@ -72,6 +76,14 @@ function makeResult(envelope: string, language?: "lua" | "python" | "js") {
 describe("RF-171: polyreplTool.renderResult observes result.details.polyreplLanguage", () => {
   beforeEach(() => {
     buildCollapsedPreviewSpy.mockClear();
+    isolatedRoot = mkdtempSync(join(tmpdir(), "polyrepl-render-collapsed-"));
+    vi.spyOn(process, "cwd").mockReturnValue(isolatedRoot);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(isolatedRoot, { recursive: true, force: true });
+    isolatedRoot = "";
   });
 
   it("RF-171.1: details.polyreplLanguage='lua' → buildCollapsedPreview(envelope, 'lua') — the bug fix", () => {
@@ -109,6 +121,7 @@ describe("RF-171: polyreplTool.renderResult observes result.details.polyreplLang
   });
 
   it("RF-171.3: missing polyreplLanguage → falls back to the persisted hint via recallLanguage (no envelope detection)", () => {
+    rememberLanguage("lua", isolatedRoot);
     try {
       polyreplTool.renderResult(
         makeResult(LUA_FULL),

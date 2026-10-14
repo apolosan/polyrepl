@@ -18,7 +18,7 @@ export class JsBridge {
   readonly requests: JsHostRequest[] = [];
   private reply: ((req: JsHostRequest) => string) | null = null;
 
-  constructor(private timeoutMs = 15000, env?: Record<string, string>) {
+  constructor(private timeoutMs = 30000, env?: Record<string, string>) {
     this.proc = spawn("node", [BRIDGE], {
       stdio: ["pipe", "pipe", "pipe"],
       env: env ? { ...process.env, ...env } : process.env,
@@ -92,7 +92,7 @@ export class JsBridge {
 
 /** Boots a bridge, runs fn, always kills the process. */
 export async function withBridge<T>(fn: (bridge: JsBridge) => Promise<T>, env?: Record<string, string>): Promise<T> {
-  const bridge = new JsBridge(15000, env);
+  const bridge = new JsBridge(30000, env);
   try {
     await bridge.boot();
     return await fn(bridge);

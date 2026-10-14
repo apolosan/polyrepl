@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MirrorStore } from '../../../src/clm/mirror-store.js';
 import { isClmEnabled, parseClmMode } from '../../../src/clm/config.js';
-import { liveContextTool } from '../../../src/clm/live-context-tool.js';
+import { liveContextTool, _setClmSnapshotForTests, _resetClmSessionForTests } from '../../../src/clm/live-context-tool.js';
 import { makeMirrorSnapshot } from '../../../src/clm/mirror-snapshot.js';
 import { renderContextDocument, applyContextDocument } from '../../../src/clm/context-document.js';
 
@@ -25,10 +25,13 @@ describe('integration/clm-basics (P-04: 5 concrete E2E assertions)', () => {
   beforeEach(() => {
     work = mkdtempSync(join(tmpdir(), 'clm-int-'));
     process.env.POLYREPL_CLM = 'on';
+    process.env.POLYREPL_SESSION_ID = 'session-int';
   });
   afterEach(() => {
     rmSync(work, { recursive: true, force: true });
     delete process.env.POLYREPL_CLM;
+    _resetClmSessionForTests('session-int');
+    delete process.env.POLYREPL_SESSION_ID;
   });
 
   // P-04.a: mirror rendered with [[LIVE_CONTEXT ...]] + [[CTX_TURN ...]] headers
@@ -62,16 +65,32 @@ describe('integration/clm-basics (P-04: 5 concrete E2E assertions)', () => {
   // P-04.d: live_context({op:'edit'}) registers the intent in buffer
   it('P-04.d: live_context_edit_registers_in_buffer', async () => {
     const snap = buildSnap();
-    const r = await liveContextTool.execute('c1', { op: 'edit', block_id: snap.blocks[0]!.id, body: 'patched' });
+    _setClmSnapshotForTests('session-int', snap);
+    // The boundary messages are protected by policy; edit an interior block by
+    // including a third message in a snapshot dedicated to this operation.
+    const editable = renderContextDocument([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'middle' },
+      { role: 'assistant', content: 'last' },
+    ], { revision: 1, documentSeed: 'seed:editable' });
+    _setClmSnapshotForTests('session-int', editable);
+    const r = await liveContextTool.execute('c1', { op: 'edit', block_id: editable.blocks[1]!.id, body: 'patched' });
     expect(r.details && r.details.pending).toBe(true);
   });
 
   // P-04.e: applyContextDocument returns accepted + reduced projection
   it('P-04.e: applyContextDocument_returns_accepted_with_reduced_projection', () => {
-    const snap = buildSnap();
-    const edited = snap.text.replace(snap.blocks[0]!.body, 'patched-short');
+    const snap = renderContextDocument([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'middle' },
+      { role: 'assistant', content: 'last' },
+    ], { revision: 1, documentSeed: 'seed:apply' });
+    const edited = snap.text.replace('middle', 'patched-middle');
     const result = applyContextDocument(snap, edited, { editingMode: 'clm' });
     expect(result.accepted).toBe(true);
+    expect(result.messages).toHaveLength(3);
+    expect(result.messages[1]?.content).toBe('patched-middle');
+    expect(result.messages[0]?.content).toBe('first');
   });
 
   // Extra: end-to-end with on-disk MirrorStore

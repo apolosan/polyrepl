@@ -47,7 +47,7 @@ import {
 import { recallClmActive } from "../clm/clm-flag.js";
 import { computeClmMetrics, formatBytes, formatRolesBreakdown } from "../clm/metrics.js";
 import { clmSessionId, getClmBufferSize, getClmSnapshotForSession } from "../clm/live-context-tool.js";
-import { recallLanguage, rememberLanguage } from "./polyrepl.js";
+import { recallLanguage, rememberLanguage, type PolyreplLanguage } from "./polyrepl.js";
 
 /** The four pages, mirroring the `/clm` panel (overview · input · edits · settings). */
 export const POLYREPL_PANEL_TABS = ["status", "commands", "toggles", "settings"] as const;
@@ -109,6 +109,8 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.clm", key: "menu.cmd.clm" },
   { id: "cmd.python", key: "menu.cmd.python" },
   { id: "cmd.js", key: "menu.cmd.js" },
+  { id: "cmd.julia", key: "menu.cmd.julia" },
+  { id: "cmd.lisp", key: "menu.cmd.lisp" },
   { id: "cmd.language", key: "menu.cmd.language" },
   { id: "cmd.learning", key: "menu.cmd.learning" },
   { id: "cmd.learning.knobs", key: "menu.cmd.learning.knobs" },
@@ -117,7 +119,7 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.toolOnOff", key: "menu.cmd.toolOnOff" },
 ];
 
-const REPL_CHOICES: readonly string[] = ["lua", "python", "js"];
+const REPL_CHOICES: readonly string[] = ["lua", "python", "js", "julia", "lisp"];
 const MODE_CHOICES: readonly string[] = ["knn", "xmeans"];
 
 function sourceOf(tool: { sourceInfo?: { source?: string } }): string {
@@ -393,7 +395,7 @@ export function createPolyreplPanelController(opts: {
           return;
         case "toggle.repl": {
           const next = cycleValue(REPL_CHOICES, recallLanguage(root) ?? "python", delta);
-          rememberLanguage(next as "lua" | "python" | "js", root);
+          rememberLanguage(next as PolyreplLanguage, root);
           const active = api.getActiveTools();
           if (!active.includes("polyrepl")) api.setActiveTools([...active, "polyrepl"]);
           return;

@@ -1,5 +1,6 @@
 // src/clm/annotation-commands.ts
 // RF-CLM-033 (extended): /polyrepl clm annotations <action> command surface.
+import { resolveClmSessionId } from "./session-id.js";
 import {
   addAnnotation,
   archiveAnnotation,
@@ -29,8 +30,8 @@ export const ANNOTATIONS_HELP = [
   "  clear                remove all annotations for the current session",
 ].join("\n");
 
-function currentSessionId(): string {
-  return process.env.POLYREPL_SESSION_ID ?? "default-cli";
+function currentSessionId(explicitSessionId?: string): string {
+  return resolveClmSessionId(undefined, explicitSessionId);
 }
 
 function makeId(): string {
@@ -48,7 +49,7 @@ function parseFlags(rest: string): Record<string, string> {
   return out;
 }
 
-export function runAnnotationsCommand(args: string): CommandResult {
+export function runAnnotationsCommand(args: string, explicitSessionId?: string): CommandResult {
   const trimmed = (args ?? "").trim();
   if (trimmed === "") {
     return { ok: true, text: ANNOTATIONS_HELP };
@@ -58,7 +59,7 @@ export function runAnnotationsCommand(args: string): CommandResult {
   const rest = trimmed.slice(action.length).trim();
 
   if (action === "list") {
-    const sessionId = currentSessionId();
+    const sessionId = currentSessionId(explicitSessionId);
     const items = listAnnotations(sessionId, { includeResolved: true, includeArchived: true });
     return { ok: true, text: JSON.stringify(items, null, 2) };
   }
@@ -81,7 +82,7 @@ export function runAnnotationsCommand(args: string): CommandResult {
     if (!flags.title) return { ok: false, text: "create requires --title <t>" };
     const a: Annotation = {
       id: makeId(),
-      sessionId: currentSessionId(),
+      sessionId: currentSessionId(explicitSessionId),
       blockId: flags.block,
       type,
       title: flags.title,
@@ -109,7 +110,7 @@ export function runAnnotationsCommand(args: string): CommandResult {
   }
 
   if (action === "clear") {
-    const n = clearAnnotations(currentSessionId());
+    const n = clearAnnotations(currentSessionId(explicitSessionId));
     return { ok: true, text: `removed ${n} annotation(s)` };
   }
 

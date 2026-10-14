@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-const ROOT = "/home/einar/Documentos/polyrepl";
+const ROOT = process.cwd();
 
 function pyImport(src: string) {
   return spawnSync("python3", ["-c", src], {

@@ -157,14 +157,24 @@ describe("RF-768: JS snapshot snippets execute in the real bridge", () => {
     expect((r.returns[1] ?? "").split(",").sort()).toEqual(["alpha", "zeta"]);
   });
 
-  it("RF-200: dumpSnippet writes agent_state.json as zstd-compressed JSON (RFC 8478 magic)", async () => {
+  it("RF-200: dumpSnippet writes plain UTF-8 JSON to the shared state file", async () => {
     await bridge.send("AGENT_STATE.onlyJson = 'bridge'");
     const r = await bridge.send(backend.dumpSnippet(snapPath, "aaaa0004", { jsonPath }));
     expect(r.kind).toBe("OK");
     const buf = fs.readFileSync(jsonPath);
-    expect([buf[0], buf[1], buf[2], buf[3]]).toEqual([0x28, 0xb5, 0x2f, 0xfd]);
-    const decoded = JSON.parse(zlib.zstdDecompressSync(buf).toString("utf8")) as Record<string, unknown>;
+    expect([buf[0], buf[1], buf[2], buf[3]]).not.toEqual([0x28, 0xb5, 0x2f, 0xfd]);
+    const decoded = JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
     expect(decoded.onlyJson).toBe("bridge");
+  });
+  it("RF-95/RF-200: dump merges another REPL keys and drops unsupported JS values", async () => {
+    fs.writeFileSync(jsonPath, JSON.stringify({ fromPython: "keep", same: "old" }), "utf8");
+    await bridge.send("AGENT_STATE.same = 'new'; AGENT_STATE.discardFn = function () { return 1 }; AGENT_STATE.badNumber = NaN");
+    const r = await bridge.send(backend.dumpSnippet(snapPath, "aaaa0004b", { jsonPath }));
+    expect(r.kind).toBe("OK");
+    const decoded = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as Record<string, unknown>;
+    expect(decoded).toMatchObject({ fromPython: "keep", same: "new" });
+    expect(decoded).not.toHaveProperty("discardFn");
+    expect(decoded).not.toHaveProperty("badNumber");
   });
 
   it("RF-200: dumpSnippet without jsonPath still persists the native snapshot", async () => {

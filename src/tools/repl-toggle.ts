@@ -113,7 +113,7 @@ export function ensureDefaultRepl(api: BuiltinToggleApi): ReplToggleResult {
 }
 
 const REPL_USAGE =
-  "usage: /polyrepl lua|python|js on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to the complement; the polyrepl tool is never deactivated)";
+  "usage: /polyrepl lua|python|js|julia|lisp on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to its complement; the polyrepl tool is never deactivated)";
 
 export function handleReplSubcommand(
   parts: string[],
@@ -124,7 +124,11 @@ export function handleReplSubcommand(
   const raw = parts[0];
   const normalized = raw === "javascript" ? "js" : raw;
   const lang: ReplLanguage | null =
-    normalized === "lua" ? "lua" : normalized === "python" ? "python" : normalized === "js" ? "js" : null;
+    normalized === "lua" ? "lua" :
+    normalized === "python" ? "python" :
+    normalized === "js" ? "js" :
+    normalized === "julia" ? "julia" :
+    normalized === "lisp" ? "lisp" : null;
   if (!lang) return null;
   const action = parts[1];
   if (action !== "on" && action !== "off" && action !== "activate" && action !== "deactivate") {

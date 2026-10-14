@@ -243,9 +243,9 @@ export class LuaReplSession {
       if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
     }
     // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
-    if (fs.existsSync(this.snapshotPath)) {
+    if (fs.existsSync(this.snapshotPath) || fs.existsSync(this.jsonPath)) {
       const rn = randomNonce();
-      const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath });
+      const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath, jsonWins: true });
       const chunk = this.backend.buildTurnChunk(restoreCode, rn);
       const res = await this.writeAndCollect(chunk + "\n", 10_000, rn);
       if (!res.ok) throw new Error(`snapshot restore failed: ${res.error}`);
@@ -282,9 +282,9 @@ export class LuaReplSession {
     // surface the interruption notice in [OUTPUT].
     if (this.backend.language === "python" && this.pythonKernelRestarted) {
       this.pythonKernelRestarted = false;
-      if (fs.existsSync(this.snapshotPath)) {
+      if (fs.existsSync(this.snapshotPath) || fs.existsSync(this.jsonPath)) {
         const rn = randomNonce();
-        const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath });
+        const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath, jsonWins: true });
         const restoreChunk = this.backend.buildTurnChunk(restoreCode, rn);
         const restore = await this.writeAndCollect(restoreChunk + "\n", 10_000, rn);
         this.pendingPythonNotice = restore.ok

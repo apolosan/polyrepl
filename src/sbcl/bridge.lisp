@@ -1,22 +1,69 @@
-# src/sbcl/bridge.lisp
-# RF-LP-29..40: SBCL (Common Lisp 2.4 LTS) bridge for polyrepl.
-
-(defpackage polyrepl-bridge
-  (:use :cl))
+; src/sbcl/bridge.lisp
+; Persistent Common Lisp execution bridge used by sbclRepl.
+(require :asdf)
+(require :sb-posix)
+(defpackage polyrepl-bridge (:use :cl))
 (in-package :polyrepl-bridge)
 
 (defconstant +sentinel-prefix+ "LISPREPL")
 (defvar *agent-state* (make-hash-table :test #'equal))
+; Canonical cross-backend name: AGENT_STATE and *agent-state* share one table.
+(define-symbol-macro AGENT_STATE *agent-state*)
+(defparameter +state-dropped+ :polyrepl-state-value-not-json-safe)
+
+(defun base64-decode-string (input)
+  (let ((alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        (buffer 0) (bits 0) (bytes '()))
+    (loop for ch across input
+          unless (char= ch #\=)
+            do (let ((value (position ch alphabet)))
+                 (when value
+                   (setf buffer (logior (ash buffer 6) value)
+                         bits (+ bits 6))
+                   (when (>= bits 8)
+                     (decf bits 8)
+                     (push (ldb (byte 8 bits) buffer) bytes)))))
+    (sb-ext:octets-to-string
+     (coerce (nreverse bytes) '(vector (unsigned-byte 8)))
+     :external-format :utf-8)))
+
+(defun decode-code (payload)
+  (if (and (>= (length payload) 4) (string= payload "b64:" :end1 4))
+      (base64-decode-string (subseq payload 4))
+      payload))
 
 (defun safe-eval (expr)
-  (handler-case
-      (let ((result (eval (read-from-string expr))))
-        (values (format nil "~A" result) nil))
-    (error (c) (values nil (format nil "~A" c)))))
+  (let ((captured (make-string-output-stream))
+        (result nil))
+    (handler-case
+        (let ((*standard-output* captured) (*error-output* captured))
+          (with-input-from-string (stream expr)
+            (loop for form = (read stream nil :eof)
+                  until (eq form :eof)
+                  do (setf result (eval form))))
+          (values (concatenate 'string
+                               (get-output-stream-string captured)
+                               (format nil "~A" result))
+                  nil))
+      (error (condition)
+        (values nil (format nil "~A" condition))))))
 
 (defun emit (nonce kind payload)
-  (format t "<<~A:~A:~A:~A>>~%" +sentinel-prefix+ nonce kind payload)
-  (force-output t))
+  (let ((safe (with-output-to-string (out)
+                (loop for ch across payload
+                      do (case ch
+                           (#\Newline (write-string "\\n" out))
+                           (#\Return (write-string "\\r" out))
+                           (t (write-char ch out)))))))
+    (setf safe (with-output-to-string (out)
+                 (loop for i from 0 below (length safe)
+                       do (if (and (char= (char safe i) #\>)
+                                   (< (1+ i) (length safe))
+                                   (char= (char safe (1+ i)) #\>))
+                              (progn (write-string "> >" out) (incf i))
+                              (write-char (char safe i) out)))))
+    (format t "<<~A:~A:~A:~A>>~%" +sentinel-prefix+ nonce kind safe)
+    (force-output t)))
 
 (defun read-line-or-nil ()
   (read-line *standard-input* nil nil))
@@ -24,29 +71,130 @@
 (defun load-helpers ()
   (let* ((script-dir (or *load-truename* *default-pathname-defaults*))
          (helper-path (make-pathname :defaults script-dir :name "helpers" :type "lisp")))
-    (when (probe-file helper-path)
-      (load helper-path)
-      (format t "~&polyrepl-bridge: loaded helpers from ~A~%" helper-path))))
+    (unless (probe-file helper-path)
+      (error "Required SBCL helper module not found: ~A" helper-path))
+    (load helper-path :verbose nil :print nil)))
 
-(defun prelude-loop ()
-  (loop for line = (read-line-or-nil)
-        while (and line (not (search "polyrepl-prelude-end" line :test #'string=)))
-        count line into n
-        finally (return n)))
+(defun snapshot-path ()
+  (or (sb-ext:posix-getenv "POLYREPL_AGENT_STATE_PATH") ""))
+
+(defun json-compatible-copy (value &optional (depth 0))
+  (cond
+    ((> depth 32) +state-dropped+)
+    ((or (stringp value) (integerp value) (null value) (eq value t)
+         (eq value :true) (eq value :false)) value)
+    ((floatp value)
+     (if (handler-case
+             (and (= value value)
+                  (<= (- most-positive-double-float) value most-positive-double-float))
+           (error () nil))
+         value
+         +state-dropped+))
+    ((hash-table-p value)
+     (let ((out (make-hash-table :test 'equal)))
+       (maphash (lambda (key item)
+                  (let ((cleaned (json-compatible-copy item (1+ depth))))
+                    (unless (eq cleaned +state-dropped+)
+                      (setf (gethash (if (stringp key) key (princ-to-string key)) out) cleaned))))
+                value)
+       out))
+    ((and (vectorp value) (not (stringp value)))
+     (coerce (loop for item across value
+                   for cleaned = (json-compatible-copy item (1+ depth))
+                   unless (eq cleaned +state-dropped+) collect cleaned)
+             'vector))
+    ((and (consp value) (listp value))
+     (loop for item in value
+           for cleaned = (json-compatible-copy item (1+ depth))
+           unless (eq cleaned +state-dropped+) collect cleaned))
+    (t +state-dropped+)))
+
+(defun state-data-from-document (document)
+  (if (and (hash-table-p document)
+           (numberp (gethash "version" document))
+           (gethash "backend" document)
+           (gethash "created_at" document)
+           (hash-table-p (gethash "data" document)))
+      (gethash "data" document)
+      document))
+
+(defun read-shared-agent-state (path)
+  (let ((empty (make-hash-table :test 'equal)))
+    (when (and (not (string= path "")) (probe-file path))
+      (handler-case
+          (let* ((document (json-decode (read-file path)))
+                 (data (state-data-from-document document)))
+            (when (hash-table-p data)
+              (maphash (lambda (key value) (setf (gethash key empty) value)) data)))
+        (error (condition)
+          (format *error-output* "[lisprepl] ignoring corrupt shared AGENT_STATE: ~A~%" condition))))
+    empty))
+
+(defun acquire-state-lock (lock-dir)
+  (let ((deadline (+ (get-internal-real-time) (* 15 internal-time-units-per-second))))
+    (loop
+      (handler-case
+          (progn (sb-posix:mkdir lock-dir #o700) (return-from acquire-state-lock t))
+        (error (condition)
+          (if (probe-file lock-dir)
+              (progn
+                (let ((mtime (ignore-errors (file-write-date lock-dir))))
+                  (when (and mtime (> (- (get-universal-time) mtime) 120))
+                    (ignore-errors (sb-posix:rmdir lock-dir))))
+                (when (>= (get-internal-real-time) deadline)
+                  (error "timed out waiting for AGENT_STATE lock: ~A" lock-dir))
+                (sleep 0.025))
+              (error condition)))))))
+
+(defun restore-agent-state ()
+  (let* ((path (snapshot-path))
+         (data (read-shared-agent-state path)))
+    (clrhash *agent-state*)
+    (maphash (lambda (key value) (setf (gethash key *agent-state*) value)) data)))
+
+(defun persist-agent-state ()
+  (let ((path (snapshot-path)))
+    (when (not (string= path ""))
+      (let ((lock-dir (concatenate 'string path ".lock")))
+        (handler-case
+            (progn
+              (ensure-directories-exist path)
+              (acquire-state-lock lock-dir)
+              (unwind-protect
+                   (let* ((temporary (concatenate 'string path "." (random-uuid) ".tmp"))
+                          (merged (read-shared-agent-state path))
+                          (local (json-compatible-copy *agent-state*)))
+                     (when (hash-table-p local)
+                       (maphash (lambda (key value) (setf (gethash key merged) value)) local))
+                     (with-open-file (stream temporary :direction :output :if-exists :supersede
+                                                          :external-format :utf-8)
+                       (write-string (json-encode merged) stream)
+                       (terpri stream))
+                     (ignore-errors (sb-posix:chmod temporary #o600))
+                     (uiop:rename-file-overwriting-target temporary path)
+                     nil)
+                (ignore-errors (sb-posix:rmdir lock-dir))))
+          (error (condition)
+            (format nil "AGENT_STATE persistence failed: ~A" condition)))))))
+
+(defun split-frame (raw)
+  (let ((space (position #\Space raw)))
+    (if space
+        (values (subseq raw 0 space) (subseq raw (1+ space)))
+        (values raw ""))))
 
 (defun main ()
-  (let ((*read-default-float-format* 'double-float))
-    (load-helpers)
-    (prelude-loop)
-    (loop
-      (let* ((raw (read-line-or-nil)))
-        (when raw
-          (let* ((parts (uiop:split-string raw :separator " " :limit 2)))
-            (declare (ignore-errors (ignorable)))
-            (multiple-value-bind (result err)
-                (safe-eval (or (second parts) ""))
-              (if err
-                  (emit (first parts) "ERR" err)
-                  (emit (first parts) "OK" result)))))))))
+  (load-helpers)
+  (restore-agent-state)
+  (loop for raw = (read-line-or-nil)
+        while raw
+        do (multiple-value-bind (nonce payload) (split-frame raw)
+             (unless (string= nonce "")
+               (multiple-value-bind (result condition) (safe-eval (decode-code payload))
+                 (let ((save-error (persist-agent-state)))
+                   (cond
+                     (save-error (emit nonce "ERR" save-error))
+                     (condition (emit nonce "ERR" condition))
+                     (t (emit nonce "OK" result)))))))))
 
 (main)

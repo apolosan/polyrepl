@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 
-const ROOT = "/home/einar/Documentos/polyrepl";
+const ROOT = process.cwd();
 const REQUIREMENTS_TXT = `${ROOT}/src/python/requirements.txt`;
 const COOKBOOK = `${ROOT}/docs/LIBRARIES.md`;
 

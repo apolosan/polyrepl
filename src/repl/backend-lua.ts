@@ -145,11 +145,30 @@ export class LuaBackend implements InterpreterBackend {
   dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string {
     const escPath = snapshotPath.replace(/[[\]]/g, "");
     const escJson = opts?.jsonPath ? opts.jsonPath.replace(/[[\]]/g, "") : null;
-    // RF-95: optionally write the canonical JSON inline. `json` is the helpers/json
-    // global loaded into the Lua session at boot; it carries json.encode. We guard
-    // with type checks so a helpers load failure never aborts the dump.
+    // The shared exchange file is plain JSON. Merge existing keys before the atomic rename
+    // so legacy wrappers and writes from other REPLs do not disappear on an ordinary dump.
     const jsonLine = escJson
-      ? `local __jf=io.open([==[${escJson}]==],"w");if __jf then local __ok,__js=pcall(json.encode,AGENT_STATE);if __ok then __jf:write(__js) end __jf:close() end;`
+      ? `local __path=[==[${escJson}]==];local __lock=__path..".lock";` +
+        `local function __shellq(s) return "'"..tostring(s):gsub("'","'\\\"'\\\"'").."'" end;` +
+        `local __locked=false;local __started=os.time();while not __locked do ` +
+        `local __a,__b,__c=os.execute("mkdir "..__shellq(__lock).." >/dev/null 2>&1");` +
+        `if __a==true or __a==0 or __c==0 then __locked=true else ` +
+        `os.execute("find "..__shellq(__lock).." -maxdepth 0 -mmin +2 -type d -exec rmdir {} \\\\; >/dev/null 2>&1");` +
+        `if os.time()-__started>=15 then break end;os.execute("sleep 0.025");end end;` +
+        `if __locked then local __shared={};` +
+        `local __old=io.open(__path,"r");if __old then local __raw=__old:read("*a");__old:close();` +
+        `local __ok,__v=pcall(json.decode,__raw);if __ok and type(__v)=="table" then ` +
+        `if type(__v.version)=="number" and __v.version==1 and type(__v.backend)=="string" and type(__v.created_at)=="string" and type(__v.data)=="table" then __shared=__v.data else __shared=__v end end end;` +
+        `for k,v in pairs(__shared) do if AGENT_STATE[k]==nil then AGENT_STATE[k]=v end end;` +
+        `local function __clean(v,depth,seen) if depth>32 then return nil end;local t=type(v);` +
+        `if t=="string" or t=="boolean" then return v elseif t=="number" then if v==v and v~=math.huge and v~=-math.huge then return v end;return nil ` +
+        `elseif t=="table" then if seen[v] then return nil end;seen[v]=true;local out={};` +
+        `for k,x in pairs(v) do if type(k)=="string" or (type(k)=="number" and k%1==0) then local c=__clean(x,depth+1,seen);if c~=nil then out[k]=c end end end;seen[v]=nil;return out end;return nil end;` +
+        `local __output=__clean(AGENT_STATE,0,{});local __tmp=__path.."."..tostring(os.time()).."."..tostring(math.random(100000,999999))..".tmp";` +
+        `local __jf=io.open(__tmp,"w");if __jf then local __ok2,__js=pcall(json.encode,__output);` +
+        `if __ok2 then __jf:write(__js);__jf:close();local __ren,__err=os.rename(__tmp,__path);` +
+        `if not __ren then os.remove(__tmp) end else __jf:close();os.remove(__tmp) end end;` +
+        `os.execute("rmdir "..__shellq(__lock).." >/dev/null 2>&1");end;`
       : "";
     return (
       `do local ks={};for k in pairs(AGENT_STATE or {}) do ks[#ks+1]=tostring(k) end;` +

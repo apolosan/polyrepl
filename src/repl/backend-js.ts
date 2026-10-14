@@ -173,8 +173,8 @@ export class JsBackend implements InterpreterBackend {
   /** Snippet restoring AGENT_STATE from the snapshot path. */
   restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string {
     // JS-side restore: read both state sources, JSON-parse, rebuild AGENT_STATE.
-    // RF-200: detect zstd magic 0x28b52ffd (Python writes zstd-compressed JSON
-    // to the canonical cross-REPL bridge file agent_state.json). RF-95: every
+    // Legacy compatibility: detect zstd magic 0x28b52ffd from older compressed snapshots. The
+    // current shared cross-REPL file is raw JSON; RF-95: every
     // source is UNIONED so no cross-REPL key is ever dropped, with precedence
     // native < canonical JSON < live in-process keys (the canonical JSON is the
     // freshest cross-REPL source; live keys win per RF-03).
@@ -200,7 +200,8 @@ export class JsBackend implements InterpreterBackend {
       `     if (buf.length >= 4 && buf[0] === 0x28 && buf[1] === 0xb5 && buf[2] === 0x2f && buf[3] === 0xfd) {` +
       `       buf = zlib.zstdDecompressSync(buf);` +
       `     }` +
-      `     fromJson = pick(JSON.parse(buf.toString("utf8").replace(/^AGENT_STATE=/, "")));` +
+      `     const parsedJson = JSON.parse(buf.toString("utf8").replace(/^AGENT_STATE=/, ""));` +
+      `     fromJson = pick(parsedJson && parsedJson.version === 1 && typeof parsedJson.backend === "string" && typeof parsedJson.created_at === "string" && parsedJson.data && typeof parsedJson.data === "object" ? parsedJson.data : parsedJson);` +
       `   } catch (_je) { /* RNF-24 fail-safe: jsonPath missing/corrupt/zstd-broken -> skip silently */ }` +
       ` }` +
       ` let fromNative = {};` +
@@ -223,13 +224,36 @@ export class JsBackend implements InterpreterBackend {
       `(function () {` +
       ` const fs = require("node:fs");` +
       ` const zlib = require("node:zlib");` +
-      ` const st = (globalThis.AGENT_STATE && typeof globalThis.AGENT_STATE === "object") ? globalThis.AGENT_STATE : {};` +
+      ` const pick = function (o) { const out = {}; if (o && typeof o === "object") for (const k of Object.keys(o)) out[k] = o[k]; return out; };` +
+      ` const rawState = (globalThis.AGENT_STATE && typeof globalThis.AGENT_STATE === "object") ? globalThis.AGENT_STATE : {};` +
+      ` const cleanState = function (value, depth, seen) { if (depth > 32) return undefined; if (value === null || typeof value === "string" || typeof value === "boolean") return value;` +
+      ` if (typeof value === "number") return Number.isFinite(value) ? value : undefined; if (typeof value !== "object") return undefined;` +
+      ` if (!Array.isArray(value)) { const proto = Object.getPrototypeOf(value); if (proto !== Object.prototype && proto !== null) return undefined; }` +
+      ` if (seen.has(value)) return undefined; seen.add(value); let out; if (Array.isArray(value)) { out = []; for (const item of value) { const cleaned = cleanState(item, depth + 1, seen); out.push(cleaned === undefined ? null : cleaned); } }` +
+      ` else { out = {}; for (const key of Object.keys(value)) { let cleaned; try { cleaned = cleanState(value[key], depth + 1, seen); } catch (_getter) { cleaned = undefined; } if (cleaned !== undefined) out[key] = cleaned; } }` +
+      ` seen.delete(value); return out; };` +
+      ` let st = {}; try { st = cleanState(rawState, 0, new WeakSet()) || {}; } catch (_cleanError) { st = {}; }` +
       ` const json = JSON.stringify(st, null, 2);` +
-      ` fs.writeFileSync(${esc}, "AGENT_STATE=" + json + "\\n", "utf8");` +
+      ` const nativeTmp = ${esc} + "." + process.pid + ".tmp";` +
+      ` fs.writeFileSync(nativeTmp, "AGENT_STATE=" + json + "\\n", { encoding: "utf8", mode: 0o600 });` +
+      ` fs.renameSync(nativeTmp, ${esc});` +
       ` if (${jsonPath}) {` +
+      `   let lockPath = ${jsonPath} + ".lock"; let lockTaken = false; let lockStart = Date.now();` +
       `   try {` +
-      `     fs.writeFileSync(${jsonPath}, zlib.zstdCompressSync(Buffer.from(json, "utf8")));` +
-      `   } catch (_je) { /* RF-200: cross-REPL bridge file is zstd JSON; RNF-24: a bridge write failure stays non-fatal */ }` +
+      `     while (!lockTaken) { try { fs.mkdirSync(lockPath, { mode: 0o700 }); lockTaken = true; } catch (_le) {` +
+      `       try { if (Date.now() - fs.statSync(lockPath).mtimeMs > 120000) fs.rmdirSync(lockPath); } catch (_stale) {}` +
+      `       if (Date.now() - lockStart > 15000) throw new Error("timed out waiting for AGENT_STATE lock");` +
+      `       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);` +
+      `     } }` +
+      `     let latest = {};` +
+      `     try { let old = fs.readFileSync(${jsonPath}); if (old.length >= 4 && old[0] === 0x28 && old[1] === 0xb5 && old[2] === 0x2f && old[3] === 0xfd) old = zlib.zstdDecompressSync(old);` +
+      `       const parsed = JSON.parse(old.toString("utf8").replace(/^AGENT_STATE=/, "")); latest = pick(parsed && parsed.version === 1 && typeof parsed.backend === "string" && typeof parsed.created_at === "string" && parsed.data && typeof parsed.data === "object" ? parsed.data : parsed); } catch (_readError) {}` +
+      `     const merged = Object.assign({}, latest, st);` +
+      `     const sharedTmp = ${jsonPath} + "." + process.pid + "." + Math.random().toString(16).slice(2) + ".tmp";` +
+      `     fs.writeFileSync(sharedTmp, JSON.stringify(merged, null, 2) + "\\n", { encoding: "utf8", mode: 0o600 });` +
+      `     fs.renameSync(sharedTmp, ${jsonPath});` +
+      `   } catch (_je) { /* RNF-24: a shared-state write failure stays non-fatal */ }` +
+      `   finally { if (lockTaken) { try { fs.rmdirSync(lockPath); } catch (_unlock) {} } }` +
       ` }` +
       ` const keys = Object.keys(st);` +
       ` process.stdout.write("<<${JSREPL_SENTINEL_PREFIX}_RET>>" + Buffer.from(String(keys.length), "utf8").toString("hex") + "\\n");` +

@@ -262,7 +262,17 @@ class RuntimeIsInferenceOnly(TrainerBase):
         with _PoisonedFit():
             out = RC.recommend(self.root, env_text="some environment narrative")
         self.assertIn("reason", out)
-        self.assertFalse(os.path.exists(KA.artifact_path(self.root)))
+        # config.ensure may copy the immutable shipped JSON seed into this fresh project.
+        # That is deployment, not training: runtime must not create a trained Keras weights file
+        # or mutate the shipped seed. `_PoisonedFit` above makes any training attempt fail loudly.
+        artifact = KA.artifact_path(self.root)
+        if os.path.exists(artifact):
+            seed = os.path.join(os.path.dirname(os.path.abspath(KA.__file__)), "artifacts", "ae_mlp.json")
+            self.assertTrue(artifact.endswith("ae_mlp.json"),
+                            f"runtime must not generate a legacy Keras weights artifact: {artifact}")
+            self.assertTrue(os.path.exists(seed), f"runtime artifact has no shipped seed to copy: {seed}")
+            with open(seed, "rb") as src, open(artifact, "rb") as dst:
+                self.assertEqual(dst.read(), src.read(), "runtime modified/trained the shipped seed artifact")
 
     def test_K15_deprecated_allow_train_kwarg_no_longer_trains(self):
         with _PoisonedFit():

@@ -4,7 +4,7 @@
 export const enUs: Record<string, string> = {
   // Menu (RF-330)
   "menu.title": "polyrepl extension menu",
-  "menu.subtitle": "polyrepl is a single consolidated tool — one REPL, three languages (lua|python|js), auto-exclusive switching.",
+  "menu.subtitle": "polyrepl is a single consolidated tool — one REPL, five languages (lua|python|js|julia|lisp), auto-exclusive switching.",
   "menu.version": "version",
   "menu.statusHeading": "Status",
   "menu.status.activeRepl": "Active REPL backend",
@@ -42,7 +42,11 @@ export const enUs: Record<string, string> = {
   "menu.cmd.python": "python activate|on | deactivate|off",
   "menu.cmd.python.detail": "Switch the polyrepl tool backend to Python (lua auto-off, auto-exclusive).",
   "menu.cmd.js": "js activate|on | deactivate|off",
-  "menu.cmd.js.detail": "Switch the polyrepl tool backend to JavaScript via Node.js >= 18 (lua+python auto-off, 3-way exclusive; zero new runtime deps).",
+  "menu.cmd.js.detail": "Switch the polyrepl tool backend to JavaScript via Node.js >= 18 (lua+python auto-off, exclusive backend selection; zero new runtime deps).",
+  "menu.cmd.julia": "julia activate|on | deactivate|off",
+  "menu.cmd.julia.detail": "Switch the polyrepl tool backend to Julia (requires Julia 1.10+).",
+  "menu.cmd.lisp": "lisp activate|on | deactivate|off",
+  "menu.cmd.lisp.detail": "Switch the polyrepl tool backend to Common Lisp via SBCL.",
   "menu.cmd.language": "language [<id>]",
   "menu.cmd.language.detail": "List available UI locales, or switch to <id> (pt-br | en-us).",
   "menu.cmd.toolOnOff": "on | off | activate | deactivate",
@@ -101,7 +105,7 @@ export const enUs: Record<string, string> = {
   "repl.activated": "polyrepl {lang}: {tool} ACTIVE ({other} auto-off, mutually exclusive). {total} tools active.",
   "repl.alreadyActive": "polyrepl {lang}: {tool} already active — hint updated + activeTools re-applied ({other} auto-off, mutually exclusive; cache-flush ensures live routing reflects the new hint immediately).",
   "repl.switchedOff": "polyrepl {lang}: OFF -> {other} ON (auto-exclusive; the polyrepl tool stays active). {detail}",
-  "repl.usage": "usage: /polyrepl lua|python|js on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to the complement; the polyrepl tool is never deactivated)",
+  "repl.usage": "usage: /polyrepl lua|python|js|julia|lisp on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to the complement; the polyrepl tool is never deactivated)",
 
   // Tool activation (RF-189)
   "tool.alreadyActive": "polyrepl tool: already active — no change (idempotent).",
@@ -141,8 +145,8 @@ export const enUs: Record<string, string> = {
   Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.`,
 
   // Usage messages
-  "usage.root": "usage: /polyrepl builtin|extension|lua|python|js [activate|on|deactivate|off] | language [<id>] | libraries install|status",
-  "usage.unknown": "usage: /polyrepl builtin|extension|lua|python|js|javascript activate|on|deactivate|off (alias: on=activate, off=deactivate; js alias: javascript)",
+  "usage.root": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp [activate|on|deactivate|off] | language [<id>] | libraries install|status",
+  "usage.unknown": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|javascript activate|on|deactivate|off (alias: on=activate, off=deactivate; js alias: javascript)",
   "usage.language": "usage: /polyrepl language [<id>]",
 
 // === feat_full_i18n_coverage_plan — Cycle 1 keys ===

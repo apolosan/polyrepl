@@ -283,6 +283,16 @@ class Store:
         self.conn.execute("CREATE TABLE IF NOT EXISTS surfaced (signature TEXT PRIMARY KEY, ts TEXT NOT NULL)")
         # RF-2001/RF-2002 (2026-09-27): give pre-`kind` rows their universe back (risk #3).
         self._backfill_vector_kinds()
+        # L1.5 / Passo 1.5: distinguish historical vector-only rows from rows with a stored body.
+        # This must run in `_migrate` (not after `_backfill_vector_kinds`' return paths): SQLite's
+        # added-column DEFAULT fills old rows with 'present', which is false for vectors that predate
+        # the `bodies` table. Rows with a body are left untouched; repeated migrations are idempotent.
+        self.conn.execute(
+            "UPDATE vectors SET body_status = 'missing' "
+            "WHERE NOT EXISTS (SELECT 1 FROM bodies WHERE bodies.turn_id = vectors.turn_id) "
+            "AND (body_status IS NULL OR body_status != 'missing')"
+        )
+        self.conn.commit()
 
     def _backfill_vector_kinds(self) -> int:
         """RF-2001/RF-2002 + RNF-2006: classify legacy `vectors` rows that predate `kind`.
@@ -335,15 +345,6 @@ class Store:
             except Exception:
                 pass
             return 0
-        # L1.5 / Passo 1.5: backfill — vectors without a body row are explicitly marked 'missing'
-        # so the reader can render a placeholder (T-backfill-01..03). Idempotent: rows already
-        # 'missing' are skipped via the != 'missing' guard.
-        self.conn.execute(
-            "UPDATE vectors SET body_status = 'missing' "
-            "WHERE turn_id NOT IN (SELECT turn_id FROM bodies) "
-            "AND (body_status IS NULL OR body_status != 'missing')"
-        )
-        self.conn.commit()
 
     # ---- skill registry + dedup support ----------------------------------
     def skill_rows(self) -> list:

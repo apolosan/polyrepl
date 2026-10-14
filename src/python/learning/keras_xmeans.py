@@ -7,8 +7,10 @@ Contract:
     the BIC score, so homogeneous data does not explode;
   * degenerate inputs (empty, single point, all-identical) return a valid result instead of raising.
 
-The distance matrix, the assignment step and the centroid update run on `keras.ops`; the scalar BIC
-aggregation is computed with the same tensors so the X-Means pass stays a Keras-side computation.
+When Keras is available, the distance matrix, assignment step and centroid update use `keras.ops`.
+When it is absent, the same deterministic X-Means contract is provided by an optional NumPy
+accelerator or a dependency-free CPU fallback. Clustering already-recorded vectors must not become
+inactive just because the optional Keras accelerator is unavailable.
 """
 import math
 import random
@@ -131,6 +133,178 @@ def _result(k, labels, centroids, hist, t0, degraded=None):
             "degraded": degraded}
 
 
+
+def _distance_sq(a, b):
+    return sum((float(x) - float(y)) ** 2 for x, y in zip(a, b))
+
+
+def _fallback_assign(points, centroids):
+    return [min(range(len(centroids)), key=lambda c: _distance_sq(point, centroids[c]))
+            for point in points]
+
+
+def _fallback_lloyd_iterate(points, initial_centroids, k: int, max_iter: int):
+    """CPU Lloyd pass used when `keras.ops` is unavailable; returns Python lists."""
+    try:
+        import numpy as np
+    except Exception:  # NumPy is an accelerator here, not a hard dependency.
+        np = None
+
+    if np is not None:
+        X = np.asarray(points, dtype=np.float64)
+        C = np.asarray(initial_centroids, dtype=np.float64)
+        labels = None
+        for _ in range(max(1, int(max_iter))):
+            distances = np.sum((X[:, None, :] - C[None, :, :]) ** 2, axis=2)
+            current = np.argmin(distances, axis=1).astype(np.int64).tolist()
+            if labels is not None and current == labels:
+                break
+            labels = current
+            counts = np.bincount(labels, minlength=k).astype(np.float64)
+            sums = np.zeros((k, X.shape[1]), dtype=np.float64)
+            np.add.at(sums, np.asarray(labels, dtype=np.int64), X)
+            C = sums / np.maximum(counts, 1.0)[:, None]
+        return [int(x) for x in (labels or [0] * len(points))], C.tolist()
+
+    X = [list(map(float, point)) for point in points]
+    C = [list(map(float, center)) for center in initial_centroids]
+    labels = None
+    for _ in range(max(1, int(max_iter))):
+        current = _fallback_assign(X, C)
+        if labels is not None and current == labels:
+            break
+        labels = current
+        counts = [0] * k
+        sums = [[0.0] * len(X[0]) for _ in range(k)]
+        for point, label in zip(X, labels):
+            counts[label] += 1
+            for j, value in enumerate(point):
+                sums[label][j] += value
+        C = [[value / max(counts[i], 1) for value in sums[i]] for i in range(k)]
+    return [int(x) for x in (labels or [0] * len(X))], C
+
+
+def _fallback_lloyd(points, k: int, seed: int, max_iter: int):
+    """K-means++ + Lloyd using CPU math when Keras is unavailable."""
+    n = len(points)
+    rnd = random.Random(seed)
+    centers = [list(points[rnd.randrange(n)])]
+    try:
+        import numpy as np
+    except Exception:
+        np = None
+
+    if np is not None:
+        X = np.asarray(points, dtype=np.float64)
+        for _ in range(1, k):
+            C = np.asarray(centers, dtype=np.float64)
+            dists = np.min(np.sum((X[:, None, :] - C[None, :, :]) ** 2, axis=2), axis=1).tolist()
+            total = sum(dists)
+            if total <= 0.0:
+                centers.append(list(points[rnd.randrange(n)]))
+                continue
+            target = rnd.random() * total
+            acc, pick = 0.0, n - 1
+            for i, distance in enumerate(dists):
+                acc += float(distance)
+                if acc >= target:
+                    pick = i
+                    break
+            centers.append(list(points[pick]))
+    else:
+        for _ in range(1, k):
+            dists = [min(_distance_sq(point, center) for center in centers) for point in points]
+            total = sum(dists)
+            if total <= 0.0:
+                centers.append(list(points[rnd.randrange(n)]))
+                continue
+            target = rnd.random() * total
+            acc, pick = 0.0, n - 1
+            for i, distance in enumerate(dists):
+                acc += distance
+                if acc >= target:
+                    pick = i
+                    break
+            centers.append(list(points[pick]))
+    return _fallback_lloyd_iterate(points, centers, k, max_iter)
+
+
+def _fallback_bic(points, labels, centroids, k: int) -> float:
+    """Same BIC objective as `_bic`, without requiring a Keras backend."""
+    n = len(points)
+    d = len(points[0]) if n else 0
+    if not n or not d or not k:
+        return float('-inf')
+    try:
+        import numpy as np
+    except Exception:
+        np = None
+    if np is not None:
+        X = np.asarray(points, dtype=np.float64)
+        C = np.asarray(centroids, dtype=np.float64)
+        L = np.asarray(labels, dtype=np.int64)
+        sse = float(np.sum((X - C[L]) ** 2))
+        counts = np.bincount(L, minlength=k).tolist()
+    else:
+        sse = sum(_distance_sq(point, centroids[label]) for point, label in zip(points, labels))
+        counts = [0] * k
+        for label in labels:
+            counts[label] += 1
+    sigma2 = max(sse / float(n * d), 1e-12)
+    ll = 0.0
+    for count in counts:
+        if count <= 0:
+            continue
+        ll += count * math.log(count / float(n)) - (count * d / 2.0) * math.log(2.0 * math.pi * sigma2) - (count - 1) / 2.0
+    return ll - (k * (d + 1)) / 2.0 * math.log(n)
+
+
+def _xmeans_cpu(points, order, kcap, seed, max_iter, t0):
+    """Deterministic CPU fallback; never marks valid vector clustering as degraded."""
+    n = len(points)
+    X = [list(map(float, points[i])) for i in order]
+    if len({tuple(point) for point in X}) == 1 or kcap < 2:
+        return _result(1, [0] * n, [X[0]], [], t0)
+    try:
+        labels, centroids = _fallback_lloyd(X, 2, seed, max_iter)
+        k, hist, improved = 2, [], True
+        while k < kcap and improved:
+            improved = False
+            bic_before = _fallback_bic(X, labels, centroids, k)
+            candidates = []
+            for ci in range(k):
+                members = [i for i, label in enumerate(labels) if label == ci]
+                if len(members) < 4:
+                    continue
+                sub = [X[i] for i in members]
+                sub_labels, sub_centroids = _fallback_lloyd(sub, 2, seed + 1000 + ci, max_iter)
+                if len(set(sub_labels)) < 2:
+                    continue
+                candidate_labels = list(labels)
+                for j, member in enumerate(members):
+                    candidate_labels[member] = ci if sub_labels[j] == 0 else k
+                candidate_centroids = [list(center) for center in centroids]
+                candidate_centroids[ci] = list(sub_centroids[0])
+                candidate_centroids.append(list(sub_centroids[1]))
+                bic_after = _fallback_bic(X, candidate_labels, candidate_centroids, k + 1)
+                if bic_after > bic_before:
+                    candidates.append((bic_after, candidate_centroids))
+            for _bic_candidate, candidate_centroids in sorted(candidates, key=lambda item: -item[0]):
+                polished_labels, polished_centroids = _fallback_lloyd_iterate(
+                    X, candidate_centroids, k + 1, max_iter)
+                bic_polished = _fallback_bic(X, polished_labels, polished_centroids, k + 1)
+                if bic_polished > bic_before:
+                    labels, centroids = polished_labels, polished_centroids
+                    k += 1
+                    hist.append({"k": k, "bic": bic_polished})
+                    improved = True
+                    break
+        return _result(k, _restore(labels, order, n), centroids, hist, t0)
+    except Exception as exc:  # Valid input should not require a backend to cluster.
+        return _result(1, [0] * n, [X[0]], [], t0,
+                       degraded=f"xmeans_fallback_failed: {type(exc).__name__}: {str(exc)[:120]}")
+
+
 def xmeans(points, k_max: int = None, seed: int = 0, max_iter: int = MAX_ITER) -> dict:
     t0 = time.perf_counter()
     pts = [list(map(float, p)) for p in (points or [])]
@@ -140,9 +314,6 @@ def xmeans(points, k_max: int = None, seed: int = 0, max_iter: int = MAX_ITER) -
     if n == 1:
         return _result(1, [0], [pts[0]], [], t0)
     kk = kkeras.load_keras()
-    if kk is None:
-        return _result(1, [0] * n, [pts[0]], [], t0, degraded="keras_unavailable")
-    ops = kk.ops
     kcap = min(int(k_max or k_max_for(n)), KMAX_CAP, n)
     if len({tuple(p) for p in pts}) == 1 or kcap < 2:
         return _result(1, [0] * n, [pts[0]], [], t0)
@@ -152,6 +323,9 @@ def xmeans(points, k_max: int = None, seed: int = 0, max_iter: int = MAX_ITER) -
     # first centre by index and k-means++ walks the target in row order - both become
     # order-independent once the points are visited in a canonical order.
     order = sorted(range(n), key=lambda i: tuple(pts[i]))
+    if kk is None:
+        return _xmeans_cpu(pts, order, kcap, seed, max_iter, t0)
+    ops = kk.ops
     X = ops.convert_to_tensor([pts[i] for i in order], dtype="float32")
     try:
         labels, centroids = _lloyd(X, 2, seed, max_iter, ops)

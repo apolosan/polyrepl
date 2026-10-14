@@ -38,7 +38,8 @@ describe("SBCL backend discovery (RF-LP-01..02)", () => {
   it("RNF-LP-01: sbclInitPreamble seeds AGENT_STATE hash table and exports dump", async () => {
     const { sbclInitPreamble } = await import("../../../src/repl/backend-sbcl-discovery.js");
     const preamble = sbclInitPreamble("2.4.1");
-    expect(preamble).toContain("AGENT_STATE");
+    expect(preamble).toContain("*agent-state*");
+    expect(preamble).toContain("polyrepl-dump");
     expect(preamble).toContain("2.4.1");
     expect(preamble).toMatch(/^#\?=sbcl=/);  // sentinel prefix
   });

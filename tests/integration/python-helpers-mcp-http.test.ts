@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
+const ROOT = process.cwd();
 
 /**
  * Fake HTTP MCP server in Python.
@@ -140,7 +141,7 @@ afterEach(() => {
 function runPy(script: string): { status: number | null; stdout: string; stderr: string } {
   const wrapped = `
 import sys
-sys.path.insert(0, "/home/einar/Documentos/polyrepl/src/python")
+sys.path.insert(0, "${ROOT}/src/python")
 from helpers import mcp
 ${script}
 `;
@@ -180,6 +181,7 @@ print(repr(out))
     // (NOT a stdio-only rejection).
     const r = runPy(`
 import time
+
 start = time.time()
 out = mcp.tools("fake_remote", "${root}")
 elapsed = time.time() - start

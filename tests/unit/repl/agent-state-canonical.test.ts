@@ -88,11 +88,11 @@ describe("agent_state canonical schema (RF-AGENT-STATE-01..08)", () => {
     expect(loaded.version).toBe(1);
   });
 
-  it("RF-AGENT-STATE-07: round-trip across all three backends (lua, python, js)", async () => {
+  it("RF-AGENT-STATE-07: round-trip across all supported backend labels", async () => {
     const { writeCanonical, readCanonical } = await import(
       "../../../src/repl/agent-state.js"
     );
-    for (const backend of ["lua", "python", "js"] as const) {
+    for (const backend of ["lua", "python", "js", "julia", "lisp"] as const) {
       const target = path.join(tmpDir, `agent_state.${backend}.json`);
       const doc = {
         version: 1 as const,

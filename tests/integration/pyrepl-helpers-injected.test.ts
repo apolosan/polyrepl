@@ -81,7 +81,7 @@ describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", ()
   it("RF-211.2: fs.read_file works as a direct global call (no import)", async () => {
     const r = await session!.execute(
       [
-        "content, _err = fs.read_file('/home/einar/Documentos/polyrepl/package.json', {'head': 2})",
+        `content, _err = fs.read_file('${process.cwd()}/package.json', {'head': 2})`,
         "print('RF211_CONTENT_START:' + content[:64])",
       ].join("\n"),
       { timeoutMs: 15_000 },

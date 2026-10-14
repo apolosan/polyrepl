@@ -176,7 +176,7 @@ describe("RF-330-PANEL-3: toggles page", () => {
     const model = buildPolyreplPanelModel(makeApi());
     const repl = findPanelRow(model, "toggle.repl");
     expect(repl?.kind).toBe("cycle");
-    expect([...(repl?.choices ?? [])]).toEqual(["lua", "python", "js"]);
+    expect([...(repl?.choices ?? [])]).toEqual(["lua", "python", "js", "julia", "lisp"]);
     expect(repl?.value).toBe("python");
     const locale = findPanelRow(model, "toggle.locale");
     expect(locale?.kind).toBe("cycle");

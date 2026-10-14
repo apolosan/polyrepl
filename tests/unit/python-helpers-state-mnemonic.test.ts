@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 const PYRUN = (script: string) =>
   spawnSync("python3", ["-c", script], { encoding: "utf8", timeout: 10000 });
 
-const ROOT = "/home/einar/Documentos/polyrepl";
+const ROOT = process.cwd();
 
 describe("RF-100: python state mnemonic helpers", () => {
   it("RF-100: suggest_key generates snake_case 12-48 chars with rf and mnemonic words", () => {

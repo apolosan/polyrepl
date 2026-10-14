@@ -262,10 +262,12 @@ describe("RF-330-PANEL-11: panel mutations persist through the existing writers"
   it("RF-330-PANEL-11: the REPL cycle persists the language hint and keeps polyrepl active", () => {
     const api = makeApi();
     const controller = createPolyreplPanelController({ api, projectRoot: tmpDir });
-    controller.apply("toggle.repl", 0);
-    expect(readState()["__polyrepl_last_used_language__"]).toBe("js");
-    controller.apply("toggle.repl", 0);
-    expect(readState()["__polyrepl_last_used_language__"]).toBe("lua");
+    // RF-REPL-5: the panel cycle covers every supported backend, including Julia and Lisp.
+    const expected: readonly string[] = ["js", "julia", "lisp", "lua", "python"];
+    for (const language of expected) {
+      controller.apply("toggle.repl", 0);
+      expect(readState()["__polyrepl_last_used_language__"]).toBe(language);
+    }
     expect(api.state.active).toContain("polyrepl");
   });
 

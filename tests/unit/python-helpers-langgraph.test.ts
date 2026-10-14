@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-const ROOT = "/home/einar/Documentos/polyrepl";
+const ROOT = process.cwd();
 const PYRUN = (script: string) =>
   spawnSync("python3", ["-c", script], {
     encoding: "utf8", timeout: 30000,

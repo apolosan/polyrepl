@@ -37,10 +37,15 @@ function makeApi() {
 
 let tmpDir: string;
 let originalCwd: string;
+let originalSessionId: string | undefined;
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-panel-clm-status-"));
   originalCwd = process.cwd();
+  originalSessionId = process.env.POLYREPL_SESSION_ID;
+  // The runtime keys snapshots by POLYREPL_SESSION_ID (falling back to cli-PID).
+  // Pin the fixture to the session used by _setClmSnapshotForTests below.
+  process.env.POLYREPL_SESSION_ID = "default-cli";
   process.chdir(tmpDir);
   resetLiveLocaleForTests();
   resetLiveLanguageForTests();
@@ -53,6 +58,8 @@ afterEach(() => {
   resetLiveLocaleForTests();
   resetLiveLanguageForTests();
   resetClmSessionForTests("default-cli");
+  if (originalSessionId === undefined) delete process.env.POLYREPL_SESSION_ID;
+  else process.env.POLYREPL_SESSION_ID = originalSessionId;
 });
 
 function setClmModeAndSnapshot(mode: "off" | "on" | "debug", bodyText: string): void {

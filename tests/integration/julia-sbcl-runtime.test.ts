@@ -1,83 +1,65 @@
-// tests/integration/julia-sbcl-runtime.test.ts
-// RF-JR-29..40 / RF-LP-29..40: smoke tests for the bridge script loader.
-// Skipped automatically when julia/sbcl is not on PATH.
-import { beforeAll, describe, expect, it } from "vitest";
+// Runtime bridge probes execute real interpreters; deliberately no skips.
+import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
+const JULIA_PROJECT = resolve(ROOT, "src/julia");
 
-function hasBinary(name: string): boolean {
-  const r = spawnSync(name, ["--version"], { stdio: "ignore" });
-  return r.status === 0 || r.status === 1;
-}
-
-describe("Julia REPL bridge (RF-JR-29..40)", () => {
-  let juliaAvailable = false;
-  beforeAll(() => { juliaAvailable = hasBinary("julia"); });
-
-  it("RF-JR-29: bridge.jl file exists", () => {
-    expect(existsSync(`${ROOT}/src/julia/bridge.jl`)).toBe(true);
+describe("Julia REPL bridge runtime (RF-JR-29..40)", () => {
+  it("RF-JR-29: bridge and helpers exist", () => {
+    expect(existsSync(resolve(ROOT, "src/julia/bridge.jl"))).toBe(true);
+    expect(existsSync(resolve(ROOT, "src/julia/helpers.jl"))).toBe(true);
   });
-  it("RF-JR-30: helpers.jl file exists", () => {
-    expect(existsSync(`${ROOT}/src/julia/helpers.jl`)).toBe(true);
+  it("RF-JR-30: installed Julia version is callable", () => {
+    const result = spawnSync(process.env.POLYREPL_JULIA ?? "julia", ["--version"], { encoding: "utf8", timeout: 30_000 });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/julia version/i);
   });
-  if (!juliaAvailable) {
-    it.skip("RF-JR-31: bridge.jl can print version banner (skipped — julia not on PATH)");
-    it.skip("RF-JR-32: bridge.jl handles sentinel nonce+OK (skipped — julia not on PATH)");
-  } else {
-    it("RF-JR-31: bridge.jl can print version banner", () => {
-      const r = spawnSync("julia", [`${ROOT}/src/julia/bridge.jl`], {
-        input: "println(VERSION); exit()\n",
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(r.status).toBe(0);
-      expect(r.stdout.length).toBeGreaterThan(0);
-    });
-    it("RF-JR-32: bridge.jl handles sentinel nonce+OK", () => {
-      const r = spawnSync("julia", [`${ROOT}/src/julia/bridge.jl`], {
-        input: "deadbeef 1+1\n",
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(r.stdout).toMatch(/<<JULIAREPL:deadbeef:OK:2>>/);
-    });
-  }
+  it("RF-JR-31: bridge evaluates expressions and emits a valid frame", () => {
+    const result = spawnSync(process.env.POLYREPL_JULIA ?? "julia",
+      ["--project=" + JULIA_PROJECT, "--startup-file=no", resolve(ROOT, "src/julia/bridge.jl")],
+      { input: "deadbeef 1+1\n", encoding: "utf8", timeout: 120_000 });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/<<JULIAREPL:deadbeef:OK:2>>/);
+  });
+  it("RF-JR-32: bridge reports evaluation exceptions without hanging", () => {
+    const result = spawnSync(process.env.POLYREPL_JULIA ?? "julia",
+      ["--project=" + JULIA_PROJECT, "--startup-file=no", resolve(ROOT, "src/julia/bridge.jl")],
+      { input: 'deadbeef error("bridge-probe")\n', encoding: "utf8", timeout: 120_000 });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/<<JULIAREPL:deadbeef:ERR:.*bridge-probe.*>>/);
+  });
 });
 
-describe("SBCL REPL bridge (RF-LP-29..40)", () => {
-  let sbclAvailable = false;
-  beforeAll(() => { sbclAvailable = hasBinary("sbcl"); });
-
-  it("RF-LP-29: bridge.lisp file exists", () => {
-    expect(existsSync(`${ROOT}/src/sbcl/bridge.lisp`)).toBe(true);
+describe("SBCL REPL bridge runtime (RF-LP-29..40)", () => {
+  it("RF-LP-29: bridge and helpers exist", () => {
+    expect(existsSync(resolve(ROOT, "src/sbcl/bridge.lisp"))).toBe(true);
+    expect(existsSync(resolve(ROOT, "src/sbcl/helpers.lisp"))).toBe(true);
   });
-  it("RF-LP-30: helpers.lisp file exists", () => {
-    expect(existsSync(`${ROOT}/src/sbcl/helpers.lisp`)).toBe(true);
+  it("RF-LP-30: installed SBCL version is callable", () => {
+    const result = spawnSync(process.env.POLYREPL_SBCL ?? "sbcl", ["--version"], { encoding: "utf8", timeout: 30_000 });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/SBCL/i);
   });
-  if (!sbclAvailable) {
-    it.skip("RF-LP-31: bridge.lisp can print version banner (skipped — sbcl not on PATH)");
-    it.skip("RF-LP-32: bridge.lisp handles sentinel nonce+OK (skipped — sbcl not on PATH)");
-  } else {
-    it("RF-LP-31: bridge.lisp can print version banner", () => {
-      const r = spawnSync("sbcl", ["--script", `${ROOT}/src/sbcl/bridge.lisp`], {
-        input: "(format t \"~A~%\" (lisp-implementation-version))",
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(r.status).toBe(0);
-      expect(r.stdout.length).toBeGreaterThan(0);
-    });
-    it("RF-LP-32: bridge.lisp handles sentinel nonce+OK", () => {
-      const r = spawnSync("sbcl", ["--script", `${ROOT}/src/sbcl/bridge.lisp`], {
-        input: "abcdef00 (+ 1 2 3)\n",
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(r.stdout).toMatch(/<<LISPREPL:abcdef00:OK:6>>/);
-    });
-  }
+  it("RF-LP-31: bridge evaluates an expression and emits a valid frame", () => {
+    const result = spawnSync(process.env.POLYREPL_SBCL ?? "sbcl",
+      ["--noinform", "--disable-ldb", "--script", resolve(ROOT, "src/sbcl/bridge.lisp")],
+      { input: "abcdef00 (+ 1 2 3)\n", encoding: "utf8", timeout: 30_000 });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/<<LISPREPL:abcdef00:OK:6>>/);
+  });
+  it("RF-LP-32: bridge reports evaluation exceptions without hanging", () => {
+    const result = spawnSync(process.env.POLYREPL_SBCL ?? "sbcl",
+      ["--noinform", "--disable-ldb", "--script", resolve(ROOT, "src/sbcl/bridge.lisp")],
+      { input: 'abcdef00 (error "bridge-probe")\n', encoding: "utf8", timeout: 30_000 });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/<<LISPREPL:abcdef00:ERR:.*bridge-probe.*>>/);
+  });
 });

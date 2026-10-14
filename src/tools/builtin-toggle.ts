@@ -292,6 +292,8 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.lua"), detail: t("menu.cmd.lua.detail") },
     { token: t("menu.cmd.python"), detail: t("menu.cmd.python.detail") },
     { token: t("menu.cmd.js"), detail: t("menu.cmd.js.detail") },
+    { token: t("menu.cmd.julia"), detail: t("menu.cmd.julia.detail") },
+    { token: t("menu.cmd.lisp"), detail: t("menu.cmd.lisp.detail") },
     { token: t("menu.cmd.language"), detail: t("menu.cmd.language.detail") },
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
@@ -533,7 +535,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-100..RF-105/RF-335/RF-790..793: REPL subdomain (lua|python|js).
       // Auto-exclusive: turning <lang> on/off switches to the 3-way complement.
       // RF-794: "javascript" alias for "js" — handleReplSubcommand maps it; tag lookup uses langKey (normalized above).
-      if (parts[0] === "lua" || parts[0] === "python" || parts[0] === "js" || parts[0] === "javascript") {
+      if (parts[0] === "lua" || parts[0] === "python" || parts[0] === "js" || parts[0] === "javascript" || parts[0] === "julia" || parts[0] === "lisp") {
         try {
           const projectRoot =
             (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
@@ -558,7 +560,9 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           const TAG_BY_LANG: Record<ReplLanguage, string> = {
             lua: "LUAREPL",
             python: "PYREPL",
-            js: "JSREPL", julia: "julia", lisp: "lisp",
+            js: "JSREPL",
+            julia: "JULIAREPL",
+            lisp: "LISPREPL",
           };
           const tag = `[${TAG_BY_LANG[tagLang]}]`;
           notify(`${tag} ${r.message}`, "info");

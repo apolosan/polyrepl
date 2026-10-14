@@ -31,6 +31,47 @@ describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
     session.kill();
   });
 
+  it("RF-95: Lua can restore shared JSON state even when its native snapshot is absent", async () => {
+    const sharedPath = path.join(dir, ".agent", "snapshots", "agent_state.json");
+    fs.mkdirSync(path.dirname(sharedPath), { recursive: true });
+    fs.writeFileSync(sharedPath, JSON.stringify({ from_python: "shared-value", same: "shared-old" }), "utf8");
+    const session = await LuaReplSession.start({ projectRoot: dir });
+    const restored = await session.execute("return AGENT_STATE.from_python", { timeoutMs: 10_000 });
+    if (!restored.ok) throw new Error(restored.error);
+    expect(restored.returns).toContain("shared-value");
+    await session.execute('AGENT_STATE.same = "lua-new"', { timeoutMs: 10_000 });
+    await session.persistSnapshot({ timeoutMs: 10_000 });
+    const merged = JSON.parse(fs.readFileSync(sharedPath, "utf8")) as Record<string, unknown>;
+    expect(merged).toMatchObject({ from_python: "shared-value", same: "lua-new" });
+    session.kill();
+  });
+
+  it("RF-95: Lua writer quotes shared paths and reclaims stale locks", async () => {
+    const quotedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lua' shared state-"));
+    let session: LuaReplSession | undefined;
+    try {
+      const sharedPath = path.join(quotedRoot, ".agent", "snapshots", "agent_state.json");
+      fs.mkdirSync(path.dirname(sharedPath), { recursive: true });
+      fs.writeFileSync(sharedPath, JSON.stringify({ from_js: "quoted-path" }), "utf8");
+      const lockPath = sharedPath + ".lock";
+      fs.mkdirSync(lockPath);
+      const staleTime = new Date(Date.now() - 5 * 60_000);
+      fs.utimesSync(lockPath, staleTime, staleTime);
+      session = await LuaReplSession.start({ projectRoot: quotedRoot });
+      const probe = await session.execute("return AGENT_STATE.from_js", { timeoutMs: 10_000 });
+      if (!probe.ok) throw new Error(probe.error);
+      expect(probe.returns).toContain("quoted-path");
+      await session.execute('AGENT_STATE.from_lua = "saved"', { timeoutMs: 10_000 });
+      await session.persistSnapshot({ timeoutMs: 10_000 });
+      const merged = JSON.parse(fs.readFileSync(sharedPath, "utf8")) as Record<string, unknown>;
+      expect(merged).toMatchObject({ from_js: "quoted-path", from_lua: "saved" });
+      expect(fs.existsSync(lockPath)).toBe(false);
+    } finally {
+      session?.kill();
+      fs.rmSync(quotedRoot, { recursive: true, force: true });
+    }
+  });
+
   it("RF-03/BC-6: a value set through the backend-driven session survives crash + auto-respawn restore", async () => {
     const session = await LuaReplSession.start({ projectRoot: dir });
     await session.execute("AGENT_STATE.seam = 42", { timeoutMs: 10_000 });

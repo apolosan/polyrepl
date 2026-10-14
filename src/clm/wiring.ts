@@ -21,6 +21,7 @@ import { loadSettings } from "./settings.js";
 import { saveSessionState, loadSessionState } from "./session-persistence.js";
 import { recoverSessionState, getContinuityMetric } from "./recovery.js";
 import type { ContextDocumentSnapshot } from "./types.js";
+import { clmSessionId } from "./live-context-tool.js";
 
 /**
  * Minimal API surface the CLM extension needs. The real pi ExtensionAPI is
@@ -52,7 +53,7 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
   //    compact to runManualCompact and annotations ... to runAnnotationsCommand.
   pi.registerCommand("clm", {
     description: "CLM operations: compact | annotations <list|create|resolve|archive|show|clear>",
-    handler: async (rawArgs: string) => {
+    handler: async (rawArgs: string, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
       const trimmed = String(rawArgs ?? "").trim();
       const space = trimmed.indexOf(" ");
       const sub = space < 0 ? trimmed : trimmed.slice(0, space);
@@ -61,7 +62,7 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
         return { ok: true, text: "compact: use the live_context tool with a snapshot" };
       }
       if (sub === "annotations") {
-        return runAnnotationsCommand(rest);
+        return runAnnotationsCommand(rest, clmSessionId(ctx));
       }
       return { ok: false, text: "usage: compact | annotations <action>" };
     },
@@ -98,8 +99,8 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
   });
 
   // 6. session_start hook: recover state, load settings.
-  pi.on("session_start", async (event: { sessionId?: string; snapshot?: ContextDocumentSnapshot }) => {
-    const sid = event?.sessionId ?? "default-cli";
+  pi.on("session_start", async (event: { sessionId?: string; snapshot?: ContextDocumentSnapshot }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+    const sid = clmSessionId(ctx, event?.sessionId);
     const settings = loadSettings();
     const report = recoverSessionState(sid);
     if (report.status === "ok" && report.state) {
@@ -118,8 +119,8 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
   });
 
   // 7. session_end hook: persist state.
-  pi.on("session_end", async (event: { sessionId?: string; state?: any }) => {
-    const sid = event?.sessionId ?? "default-cli";
+  pi.on("session_end", async (event: { sessionId?: string; state?: any }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+    const sid = clmSessionId(ctx, event?.sessionId);
     if (event?.state) {
       saveSessionState(sid, event.state);
     }

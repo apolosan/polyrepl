@@ -1,76 +1,180 @@
 # src/julia/bridge.jl
-# RF-JR-29..40: Julia bridge for polyrepl.
-# Mirrors src/python/bridge.py: reads commands from stdin, executes via eval,
-# emits sentinel-prefixed output. Uses the same protocol as LUAREPL/JSREPL.
-using REPL
+# Persistent, line-framed Julia execution bridge used by juliaRepl.
+using Base64
+using Pkg
+Pkg.activate(@__DIR__; io=devnull)
+using JSON
+using SHA
+using UUIDs
+using Dates
 
-const JULIAREPL_VERSION = v"1.10.0"
 const SENTINEL_PREFIX = "JULIAREPL"
-const POLYREPL_HELPERS = "polyrepl_helpers.jl"
-
-# State mirrors AGENT_STATE on the polyrepl host.
 const AGENT_STATE = Dict{String,Any}()
+const __POLYREPL_DROPPED = Ref(false)
 
-# Run a Julia expression `expr` and return a string representation.
-# Captures stdout to avoid polluting host output.
-function __polyrepl_eval(expr::AbstractString)::String
-    try
-        result = Core.eval(Main, Meta.parse(expr))
-        if result === nothing
-            return "nothing"
-        elseif result isa AbstractString
-            return String(result)
-        else
-            io = IOBuffer()
-            show(io, result)
-            return String(take!(io))
+const helpers_path = joinpath(@__DIR__, "helpers.jl")
+if isfile(helpers_path)
+    include(helpers_path)
+end
+
+function __polyrepl_snapshot_path()::String
+    return get(ENV, "POLYREPL_AGENT_STATE_PATH", "")
+end
+
+function __polyrepl_clean_json(value, depth::Int=0)
+    depth > 32 && return __POLYREPL_DROPPED
+    if value === nothing || value isa Bool || value isa Integer || value isa AbstractString
+        return value
+    elseif value isa AbstractFloat
+        return isfinite(value) ? value : __POLYREPL_DROPPED
+    elseif value isa AbstractDict
+        cleaned = Dict{String,Any}()
+        for (key, item) in value
+            item_clean = __polyrepl_clean_json(item, depth + 1)
+            item_clean === __POLYREPL_DROPPED && continue
+            cleaned[string(key)] = item_clean
         end
+        return cleaned
+    elseif value isa AbstractArray || value isa Tuple
+        cleaned = Any[]
+        for item in value
+            item_clean = __polyrepl_clean_json(item, depth + 1)
+            item_clean === __POLYREPL_DROPPED && continue
+            push!(cleaned, item_clean)
+        end
+        return cleaned
+    end
+    return __POLYREPL_DROPPED
+end
+
+function __polyrepl_read_shared_state(path::String)::Dict{String,Any}
+    isfile(path) || return Dict{String,Any}()
+    try
+        root = JSON.parsefile(path)
+        root isa AbstractDict || return Dict{String,Any}()
+        wrapped = haskey(root, "version") && haskey(root, "backend") &&
+                  haskey(root, "created_at") && haskey(root, "data")
+        data = wrapped ? get(root, "data", nothing) : root
+        data isa AbstractDict || return Dict{String,Any}()
+        return Dict{String,Any}(string(k) => v for (k, v) in data)
     catch err
-        return sprint(showerror, err)
+        println(stderr, "[juliaRepl] ignoring corrupt shared AGENT_STATE: ", sprint(showerror, err))
+        return Dict{String,Any}()
     end
 end
 
-# Emit a sentinel line: <<JULIAREPL:<nonce>:OK|ERR|REQ:<payload>>>.
+function __polyrepl_load_state!()
+    path = __polyrepl_snapshot_path()
+    isempty(path) && return
+    for (key, value) in __polyrepl_read_shared_state(path)
+        AGENT_STATE[key] = value
+    end
+end
+
+function __polyrepl_save_state!()
+    path = __polyrepl_snapshot_path()
+    isempty(path) && return nothing
+    mkpath(dirname(path))
+    lock_dir = path * ".lock"
+    deadline = time() + 15.0
+    acquired = false
+    while !acquired
+        try
+            mkdir(lock_dir)
+            try chmod(lock_dir, 0o700) catch end
+            acquired = true
+        catch err
+            if !isdir(lock_dir)
+                return sprint(showerror, err)
+            end
+            try
+                if time() - stat(lock_dir).mtime > 120
+                    rm(lock_dir; recursive=true, force=true)
+                    continue
+                end
+            catch
+            end
+            time() >= deadline && return "timed out waiting for AGENT_STATE lock"
+            sleep(0.025)
+        end
+    end
+
+    temporary = path * "." * string(getpid()) * "." * string(uuid4()) * ".tmp"
+    try
+        # Shared state is a plain JSON object; this is the format read by Lua, JS and Python.
+        # Merge against the latest on-disk map so disjoint updates from another REPL survive.
+        merged = __polyrepl_read_shared_state(path)
+        local_state = __polyrepl_clean_json(AGENT_STATE)
+        local_state isa AbstractDict || (local_state = Dict{String,Any}())
+        for (key, value) in local_state
+            merged[string(key)] = value
+        end
+        open(temporary, "w") do io
+            write(io, JSON.json(merged))
+            write(io, "\n")
+        end
+        try chmod(temporary, 0o600) catch end
+        mv(temporary, path; force=true)
+        return nothing
+    catch err
+        try rm(temporary; force=true) catch end
+        return sprint(showerror, err)
+    finally
+        try rm(lock_dir; recursive=true, force=true) catch end
+    end
+end
+
+__polyrepl_load_state!()
+
 function __polyrepl_emit(nonce::String, kind::String, payload::String="")
-    println(string("<<", SENTINEL_PREFIX, ":", nonce, ":", kind, ":", payload, ">>"))
+    # Keep each protocol response on one line; preserve line breaks visibly.
+    safe = replace(replace(replace(payload, "\r" => "\\r"), "\n" => "\\n"), ">>" => "> >")
+    println("<<", SENTINEL_PREFIX, ":", nonce, ":", kind, ":", safe, ">>")
     flush(stdout)
 end
 
-# Read one non-empty line from stdin, with a 30s safety timeout.
-function __polyrepl_readline()::String
-    # Cooperative: just readline; the host enforces timeout by SIGKILL.
-    line = readline()
-    line === nothing ? "" : String(line)
-end
-
-# Initialize: read the preamble from the host, dump AGENT_STATE if needed,
-# then enter the main loop.
-function __polyrepl_init()
-    # Load helpers from the host if shipped via stdin prelude.
-    for line in eachline(stdin)
-        s = String(strip(line))
-        if startswith(s, "@polyrepl-prelude-end")
-            break
+function __polyrepl_eval(expr::String)::Tuple{String,String}
+    try
+        result = Core.eval(Main, Meta.parse("begin\n" * expr * "\nend"))
+        value = if result === nothing
+            "nothing"
+        elseif result isa AbstractString
+            String(result)
+        else
+            sprint(show, result)
         end
+        return ("OK", value)
+    catch err
+        return ("ERR", sprint(showerror, err))
     end
 end
 
-# Drain any pending prelude before entering the loop.
-__polyrepl_init()
+# The host sends b64:<UTF-8 base64> so multiline snippets remain a single frame.
+function decode_code(payload::String)::String
+    startswith(payload, "b64:") || return payload
+    return String(base64decode(payload[5:end]))
+end
 
-# Main REPL loop.
-while true
-    raw = __polyrepl_readline()
-    isempty(raw) && continue
-    # Extract the nonce (everything before the first space, or the whole line).
-    parts = split(raw, " ", limit=2)
-    nonce = String(parts[1])
-    expr = length(parts) >= 2 ? String(parts[2]) : ""
-    if isempty(expr)
-        # Just respond OK with no payload (ping/heartbeat).
-        __polyrepl_emit(nonce, "OK", "")
-        continue
+while !eof(stdin)
+    raw = try
+        readline(stdin)
+    catch err
+        err isa EOFError ? "" : rethrow()
     end
-    result = __polyrepl_eval(expr)
-    __polyrepl_emit(nonce, "OK", result)
+    isempty(raw) && break
+    split_at = findfirst(==(' '), raw)
+    if split_at === nothing
+        nonce, payload = raw, ""
+    else
+        nonce = raw[1:prevind(raw, split_at)]
+        payload = raw[nextind(raw, split_at):end]
+    end
+    isempty(nonce) && continue
+    kind, result = __polyrepl_eval(decode_code(payload))
+    save_error = __polyrepl_save_state!()
+    if save_error !== nothing
+        kind = "ERR"
+        result = "AGENT_STATE persistence failed: " * save_error
+    end
+    __polyrepl_emit(nonce, kind, result)
 end

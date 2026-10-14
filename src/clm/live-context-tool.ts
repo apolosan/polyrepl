@@ -9,6 +9,7 @@ import { redactBody, validateBodySafety } from './redact-body.js';
 import { makeMirrorSnapshot } from './mirror-snapshot.js';
 import { renderContextDocument, applyContextDocument } from './context-document.js';
 import type { ContextDocumentSnapshot } from './types.js';
+import { resolveClmSessionId, type ClmSessionContext } from './session-id.js';
 
 const sessionBuffer = new Map<string, ClmEditBuffer>();
 const sessionSnapshot = new Map<string, ContextDocumentSnapshot>();
@@ -26,8 +27,8 @@ export function _setClmBufferForTests(sessionId: string, buf: ClmEditBuffer): vo
   sessionBuffer.set(sessionId, buf);
 }
 
-function currentSessionId(): string {
-  return process.env.POLYREPL_SESSION_ID ?? 'default-cli';
+function currentSessionId(ctx?: ClmSessionContext): string {
+  return resolveClmSessionId(ctx);
 }
 
 function getBuffer(sessionId: string): ClmEditBuffer {
@@ -58,11 +59,11 @@ export const liveContextTool = {
     'Structural edits to the mirrored conversation context. ' +
     'ONLY the main LLM can use this tool; sub-LLMs read the mirror but cannot edit.',
   parameters: OpSchema,
-  async execute(_id: string, params: any): Promise<LiveContextToolResult> {
+  async execute(_id: string, params: any, ctx?: ClmSessionContext): Promise<LiveContextToolResult> {
     if (!isClmEnabled()) {
       return { content: [{ type: 'text' as const, text: 'POLYREPL_CLM is off.' }] };
     }
-    const sessionId = currentSessionId();
+    const sessionId = currentSessionId(ctx);
     const snap = sessionSnapshot.get(sessionId);
     switch (params.op) {
       case 'headers': {
@@ -79,6 +80,12 @@ export const liveContextTool = {
       case 'edit': {
         const v = validateBodySafety(params.body);
         if (!v.ok) throw new Error(v.reason);
+        if (snap) {
+          const target = snap.blocks.find((block) => block.id === params.block_id);
+          if (!target) throw new Error(`block not found: ${params.block_id}`);
+          if (target.protected) throw new Error(`block is protected: ${params.block_id}`);
+          if (getBuffer(sessionId).hasPendingRemoveId(params.block_id)) throw new Error(`block is already queued for removal: ${params.block_id}`);
+        } else throw new Error('no live context snapshot is available for editing');
         const op: ClmEditOp = { kind: 'edit', block_id: params.block_id, body: params.body };
         const r = getBuffer(sessionId).push(op);
         if (!r.ok) throw new Error(r.reason);
@@ -87,12 +94,23 @@ export const liveContextTool = {
       case 'add': {
         if (!/^[A-Za-z0-9_-]+$/.test(String(params.new_id))) throw new Error('new_id must match ^[A-Za-z0-9_-]+$');
         if (!/^[A-Za-z][A-Za-z0-9_.:-]*$/.test(String(params.role))) throw new Error('role must match ^[A-Za-z][A-Za-z0-9_.:-]*$');
+        const bodyCheck = validateBodySafety(params.body);
+        if (!bodyCheck.ok) throw new Error(bodyCheck.reason);
+        if (snap?.blocks.some((block) => block.id === params.new_id) || getBuffer(sessionId).hasPendingAddId(params.new_id)) {
+          throw new Error('new_id already exists in the current context or pending edit buffer');
+        }
         const op: ClmEditOp = { kind: 'add', new_id: params.new_id, role: params.role, body: params.body };
         const r = getBuffer(sessionId).push(op);
         if (!r.ok) throw new Error(r.reason);
         return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, op: 'add', new_id: params.new_id }) }], details: { pending: true } };
       }
       case 'remove': {
+        if (snap) {
+          const target = snap.blocks.find((block) => block.id === params.block_id);
+          if (!target) throw new Error(`block not found: ${params.block_id}`);
+          if (target.protected) throw new Error(`block is protected: ${params.block_id}`);
+          if (getBuffer(sessionId).hasPendingRemoveId(params.block_id)) throw new Error(`block is already queued for removal: ${params.block_id}`);
+        } else throw new Error('no live context snapshot is available for removal');
         const op: ClmEditOp = { kind: 'remove', block_id: params.block_id };
         const r = getBuffer(sessionId).push(op);
         if (!r.ok) throw new Error(r.reason);
@@ -108,7 +126,7 @@ export const liveContextTool = {
 // Runtime wiring helpers (RF-W3/W4/W6/W7). The pi.on('context'|'turn_end'|
 // 'session_start') hooks in src/index.ts import these to coordinate with the
 // live_context tool's in-memory buffer and snapshot cache. Same Map keys as
-// the tool's sessionId (process.env.POLYREPL_SESSION_ID ?? 'default-cli').
+// the tool's sessionId (host session ID, then explicit override, then proc-<pid>).
 // ============================================================================
 
 /** Drop the in-memory buffer AND snapshot for a session. Used by the tool on
@@ -141,44 +159,79 @@ export function getClmBufferSize(sessionId: string): number {
 }
 
 /** Canonical sessionId resolver — same rule as the tool. */
-export function clmSessionId(): string {
-  return currentSessionId();
+export function clmSessionId(ctx?: ClmSessionContext, explicitSessionId?: unknown): string {
+  return resolveClmSessionId(ctx, explicitSessionId);
 }
 
 /** Apply a sequence of buffered edit ops to the current snapshot and write
  *  the result to `mirrorStore` (if provided). Returns the new snapshot and
  *  the ApplyResult. If the session has no snapshot, returns undefined. */
-export function flushClmEdits(
+export async function flushClmEdits(
   sessionId: string,
   mirrorStore?: { write: (text: string) => Promise<void> },
-): { snapshot: ContextDocumentSnapshot; applied: number; reason?: string } | undefined {
+): Promise<{ snapshot: ContextDocumentSnapshot; applied: number; reason?: string } | undefined> {
   const snap = sessionSnapshot.get(sessionId);
   if (!snap) return undefined;
   const buf = sessionBuffer.get(sessionId);
   if (!buf || buf.size() === 0) return { snapshot: snap, applied: 0 };
-  // We persist the snapshot's current text to mirror as the baseline; for v1 the
-  // apply path is non-destructive (applyContextDocument always returns
-  // accepted=true with the original messages). On top of that, drained edits
-  // are folded into the snapshot revision by bumping the revision and re-rendering.
+
   const drained = buf.drain();
-  const next = renderContextDocument(snap.messages, {
-    revision: snap.revision + 1,
-    documentSeed: snap.documentId.split(":")[1] ?? "seed",
-  });
-  // Project the drained ops into the next revision's text via applyContextDocument
-  // for each one. v1 keeps it simple: only the snapshot text persists; the
-  // detailed projection is owned by applyContextDocument's caller in future cycles.
-  const editedText = next.text;
-  const result = applyContextDocument(next, editedText, { editingMode: "clm" });
-  if (!result.accepted) {
-    return { snapshot: snap, applied: 0, reason: result.reason ?? "apply refused" };
-  }
-  sessionSnapshot.set(sessionId, next);
-  if (mirrorStore) {
-    // Best-effort async write — fire-and-forget; the caller does not need to wait.
-    void mirrorStore.write(next.text).catch((e) => {
-      console.warn("polyrepl: failed to persist CLM mirror after flush", e);
+  try {
+    // Keep each block's identity while applying a batch; generated positional IDs
+    // are allowed to change only after the entire batch has been projected.
+    const entries = snap.blocks.map((block) => ({
+      id: block.id,
+      protected: block.protected,
+      message: { ...(snap.messages[block.index] ?? block.source), __clmBlockId: block.id },
+    }));
+
+    for (const op of drained) {
+      if (op.kind === 'add') {
+        if (entries.some((entry) => entry.id === op.new_id)) {
+          throw new Error(`CLM add refused: block id already exists (${op.new_id})`);
+        }
+        const message = { role: op.role, content: op.body, __clmBlockId: op.new_id };
+        const lastProtected = entries.length > 0 && entries[entries.length - 1]!.protected;
+        entries.splice(lastProtected ? entries.length - 1 : entries.length, 0, {
+          id: op.new_id, protected: false, message,
+        });
+        continue;
+      }
+
+      const index = entries.findIndex((entry) => entry.id === op.block_id);
+      if (index < 0) throw new Error(`CLM ${op.kind} refused: block not found (${op.block_id})`);
+      const target = entries[index]!;
+      if (target.protected) throw new Error(`CLM ${op.kind} refused: block is protected (${op.block_id})`);
+      if (op.kind === 'edit') {
+        const check = validateBodySafety(op.body);
+        if (!check.ok) throw new Error(check.reason);
+        target.message = { ...target.message, content: op.body };
+      } else {
+        entries.splice(index, 1);
+      }
+    }
+
+    const messages = entries.map((entry) => entry.message);
+    const next = renderContextDocument(messages, {
+      revision: snap.revision + 1,
+      documentSeed: snap.documentId.split(':')[1] ?? 'seed',
     });
+    // Keep the canonical document validator in the projection path. It rejects
+    // truncated/malformed envelopes before changing either memory or disk.
+    const validation = applyContextDocument(next, next.text, { editingMode: 'clm' });
+    if (!validation.accepted) throw new Error(validation.reason ?? 'CLM projection refused');
+
+    // Await durable persistence before publishing the new in-memory snapshot.
+    if (mirrorStore) await mirrorStore.write(next.text);
+    sessionSnapshot.set(sessionId, next);
+    return { snapshot: next, applied: drained.length };
+  } catch (error) {
+    // Do not lose user edits after an invalid operation or a filesystem error.
+    buf.requeue(drained);
+    return {
+      snapshot: snap,
+      applied: 0,
+      reason: error instanceof Error ? error.message : String(error),
+    };
   }
-  return { snapshot: next, applied: drained.length };
 }

@@ -118,9 +118,9 @@ function makeFakePi() {
     hooks,
     registeredTools,
     appendedEntries,
-    emit: async (event: string, payload: unknown) => {
+    emit: async (event: string, payload: unknown, ctx?: { cwd?: string }) => {
       const arr = hooks.get(event) ?? [];
-      for (const h of arr) await h(payload);
+      for (const h of arr) await (h as (payload: unknown, ctx?: { cwd?: string }) => Promise<unknown>)(payload, ctx);
     },
   };
 }
@@ -157,6 +157,28 @@ describe("RF-W3: pi.on('context', ...) renders ContextDocumentSnapshot", () => {
     const last = mirrorSink.written[mirrorSink.written.length - 1]!;
     expect(last).toMatch(/LIVE_CONTEXT/);
     expect(last).toMatch(/CTX_TURN/);
+  });
+
+  it("RF-W3.3: production context hook writes LIVE_CONTEXT.md to the project CLM directory", async () => {
+    process.env.POLYREPL_CLM = "on";
+    process.env.POLYREPL_SESSION_ID = "real-mirror-test";
+    delete (globalThis as any).__clmMirrorWrite__;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "clm-real-mirror-"));
+    try {
+      const fake = makeFakePi();
+      polyreplExtension(fake.pi);
+      await fake.emit("context", { messages: [
+        { role: "user", content: "persist-me", timestamp: 1 },
+        { role: "assistant", content: "response", timestamp: 2 },
+      ] }, { cwd: root });
+      const file = path.join(root, ".agent", "clm", "pi-clm-polyrepl-real-mirror-test", "LIVE_CONTEXT.md");
+      expect(fs.existsSync(file)).toBe(true);
+      expect(fs.readFileSync(file, "utf8")).toContain("persist-me");
+      expect(fs.readFileSync(file, "utf8")).toContain("[[/LIVE_CONTEXT]]");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      delete process.env.POLYREPL_SESSION_ID;
+    }
   });
 
   it("RNF-W3.2: a 'context' hook error does not throw out of emit()", async () => {
