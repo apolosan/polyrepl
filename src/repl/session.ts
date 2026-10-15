@@ -534,6 +534,10 @@ export class LuaReplSession {
     if (isPy) this.pyBridgeLines = [];
     const stdin = child.stdin;
     const stdout = child.stdout;
+    // RF-ECHO: one cleanup closure so every resolve path strips the same way,
+    // including the exact echoed input line (readline-backed REPLs echo it).
+    const strip = (raw: string): string =>
+      stripReplNoise(raw, { firstRead: !this.firstReadDone, sentLine: line });
     return new Promise<TurnResult>((resolve) => {
       let settled = false;
       let retsBuffered = false;
@@ -560,7 +564,7 @@ export class LuaReplSession {
         resolve({
           ok: false,
           error: `execution timed out after ${timeoutMs}ms`,
-          output: stripReplNoise(collectedText(), { firstRead: !this.firstReadDone }),
+          output: strip(collectedText()),
           details: { policy },
         });
       }, timeoutMs);
@@ -572,7 +576,7 @@ export class LuaReplSession {
           resolve({
             ok: false,
             error: "repl process exited before sentinel",
-            output: stripReplNoise(collectedText(), { firstRead: !this.firstReadDone }),
+            output: strip(collectedText()),
           });
         }
       };
@@ -591,7 +595,7 @@ export class LuaReplSession {
         resolve({
           ok: false,
           error: "turn cancelled by abort signal",
-          output: stripReplNoise(collectedText(), { firstRead: !this.firstReadDone }),
+          output: strip(collectedText()),
         });
       };
       if (signal) {
@@ -622,7 +626,7 @@ export class LuaReplSession {
           // RF-795: JS bridge emits JSREPL-prefixed sentinels; Lua keeps LUAREPL.
           const sentinel = parseSentinelLine(lineOut.trim(), isPy ? "PYREPL" : isJs ? "JSREPL" : "LUAREPL");
           if (sentinel && sentinel.nonce === nonce) {
-            const output = stripReplNoise(collectedText(), { firstRead: !this.firstReadDone });
+            const output = strip(collectedText());
             this.firstReadDone = true;
             cleanup();
             settled = true;

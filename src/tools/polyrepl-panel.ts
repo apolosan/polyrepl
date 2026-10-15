@@ -45,8 +45,10 @@ import {
   rememberLearningMode,
 } from "../repl/learning-flag.js";
 import { recallClmActive } from "../clm/clm-flag.js";
-import { computeClmMetrics, formatBytes, formatRolesBreakdown } from "../clm/metrics.js";
+import { computeClmMetrics, formatTokens, formatRolesBreakdown } from "../clm/metrics.js";
 import { clmSessionId, getClmBufferSize, getClmSnapshotForSession } from "../clm/live-context-tool.js";
+import { mirrorPathForSession } from "../clm/mirror-store.js";
+import * as path from "node:path";
 import { recallLanguage, rememberLanguage, type PolyreplLanguage } from "./polyrepl.js";
 
 /** The four pages, mirroring the `/clm` panel (overview · input · edits · settings). */
@@ -116,6 +118,7 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.learning.knobs", key: "menu.cmd.learning.knobs" },
   { id: "cmd.typesafeai", key: "menu.cmd.typesafeai" },
   { id: "cmd.libraries", key: "menu.cmd.libraries" },
+  { id: "cmd.binaries", key: "menu.cmd.binaries" },
   { id: "cmd.toolOnOff", key: "menu.cmd.toolOnOff" },
 ];
 
@@ -145,15 +148,33 @@ function cycleValue(choices: readonly string[], current: string, delta: number):
  * no turn has rendered a snapshot yet (so the panel doesn't carry stale rows).
  */
 function buildClmSnapshotReadouts(projectRoot: string | undefined): PolyreplPanelRow[] {
-  const snapshot = getClmSnapshotForSession(clmSessionId());
+  const sessionId = clmSessionId();
+  const snapshot = getClmSnapshotForSession(sessionId);
   const metrics = computeClmMetrics(snapshot);
-  const pending = getClmBufferSize(clmSessionId());
+  const pending = getClmBufferSize(sessionId);
+  // RNF-CLM-TOKENS-MIRROR: surface the physical LIVE_CONTEXT.md location for the
+  // current session and report the managed/injected sizes in TOKENS — the unit
+  // the context window consumes. RNF-330-PANEL-8 (RNF-628 parity): the panel
+  // NEVER leaks an absolute filesystem path, so the location is rendered
+  // relative to the project root (or as the session directory + filename when
+  // the base dir lives elsewhere, e.g. POLYREPL_CLM_BASE_DIR). The absolute
+  // path is always available through `/polyrepl clm status`.
+  const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? (projectRoot ? path.join(projectRoot, ".agent", "clm") : undefined);
+  const absoluteMirror = mirrorPathForSession({ sessionId, baseDir });
+  let mirrorLocation = `${path.basename(path.dirname(absoluteMirror))}/${path.basename(absoluteMirror)}`;
+  if (projectRoot) {
+    const relative = path.relative(projectRoot, absoluteMirror);
+    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+      mirrorLocation = relative;
+    }
+  }
   const out: PolyreplPanelRow[] = [
     { id: "status.clm.blocks", kind: "readout", label: t("menu.status.clmBlocks"), value: String(snapshot?.blocks.length ?? 0) },
-    { id: "status.clm.managed", kind: "readout", label: t("menu.status.clmManaged"), value: formatBytes(metrics.managedBytes) },
-    { id: "status.clm.injected", kind: "readout", label: t("menu.status.clmInjected"), value: formatBytes(metrics.injectedBytes) },
+    { id: "status.clm.managed", kind: "readout", label: t("menu.status.clmManaged"), value: formatTokens(metrics.managedTokens) },
+    { id: "status.clm.injected", kind: "readout", label: t("menu.status.clmInjected"), value: formatTokens(metrics.injectedTokens) },
     { id: "status.clm.protected", kind: "readout", label: t("menu.status.clmProtected"), value: String(metrics.protectedBlocks) },
     { id: "status.clm.roles", kind: "readout", label: t("menu.status.clmRoles"), value: formatRolesBreakdown(metrics.rolesBreakdown) },
+    { id: "status.clm.mirror", kind: "readout", label: t("menu.status.clmMirror"), value: mirrorLocation },
   ];
   if (pending > 0) {
     out.push({ id: "status.clm.pending", kind: "readout", label: t("menu.status.clmPending"), value: String(pending) });

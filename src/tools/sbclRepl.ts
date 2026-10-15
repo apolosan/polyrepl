@@ -1,8 +1,94 @@
 // src/tools/sbclRepl.ts
 // RF-LP-21..28: persistent SBCL REPL tool — routes through SbclReplSession
 // which keeps a long-lived `sbcl --script` process open across tool calls.
+//
+// RF-LP-91: emits the standard envelope (`## [LISPREPL]` + [ENV]/[HELPERS]/
+// [STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]) so the polyrepl renderer, the
+// collapsed preview header, and the agent's view of the turn are all
+// consistent with the other backends (Lua/Python/JS). Prior to this fix the
+// tool returned raw text and the collapsed preview rendered as `[LUAREPL]`,
+// which silently mislabelled Lisp turns as Lua.
+//
+// RF-LP-93: full parity with the jsrepl learner surface — [CONTEXT],
+// [SITUATION], [RECOMMENDED_ACTIONS], [LEARNING], [REFLECTION] (with the JEV
+// [reinforcement] when typesafeai is on), telemetry and the
+// (environment, action, score) pair. Before this fix `/polyrepl learning on`
+// and `/polyrepl typesafeai on` had NO effect on Lisp turns.
 import { Type } from "typebox";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type {
+  AgentToolResult,
+  ExtensionAPI,
+  Theme,
+  ToolRenderResultOptions,
+} from "@earendil-works/pi-coding-agent";
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  getMarkdownTheme,
+  truncateHead,
+} from "@earendil-works/pi-coding-agent";
+import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
+import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { resolveExtensionRoot } from "../repl/extension-root.js";
+import { consumeHelpersSection } from "../repl/helpers-gate.js";
+import {
+  buildSbclContextReadSnippet,
+  buildSbclContextWriteSnippet,
+  parseJsContextReadOutput,
+} from "../repl/context.js";
+import { runLearnerPipeline, recordLearnerTurn } from "../repl/learner-pipeline.js";
+import { buildToolText, type TruncationShape } from "./format.js";
+import { getPolyreplVersion } from "../version.js";
+
+const extensionRootPath = resolveExtensionRoot();
+const HELPERS_PATH = path.join(extensionRootPath, "src/sbcl/helpers.lisp");
+
+/** RF-LP-68: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
+const lastStateKeys = new Map<string, string[]>();
+
+/** RF-LP-91: read the AGENT_STATE keys from the canonical snapshot, if any. */
+function readAgentStateKeys(snapshotPath: string | null): string[] {
+  if (!snapshotPath) return [];
+  try {
+    const text = fs.readFileSync(snapshotPath, "utf8");
+    const parsed = JSON.parse(text);
+    const data = parsed && typeof parsed === "object" ? (parsed as { data?: Record<string, unknown> }).data : undefined;
+    return data && typeof data === "object" ? Object.keys(data) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** RF-LP-91: read the snapshot file size + key count, best-effort. */
+function readSnapshotMeta(snapshotPath: string | null): { bytes: number; keyCount: number } | undefined {
+  if (!snapshotPath) return undefined;
+  try {
+    const stat = fs.statSync(snapshotPath);
+    const keys = readAgentStateKeys(snapshotPath);
+    return { bytes: stat.size, keyCount: keys.length };
+  } catch {
+    return undefined;
+  }
+}
+
+/** RF-LP-91: render the helpers catalog (best-effort, cached after first call). */
+let cachedHelpersCatalog: string | null = null;
+function readHelpersCatalog(): string {
+  if (cachedHelpersCatalog !== null) return cachedHelpersCatalog;
+  try {
+    const text = fs.readFileSync(HELPERS_PATH, "utf8");
+    // Extract just the defun signatures so the envelope stays compact.
+    const lines = text.split(/\r?\n/).filter((l) => /^\s*\(defun\s+/.test(l));
+    cachedHelpersCatalog = lines.length > 0
+      ? lines.map((l) => l.trim()).filter((s) => s.length > 0).slice(0, 30).join("\n")
+      : "(no helpers registered)";
+  } catch {
+    cachedHelpersCatalog = "(helpers catalog unavailable)";
+  }
+  return cachedHelpersCatalog;
+}
 
 export const sbclReplTool = {
   name: "sbclRepl",
@@ -21,26 +107,163 @@ export const sbclReplTool = {
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
-    ctx?: { cwd?: string },
-  ) {
+    ctx?: {
+      cwd?: string;
+      sessionManager?: { getSessionId?: () => unknown };
+      modelRegistry?: unknown;
+      model?: unknown;
+    },
+  ): Promise<AgentToolResult<Record<string, unknown>>> {
     if (signal?.aborted) throw new Error("[CANCELLED] sbcl turn aborted before start");
     const projectRoot = ctx?.cwd ?? process.cwd();
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 30000, 100), 1_800_000);
     const { getSbclSession } = await import("../repl/sbcl-session.js");
     const session = getSbclSession(projectRoot);
+    const startedAt = Date.now();
     let r: import("../repl/sbcl-session.js").SbclExecuteResult;
     try {
       r = await session.execute(params.code, timeoutMs, signal);
     } catch (e) {
+      // Even on infrastructure failures, render an envelope so the renderer
+      // shows the correct ## [LISPREPL] header (instead of falling back to
+      // raw text and being misclassified as LUAREPL).
+      const envelope = buildEnvelope({
+        env: { lang: "lisp", node: "?", rep: "sbcl", polyrepl: getPolyreplVersion() },
+        stateKeys: [],
+        agentVersion: 0,
+        input: params.code,
+        output: `SBCL session error: ${e instanceof Error ? e.message : String(e)}. Is sbcl on PATH?`,
+      });
       return {
-        content: [{ type: "text" as const, text: `SBCL session error: ${e instanceof Error ? e.message : String(e)}. Is sbcl on PATH?` }],
-        details: { backend: "lisp", version: "2.4.0", ok: false, error: String(e) },
+        content: [{ type: "text" as const, text: envelope }],
+        details: { backend: "lisp", version: "2.4.0", ok: false, error: String(e), envelope },
       };
     }
+    const durationMs = Date.now() - startedAt;
+
+    // RF-LP-91: the dump section reports the canonical snapshot path + size so
+    // the user always knows where the AGENT_STATE lives on disk.
+    const snapshotPath = path.join(projectRoot, ".agent", "snapshots", "agent_state.json");
+    const stateKeys = readAgentStateKeys(snapshotPath);
+    const prevStateKeys = lastStateKeys.get(projectRoot);
+    const dumpMeta = readSnapshotMeta(snapshotPath);
+    const dumpSection = r.ok
+      ? (dumpMeta && dumpMeta.bytes > 0
+          ? { ok: true as const, path: snapshotPath, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
+          : { ok: false as const, reason: "snapshot not present" })
+      : undefined;
+
+    // RF-LP-93: learner + JEV pipeline (context, situation, recommendations,
+    // learning, reflection). Degrades gracefully without a sub-LLM/JEV.
+    const pipeline = await runLearnerPipeline({
+      projectRoot,
+      language: "lisp",
+      code: params.code,
+      ok: r.ok,
+      ...(r.ok ? {} : { error: r.error ?? "unknown" }),
+      durationMs,
+      rawOutput: r.value,
+      stateKeys,
+      ...(prevStateKeys ? { prevStateKeys } : {}),
+      dumpOk: dumpSection?.ok === true,
+      ctx: ctx ?? {},
+      signal,
+      readContext: async () => {
+        const read = await session.execute(buildSbclContextReadSnippet(), 5000, signal);
+        return read.ok ? parseJsContextReadOutput(read.value) : null;
+      },
+      writeContext: async (state) => {
+        await session.execute(buildSbclContextWriteSnippet(state), 5000, signal);
+      },
+    });
+    lastStateKeys.set(projectRoot, stateKeys);
+
+    const envelope = buildEnvelope({
+      env: { lang: "lisp", node: "?", rep: "sbcl", polyrepl: getPolyreplVersion() },
+      stateKeys,
+      agentVersion: 0,
+      input: params.code,
+      output: pipeline.turnOutput,
+      // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
+      // per session (shared gate re-armed on session_start / session_compact).
+      helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
+      learning: pipeline.learningSections.learning,
+      situation: pipeline.learningSections.situation,
+      recommendedActions: pipeline.learningSections.recommendedActions,
+      context: pipeline.contextSection,
+      reflection: pipeline.reflection,
+      ...(dumpSection ? { dump: dumpSection } : {}),
+    });
+
+    recordLearnerTurn({
+      projectRoot,
+      language: "lisp",
+      code: params.code,
+      ok: r.ok,
+      ...(r.ok ? {} : { error: r.error ?? "unknown" }),
+      durationMs,
+      rawOutput: r.value,
+      envelope,
+      reflection: pipeline.reflection,
+      ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
+      ...(pipeline.situationSection ? { situationSection: pipeline.situationSection } : {}),
+      learningActive: pipeline.learningActive,
+      learnerPython: pipeline.learnerPython,
+      dumpOk: dumpSection?.ok === true,
+      ctx: ctx ?? {},
+    });
+
+    // RF-04: truncate the model-facing text at 50KB / 2000 lines; the full
+    // envelope stays in details.envelope and, when truncated, on disk.
+    const truncation = truncateHead(envelope, {
+      maxLines: DEFAULT_MAX_LINES,
+      maxBytes: DEFAULT_MAX_BYTES,
+    }) as unknown as TruncationShape;
+    let fullPath: string | undefined;
+    if (truncation.truncated) {
+      fullPath = path.join(projectRoot, ".agent", "last-full-output.log");
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, envelope, "utf8");
+    }
+    const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
+    const text = buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
+
     return {
-      content: [{ type: "text" as const, text: r.ok ? r.value : `SBCL error: ${r.error}` }],
-      details: { backend: "lisp", version: "2.4.0", ok: r.ok },
+      content: [{ type: "text" as const, text }],
+      details: {
+        backend: "lisp",
+        version: "2.4.0",
+        ok: r.ok,
+        envelope,
+        ...(truncation.truncated ? { truncated: true } : {}),
+        ...(fullPath ? { fullPath } : {}),
+      },
     };
+  },
+
+  renderCall(args: { code?: string }, _theme: Theme): Component {
+    const code = typeof args?.code === "string" ? args.code : "";
+    const bytes = Buffer.byteLength(code, "utf8");
+    return new Text(`lisp script (${bytes} bytes)\n`, 0, 0);
+  },
+
+  renderResult(
+    result: AgentToolResult<Record<string, unknown>>,
+    options: ToolRenderResultOptions | undefined,
+    _theme: Theme,
+  ): Component {
+    const envelope =
+      (result.details as { envelope?: string } | undefined)?.envelope ??
+      result.content.find((c) => c.type === "text")?.text ??
+      "";
+    const COLLAPSE_MIN_LINES = 25;
+    const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
+    return new Markdown(
+      expanded ? envelope : buildCollapsedPreview(envelope, "lisp"),
+      1,
+      1,
+      getMarkdownTheme(),
+    );
   },
 };
 

@@ -12,12 +12,16 @@ import { join } from "node:path";
 // Capture calls to buildCollapsedPreview; render the chosen header so the
 // Markdown component receives a syntactically valid string.
 const buildCollapsedPreviewSpy = vi.fn(
-  (envelope: string, language: "lua" | "python" | "js"): string => {
+  (envelope: string, language: "lua" | "python" | "js" | "julia" | "lisp"): string => {
     const header =
       language === "python"
         ? "## [PYREPL]"
         : language === "js"
         ? "## [JSREPL]"
+        : language === "julia"
+        ? "## [JULIAREPL]"
+        : language === "lisp"
+        ? "## [LISPREPL]"
         : "## [LUAREPL]";
     return [header, envelope, "_ctrl+o to expand_"].join("\n");
   },
@@ -66,7 +70,7 @@ function fakeTheme(): never {
   return {} as never;
 }
 
-function makeResult(envelope: string, language?: "lua" | "python" | "js") {
+function makeResult(envelope: string, language?: "lua" | "python" | "js" | "julia" | "lisp") {
   return {
     content: [{ type: "text" as const, text: envelope }],
     details: language === undefined ? { envelope } : { envelope, polyreplLanguage: language },
@@ -160,6 +164,40 @@ describe("RF-171: polyreplTool.renderResult observes result.details.polyreplLang
     expect(buildCollapsedPreviewSpy).toHaveBeenCalledWith(
       expect.stringContaining("lua=Lua 5.5"),
       "js",
+    );
+  });
+
+  it("RF-171.7: details.polyreplLanguage='julia' → buildCollapsedPreview(envelope, 'julia') — honors the fourth backend", () => {
+    try {
+      polyreplTool.renderResult(
+        makeResult(LUA_FULL, "julia"),
+        { expanded: false, isPartial: false },
+        fakeTheme(),
+      );
+    } catch {
+      /* ignore */
+    }
+    expect(buildCollapsedPreviewSpy).toHaveBeenCalledTimes(1);
+    expect(buildCollapsedPreviewSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      "julia",
+    );
+  });
+
+  it("RF-171.8: details.polyreplLanguage='lisp' → buildCollapsedPreview(envelope, 'lisp') — honors the fifth backend", () => {
+    try {
+      polyreplTool.renderResult(
+        makeResult(LUA_FULL, "lisp"),
+        { expanded: false, isPartial: false },
+        fakeTheme(),
+      );
+    } catch {
+      /* ignore */
+    }
+    expect(buildCollapsedPreviewSpy).toHaveBeenCalledTimes(1);
+    expect(buildCollapsedPreviewSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      "lisp",
     );
   });
 

@@ -16,6 +16,25 @@ bun run build
 pi install .
 ```
 
+### Julia and SBCL toolchains (automatic)
+
+Installing the package also provisions the interpreters required by `juliaRepl`/`sbclRepl`. Three fail-soft layers:
+
+1. **`postinstall`** (best effort, only when npm runs lifecycle scripts): starts a detached background provisioning and returns immediately, so `pi install` never blocks on a download.
+2. **Background bootstrap on `session_start`**: applies the recorded paths and keeps provisioning when needed. Opt out with `POLYREPL_AUTOINSTALL_BINARIES=0`.
+3. **`/polyrepl binaries install|status`**: synchronous provisioning with progress, or a report of what is recorded.
+
+The provisioner tries the system package manager first (`brew` on macOS, `apt-get`/`dnf`/`yum` as root on Linux, `juliaup` for Julia) and falls back to pinned official tarballs (Julia 1.10.10, SBCL 2.4.0). Toolchains live outside the project (`$XDG_DATA_HOME/polyrepl/toolchains`, `%LOCALAPPDATA%\polyrepl\toolchains` on Windows) and their absolute paths are recorded in `state.json` and exported as `POLYREPL_JULIA` / `POLYREPL_SBCL`.
+
+| Variable | Effect |
+|---|---|
+| `POLYREPL_AUTOINSTALL_BINARIES=0` | Disable the background bootstrap (explicit install still works). |
+| `POLYREPL_TOOLCHAIN_DIR` | Override the toolchain directory. |
+| `POLYREPL_JULIA_URL` / `POLYREPL_SBCL_URL` | Override the pinned tarball URLs (mirrors/proxies). |
+| `POLYREPL_JULIA` / `POLYREPL_SBCL` | Point at an existing interpreter (wins over everything). |
+
+Windows has no official SBCL binary in this contract: `/polyrepl binaries status` reports it as failed with the precise reason instead of guessing.
+
 ## Quickstart
 
 ```

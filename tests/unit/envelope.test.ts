@@ -374,6 +374,22 @@ describe("RF-93: collapsed preview header names the active REPL tool", () => {
     expect(lines[0]).toBe("## [LUAREPL]");
   });
 
+  it("RF-JR-91: language='julia' -> first line is '## [JULIAREPL]' (never mislabelled as LUAREPL)", () => {
+    const out = buildCollapsedPreview(sample, "julia");
+    const lines = out.split("\n").filter((l) => l.trim().length > 0);
+    expect(lines[0]).toBe("## [JULIAREPL]");
+    expect(out).not.toContain("## [LUAREPL]");
+    expect(out).not.toContain("## [PYREPL]");
+  });
+
+  it("RF-LP-91: language='lisp' -> first line is '## [LISPREPL]' (never mislabelled as LUAREPL)", () => {
+    const out = buildCollapsedPreview(sample, "lisp");
+    const lines = out.split("\n").filter((l) => l.trim().length > 0);
+    expect(lines[0]).toBe("## [LISPREPL]");
+    expect(out).not.toContain("## [LUAREPL]");
+    expect(out).not.toContain("## [PYREPL]");
+  });
+
   it("RF-93: the rest of the summary (env, state, counts, DUMP, expand hint) is identical regardless of language", () => {
     const lua = buildCollapsedPreview(sample, "lua");
     const py = buildCollapsedPreview(sample, "python");

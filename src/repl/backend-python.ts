@@ -318,9 +318,10 @@ export class PythonBackend implements InterpreterBackend {
   catalogSnippet(): string {
     // RF-424/425/450: build the full [HELPERS] body — base catalog
     // PLUS [HELPERS_OPTIONAL] (Tier-2 packs with availability status)
-    // PLUS [LIBHUB_POLICY] (env-driven policy). The polyrepl.ts gate
-    // `consumeHelpersSection` controls whether ANY of this is rendered (one-shot
-    // per session, reset on /compact).
+    // PLUS [LIBHUB_POLICY] (env-driven policy). The shared session-scoped gate
+    // `consumeHelpersSection` (src/repl/helpers-gate.ts, re-exported by
+    // src/tools/polyrepl.ts) controls whether ANY of this is rendered (one-shot
+    // per session, re-armed on session_start / /compact).
     return [
       "import sys as _sys, binascii as _b",
       "try:",

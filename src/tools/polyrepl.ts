@@ -63,17 +63,15 @@ import { t } from "../i18n/index.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-// RF-67: one-shot [HELPERS] catalog gate (single shared flag for the
-// consolidated tool — no longer per-backend).
-let helpersSectionVisible = true;
-export function setHelpersSectionVisible(visible: boolean): void {
-  helpersSectionVisible = visible;
-}
-export function consumeHelpersSection(): boolean {
-  const visible = helpersSectionVisible;
-  helpersSectionVisible = false;
-  return visible;
-}
+// RF-67 / RF-HELPERS-ONCE: the one-shot [HELPERS] catalog gate is the SHARED
+// session-scoped module (src/repl/helpers-gate.ts) so every backend consumes
+// the SAME state. Re-exported here for backwards compatibility: src/index.ts
+// re-arms it through this module on session_start / session_compact and
+// src/tools/{luarepl,pyrepl,jsrepl,juliaRepl,sbclRepl}.ts consume it.
+export {
+  setHelpersSectionVisible,
+  consumeHelpersSection,
+} from "../repl/helpers-gate.js";
 
 export type PolyreplLanguage = "lua" | "python" | "js" | "julia" | "lisp";
 
@@ -298,6 +296,125 @@ export function recallIntelligenceV1(projectRoot?: string): boolean {
     // Log and return the default-OFF so the caller behaves as a fresh install.
     console.warn("polyrepl: failed to read intelligence v1 flag", e);
     return false;
+  }
+}
+
+// ============================================================================
+// RF-TOGGLE-IMMEDIATE: explicit user preference for builtins/extensions.
+//
+// The slash command `/polyrepl builtin on|off` and `/polyrepl extension on|off`
+// must take effect IMMEDIATELY (no need for the next agent turn) and the
+// preference must PERSIST across subsequent agent turns — the unconditional
+// `deactivateBuiltins` and L3 guards in `before_agent_start` previously undid
+// the user's explicit choice every turn. The fix: when the user toggles, the
+// choice is persisted under `__polyrepl_builtin_user_pref__` and
+// `__polyrepl_extension_user_pref__` in `.agent/polyrepl-state.json`. The
+// per-turn guards read this preference and honor it instead of overwriting it.
+//
+// Semantics:
+//   - null / absent  → no explicit preference yet. When polyrepl is ON the
+//                      guard keeps the active set exactly as the user left it
+//                      (user control wins); when polyrepl is OFF it applies the
+//                      L3 lockout default (builtins + extensions on).
+//   - true / false   → the user has spoken, the guard enforces the choice on
+//                      every turn and session boundary.
+//
+// Defaults when the file is missing or the keys are absent:
+//   - builtin:    ON when polyrepl is off (L3 lockout prevention).
+//   - extension:  ON when polyrepl is off (L3 lockout prevention).
+// ============================================================================
+
+/** RF-TOGGLE-IMMEDIATE: persisted key for the explicit builtin user preference. */
+const BUILTIN_USER_PREF_KEY = "__polyrepl_builtin_user_pref__";
+const EXTENSION_USER_PREF_KEY = "__polyrepl_extension_user_pref__";
+
+/**
+ * RF-TOGGLE-IMMEDIATE: in-memory cache of user preferences, keyed by project root.
+ * Same per-cwd semantics as `liveLanguageByRoot` so writes do not leak across
+ * projects. The value is `boolean | null` (null = no explicit preference yet).
+ */
+const userBuiltinPrefByRoot: Map<string, boolean | null> = new Map();
+const userExtensionPrefByRoot: Map<string, boolean | null> = new Map();
+
+/** RF-TOGGLE-IMMEDIATE: test isolation helper — clears both pref caches. */
+export function resetUserPrefsForTests(): void {
+  userBuiltinPrefByRoot.clear();
+  userExtensionPrefByRoot.clear();
+}
+
+/**
+ * RF-TOGGLE-IMMEDIATE: persist an explicit user preference for builtins or
+ * extensions. Writes to `.agent/polyrepl-state.json`, preserving other keys.
+ * Visible errors (RF-188 contract: never silently swallow).
+ */
+function rememberUserPref(key: "BUILTIN" | "EXTENSION", active: boolean, projectRoot?: string): void {
+  const k = key === "BUILTIN" ? BUILTIN_USER_PREF_KEY : EXTENSION_USER_PREF_KEY;
+  const cache = key === "BUILTIN" ? userBuiltinPrefByRoot : userExtensionPrefByRoot;
+  // Cache first, durability in priority over file. Per-cwd keying.
+  const root = projectRoot ?? process.cwd();
+  cache.set(root, active);
+  try {
+    const dir = path.join(root, ".agent");
+    fs.mkdirSync(dir, { recursive: true });
+    const statePath = path.join(dir, "polyrepl-state.json");
+    const existing = readStateFile(statePath);
+    existing[k] = active;
+    writeStateFileAtomic(statePath, existing);
+  } catch (e) {
+    // RF-188: persistence errors MUST be visible.
+    console.warn(`polyrepl: failed to persist user preference for ${k}=${active}`, e);
+  }
+}
+
+export function rememberBuiltinUserPref(active: boolean, projectRoot?: string): void {
+  rememberUserPref("BUILTIN", active, projectRoot);
+}
+
+export function rememberExtensionUserPref(active: boolean, projectRoot?: string): void {
+  rememberUserPref("EXTENSION", active, projectRoot);
+}
+
+/**
+ * RF-TOGGLE-IMMEDIATE: read the user's explicit preference for builtins.
+ * Returns `null` when the user has not yet toggled (or the file is missing/
+ * unreadable) so the caller can apply the RF-12 invariant default.
+ */
+export function recallBuiltinUserPref(projectRoot?: string): boolean | null {
+  const root = projectRoot ?? process.cwd();
+  const cached = userBuiltinPrefByRoot.get(root);
+  if (cached !== undefined) return cached;
+  try {
+    const p = path.join(root, ".agent", "polyrepl-state.json");
+    if (!fs.existsSync(p)) return null;
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    const v = data[BUILTIN_USER_PREF_KEY];
+    if (v === true) return true;
+    if (v === false) return false;
+    return null;
+  } catch (e) {
+    // RF-188: read errors MUST be visible.
+    console.warn("polyrepl: failed to read builtin user preference", e);
+    return null;
+  }
+}
+
+/** RF-TOGGLE-IMMEDIATE: read the user's explicit preference for extensions. */
+export function recallExtensionUserPref(projectRoot?: string): boolean | null {
+  const root = projectRoot ?? process.cwd();
+  const cached = userExtensionPrefByRoot.get(root);
+  if (cached !== undefined) return cached;
+  try {
+    const p = path.join(root, ".agent", "polyrepl-state.json");
+    if (!fs.existsSync(p)) return null;
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    const v = data[EXTENSION_USER_PREF_KEY];
+    if (v === true) return true;
+    if (v === false) return false;
+    return null;
+  } catch (e) {
+    // RF-188: read errors MUST be visible.
+    console.warn("polyrepl: failed to read extension user preference", e);
+    return null;
   }
 }
 

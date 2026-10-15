@@ -68,14 +68,36 @@ export function parseSentinelLine(line: string, prefix = "LUAREPL"): Sentinel | 
 const FRAME_LINE_RE =
   /^<<(?:LUAREPL|PYREPL|JSREPL)(?::[0-9a-f]+:(?:OK|ERR|REQ)(?::[0-9a-f]*)?>>|_RET>>[0-9a-f]*)$/;
 
-export function stripReplNoise(raw: string, opts: { firstRead: boolean }): string {
-  let out = raw;
+export function stripReplNoise(raw: string, opts: { firstRead: boolean; sentLine?: string }): string {
+  // CR is terminal control emitted by readline's line wrapping; the protocol is
+  // LF-delimited, so normalizing it away is lossless and makes the echoed input
+  // line comparable byte-for-byte with what was actually written.
+  let out = raw.replace(/\r/g, "");
   if (opts.firstRead) {
     // Pure interpreter banner: "Lua 5.5.1  Copyright (C) ..."
     out = out.replace(/^Lua \d+\.\d+[^\n]*\n/, "");
   }
-  // Exact prompt sequence at the start ("> " repeated)
+  // Exact prompt sequence at the start ("> " repeated) — the prompt precedes
+  // the echoed input line in readline-backed REPLs.
   out = out.replace(/^(?:> )+/, "");
+  // RF-ECHO: a readline-linked Lua REPL echoes the submitted physical line back
+  // to stdout. The echo is framing, not program output: leaving it in polluted
+  // [OUTPUT] and made the [CONTEXT] reader decode the chunk as a previous
+  // context. The echo is exactly the FIRST physical line of the stream, and it
+  // starts with the chunk we wrote — readline duplicates a character at every
+  // wrap boundary, so byte-exact matching is impossible; the first 24 chars are
+  // always before the first wrap (readline's pipe width is >= 80).
+  const sent = opts.sentLine?.replace(/\r/g, "").replace(/\n+$/, "");
+  if (sent && sent.length > 0) {
+    const head = sent.slice(0, 24);
+    const nl = out.indexOf("\n");
+    const firstLine = nl >= 0 ? out.slice(0, nl) : out;
+    if (firstLine.startsWith(head)) {
+      out = nl >= 0 ? out.slice(nl + 1) : "";
+    }
+  }
+  // Collapse a prompt-only line left behind by the echo removal.
+  out = out.replace(/^(?:> )+\n/, "").replace(/^(?:> )+/, "");
   // RNF-26: line-exact frame removal — ordinary text containing "<<" survives.
   if (out.includes("<<")) {
     out = out

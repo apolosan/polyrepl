@@ -1,6 +1,6 @@
 {
   "name": "polyrepl",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Lua + Python) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; Python is the default.",
   "keywords": [
@@ -23,11 +23,13 @@
   },
   "files": [
     "dist",
+    "scripts/postinstall.mjs",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "node scripts/gen-js-helpers.mjs && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "postinstall": "node scripts/postinstall.mjs",
     "test": "vitest run",
     "test:py": "bash scripts/test-python.sh",
     "test:watch": "vitest",

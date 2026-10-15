@@ -38,3 +38,38 @@ describe("stripReplNoise — protocol frames (RNF-26)", () => {
     expect(stripReplNoise("> x > y\n", { firstRead: true })).toBe("x > y\n");
   });
 });
+
+// RF-ECHO: a readline-linked Lua REPL echoes the submitted physical line back to
+// stdout (wrapped with CR when longer than the terminal width). The echo is
+// framing, not output: it polluted [OUTPUT] and made parseContextReadOutput
+// decode the chunk as a previous context (first-turn merge bug).
+describe("stripReplNoise — echoed input line (RF-ECHO)", () => {
+  const chunk = 'do local __f=(load)("print(1)","=luarepl_turn") end end end';
+
+  it("RF-ECHO: removes the exact echoed line and keeps the program output", () => {
+    const raw = `> ${chunk}\nhello\n`;
+    expect(stripReplNoise(raw, { firstRead: false, sentLine: chunk })).toBe("hello\n");
+  });
+
+  it("RF-ECHO: removes a CR-wrapped echo byte-for-byte after normalisation", () => {
+    // readline wraps the echo with CR at the terminal width; the protocol is
+    // LF-delimited, so dropping CR reconstructs the sent line exactly.
+    const wrapped = `> ${chunk.slice(0, 20)}\r${chunk.slice(20)}\r\nhello\n`;
+    expect(stripReplNoise(wrapped, { firstRead: false, sentLine: chunk })).toBe("hello\n");
+  });
+
+  it("RF-ECHO: removes an echo whose wrap DUPLICATED a character (readline artifact)", () => {
+    // Observed in the field: readline reprints the character at the wrap column
+    // after the CR, so the echo is not byte-identical to the sent line; the
+    // line-level detection still removes it as a whole.
+    const duplicated = `${chunk.slice(0, 79)}\r${chunk[78]}${chunk.slice(79)}\r\nhello\n`;
+    expect(stripReplNoise(duplicated, { firstRead: false, sentLine: chunk })).toBe("hello\n");
+  });
+
+  it("RF-ECHO: a sentLine that is not present leaves the output untouched (frames still filtered)", () => {
+    expect(stripReplNoise("hello\n", { firstRead: false, sentLine: chunk })).toBe("hello\n");
+    expect(
+      stripReplNoise("<<LUAREPL:ab12cd34:OK>>\nhello\n", { firstRead: false, sentLine: chunk }),
+    ).toBe("hello\n");
+  });
+});

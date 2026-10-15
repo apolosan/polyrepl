@@ -106,16 +106,27 @@ describe("/polyrepl panel — CLM status rows (RF-CLM-PANEL-STATUS-01..08)", () 
     expect(findPanelRow(buildPolyreplPanelModel(makeApi()), "status.clm.blocks")?.value).toBe("1");
   });
 
-  it("RF-CLM-PANEL-STATUS-03: the status page exposes a `status.clm.managed` row with the human-readable byte total", () => {
-    setClmModeAndSnapshot("on", "hello"); // 5 bytes ASCII
-    expect(findPanelRow(buildPolyreplPanelModel(makeApi()), "status.clm.managed")?.value).toBe("5 B");
+  it("RF-CLM-PANEL-STATUS-03: the status page exposes a `status.clm.managed` row with the human-readable TOKEN total (RNF-CLM-TOKENS)", () => {
+    setClmModeAndSnapshot("on", "hello"); // 5 chars -> ceil(5/4) = 2 estimated tokens
+    expect(findPanelRow(buildPolyreplPanelModel(makeApi()), "status.clm.managed")?.value).toBe("2 tok");
   });
 
-  it("RF-CLM-PANEL-STATUS-04: the status page exposes a `status.clm.injected` row with the snapshot-text byte total", () => {
+  it("RF-CLM-PANEL-STATUS-04: the status page exposes a `status.clm.injected` row with the snapshot-text TOKEN total (RNF-CLM-TOKENS)", () => {
     setClmModeAndSnapshot("on", "hello");
     const injected = findPanelRow(buildPolyreplPanelModel(makeApi()), "status.clm.injected");
     expect(injected).toBeDefined();
-    expect(injected!.value).toMatch(/B$/);
+    expect(injected!.value).toMatch(/tok$/);
+  });
+
+  it("RF-CLM-PANEL-STATUS-09: the status page exposes a `status.clm.mirror` row with the project-relative LIVE_CONTEXT.md location (RNF-CLM-TOKENS-MIRROR + RNF-330-PANEL-8)", () => {
+    setClmModeAndSnapshot("on", "hello");
+    const mirror = findPanelRow(buildPolyreplPanelModel(makeApi(), { projectRoot: tmpDir }), "status.clm.mirror");
+    expect(mirror).toBeDefined();
+    expect(mirror!.value).toContain("LIVE_CONTEXT.md");
+    expect(mirror!.value).toContain(".agent");
+    expect(mirror!.value).toContain("pi-clm-polyrepl-default-cli");
+    // RNF-330-PANEL-8: the panel never leaks an absolute path.
+    expect(mirror!.value.startsWith("/")).toBe(false);
   });
 
   it("RF-CLM-PANEL-STATUS-05: the status page exposes a `status.clm.protected` row counting the protected blocks", () => {
@@ -135,7 +146,7 @@ describe("/polyrepl panel — CLM status rows (RF-CLM-PANEL-STATUS-01..08)", () 
     // Every page must remain non-empty for the panel to render (RF-330-PANEL-1 contract).
     expect(status.rows.length).toBeGreaterThan(0);
     expect(findPanelRow(model, "status.clm.blocks")?.value).toBe("0");
-    expect(findPanelRow(model, "status.clm.managed")?.value).toBe("0 B");
+    expect(findPanelRow(model, "status.clm.managed")?.value).toBe("0 tok");
   });
 
   it("RF-CLM-PANEL-STATUS-08: status row labels follow the active UI locale (en-us by default, pt-br after switch)", () => {

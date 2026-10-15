@@ -111,9 +111,26 @@ function cap(text: string, max: number): string {
     ? text
     : text.slice(0, max) + `\n… [+${text.length - max} chars cut from prompt evidence]`;
 }
+/** RF-JR-93 / RF-LP-93: backend languages that can drive a reflected turn. */
+export type ReflectionLanguage = "lua" | "python" | "js" | "julia" | "lisp";
+
+/** Human language name used in the reflection prompt. */
+function reflectionLanguageLabel(language: ReflectionLanguage): string {
+  if (language === "python") return "Python";
+  if (language === "js") return "JavaScript";
+  if (language === "julia") return "Julia";
+  if (language === "lisp") return "Common Lisp";
+  return "Lua";
+}
+
+/** Short script label used in the `action:` summary line. */
+function reflectionScriptLabel(language: ReflectionLanguage): string {
+  return `${language === "js" ? "js" : language} script`;
+}
+
 /** Build the single reflection prompt from the turn evidence. RF-94: language-aware. */
-function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python" | "js", uiLocale?: LocaleId): string {
-  const scriptLabel = language === "python" ? "python script" : language === "js" ? "js script" : "lua script";
+function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguage, uiLocale?: LocaleId): string {
+  const scriptLabel = reflectionScriptLabel(language);
   // Compute the language-aware fence opener as a string to avoid two adjacent
   // template literals (which TS interprets as a tagged template).
   const fenceOpen = "```" + language;
@@ -126,7 +143,7 @@ function buildReflectionPrompt(inp: ReflectionInput, language: "lua" | "python" 
       ? "none"
       : `added=[${added.join(", ")}] removed=[${removed.join(", ")}]`;
   return [
-    `You are the execution-reflection analyst for one ${language === "python" ? "Python" : language === "js" ? "JavaScript" : "Lua"} REPL agent turn.`,
+    `You are the execution-reflection analyst for one ${reflectionLanguageLabel(language)} REPL agent turn.`,
     "Write the analysis body of the [REFLECTION] section for the turn below.",
     "",
     "TURN EVIDENCE",
@@ -191,7 +208,7 @@ export async function generateReflection(
   inp: ReflectionInput,
   llmQuery?: ReflectionLlmQuery,
   /** RF-94: language hint for the action: line and the prompt fence. Default "lua". */
-  language: "lua" | "python" | "js" = "lua",
+  language: ReflectionLanguage = "lua",
   /** RF-IO-15: UI locale hint for the per-locale subsection marker directive. */
   uiLocale?: LocaleId,
   /** B.3/B.5 (Plan §6 Passo 2.1/2.2): PYREPL kernel for the optional Jev gate +
@@ -202,7 +219,7 @@ export async function generateReflection(
    *  ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev. */
   jevDeps?: JevScoreDeps,
 ): Promise<ReflectionResult> {
-  const scriptLabel = language === "python" ? "python script" : language === "js" ? "js script" : "lua script";
+  const scriptLabel = reflectionScriptLabel(language);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
   // RF-typesafeai-toggle-reflect (round 4 amendment): when /polyrepl typesafeai on,
   // the [REFLECTION] block does NOT collapse to a single Jev line. Instead:
@@ -366,11 +383,11 @@ async function generateReflectionJevOnly(
 async function generateReflectionHybrid(
   inp: ReflectionInput,
   llmQuery: ReflectionLlmQuery | undefined,
-  language: "lua" | "python" | "js",
+  language: ReflectionLanguage,
   uiLocale: LocaleId | undefined,
   jevDeps: JevScoreDeps | undefined,
 ): Promise<ReflectionResult> {
-  const scriptLabel = language === "python" ? "python script" : language === "js" ? "js script" : "lua script";
+  const scriptLabel = reflectionScriptLabel(language);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
 
   // 1. Run the sub-LLM for the prose (all axes except [reinforcement]).

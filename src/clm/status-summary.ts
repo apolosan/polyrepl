@@ -6,7 +6,7 @@
 
 import type { ContextDocumentSnapshot } from './types.js';
 import type { ClmMode } from './config.js';
-import { computeClmMetrics, formatBytes, formatRolesBreakdown, type ClmMetrics } from './metrics.js';
+import { computeClmMetrics, formatTokens, formatRolesBreakdown, type ClmMetrics } from './metrics.js';
 
 export interface ClmStatusInput {
   mode: ClmMode;
@@ -33,6 +33,10 @@ export interface ClmStatusSummary {
     managedBytes?: number;
     /** RF-CLM-STATUS-METRICS: bytes of `snapshot.text` actually injected into the LLM. */
     injectedBytes?: number;
+    /** RNF-CLM-TOKENS: estimated tokens the CLM manages across every block body. */
+    managedTokens?: number;
+    /** RNF-CLM-TOKENS: estimated tokens of `snapshot.text` injected into the LLM. */
+    injectedTokens?: number;
     /** RF-CLM-STATUS-METRICS: count of `protected === true` blocks. */
     protectedBlocks?: number;
     /** RF-CLM-STATUS-METRICS: compact role histogram. */
@@ -80,8 +84,8 @@ const TEMPLATES: Record<'en-us' | 'pt-br', Templates> = {
     pending: (n) => `${n} edicoes pendentes`,
     mirror: (p) => `espelho=${p}`,
     debug: (p) => `log-debug=${p}`,
-    managed: (b) => `gerenciado=${b}`,
-    injected: (b) => `injetado=${b}`,
+    managed: (t) => `gerenciado=${t}`,
+    injected: (t) => `injetado=${t}`,
     protected: (n) => `${n} protegidos`,
     roles: (b) => `papeis: ${b}`,
   },
@@ -119,20 +123,24 @@ export function summarizeClmState(input: ClmStatusInput): ClmStatusSummary {
     details.blockCount = input.snapshot.blocks.length;
   }
 
-  // RF-CLM-STATUS-METRICS: managed vs injected bytes + protected + roles breakdown.
-  // Computed ONCE here, exposed in BOTH `text` (human-readable lines) and `details`
-  // (machine-readable DTO). Skipped when there is no snapshot (mode=off or first turn).
+  // RF-CLM-STATUS-METRICS + RNF-CLM-TOKENS: managed vs injected TOKENS + protected
+  // + roles breakdown. Context management is a token budget: byte counters remain
+  // in the DTO (`managedBytes`/`injectedBytes`) for machine-readable consumers, but
+  // the rendered text uses TOKENS — the unit the context window actually consumes.
+  // Computed ONCE here, exposed in BOTH `text` and `details`.
   let metrics: ClmMetrics | null = null;
   if (input.snapshot) {
     metrics = computeClmMetrics(input.snapshot);
-    if (metrics.managedBytes > 0) {
-      lines.push(T.managed(formatBytes(metrics.managedBytes)));
-      details.managedBytes = metrics.managedBytes;
+    if (metrics.managedTokens > 0) {
+      lines.push(T.managed(formatTokens(metrics.managedTokens)));
+      details.managedTokens = metrics.managedTokens;
     }
-    if (metrics.injectedBytes > 0) {
-      lines.push(T.injected(formatBytes(metrics.injectedBytes)));
-      details.injectedBytes = metrics.injectedBytes;
+    if (metrics.injectedTokens > 0) {
+      lines.push(T.injected(formatTokens(metrics.injectedTokens)));
+      details.injectedTokens = metrics.injectedTokens;
     }
+    details.managedBytes = metrics.managedBytes;
+    details.injectedBytes = metrics.injectedBytes;
     if (metrics.protectedBlocks > 0) {
       lines.push(T.protected(metrics.protectedBlocks));
       details.protectedBlocks = metrics.protectedBlocks;
@@ -151,12 +159,17 @@ export function summarizeClmState(input: ClmStatusInput): ClmStatusSummary {
     details.pendingBufferOps = pending;
   }
 
-  // Debug-only: paths.
+  // RNF-CLM-TOKENS-MIRROR: the physical mirror location is ALWAYS shown when
+  // known — the user must be able to find the LIVE_CONTEXT.md file on disk for
+  // the current session WITHOUT toggling debug mode. Debug mode additionally
+  // surfaces the verbose debug log path.
+  if (input.liveContextPath) {
+    lines.push(T.mirror(input.liveContextPath));
+    details.liveContextPath = input.liveContextPath;
+  }
+
+  // Debug-only: debug log path.
   if (input.mode === 'debug') {
-    if (input.liveContextPath) {
-      lines.push(T.mirror(input.liveContextPath));
-      details.liveContextPath = input.liveContextPath;
-    }
     if (input.debugLogPath) {
       lines.push(T.debug(input.debugLogPath));
       details.debugLogPath = input.debugLogPath;

@@ -33,18 +33,38 @@
       payload))
 
 (defun safe-eval (expr)
+  ;; RF-LP-PARSE-LENIENT: parse the input form-by-form so a per-form reader
+  ;; or eval error on one form does not discard earlier successful forms or
+  ;; their printed output. Collect the last successful eval result plus the
+  ;; captured stdout/stderr, and report any per-form error message at the
+  ;; end. A bare top-level condition (e.g., the input could not even be
+  ;; opened as a string) is still surfaced as the single error string.
   (let ((captured (make-string-output-stream))
-        (result nil))
+        (result nil)
+        (errors '()))
     (handler-case
         (let ((*standard-output* captured) (*error-output* captured))
           (with-input-from-string (stream expr)
-            (loop for form = (read stream nil :eof)
+            (loop for form = (handler-case (read stream nil :eof)
+                               (error (c)
+                                 (push (format nil "~A" c) errors)
+                                 :polyrepl-skip))
                   until (eq form :eof)
-                  do (setf result (eval form))))
-          (values (concatenate 'string
-                               (get-output-stream-string captured)
-                               (format nil "~A" result))
-                  nil))
+                  do (unless (eq form :polyrepl-skip)
+                       (handler-case (setf result (eval form))
+                         (error (c) (push (format nil "~A" c) errors))))))
+          (let ((output (get-output-stream-string captured)))
+            (cond
+              (errors
+               (values nil
+                       (concatenate 'string
+                                    output
+                                    (format nil "~{~A~^; ~}" (nreverse errors)))))
+              (t
+               (values (concatenate 'string
+                                    output
+                                    (format nil "~A" result))
+                       nil)))))
       (error (condition)
         (values nil (format nil "~A" condition))))))
 

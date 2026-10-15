@@ -85,13 +85,15 @@ function capContext(text: string): string {
   return text.length <= CONTEXT_CAP ? text : text.slice(0, CONTEXT_CAP);
 }
 
-/** RF-94/RF-204 (JS surface): backend language of the action under analysis. */
-export type ContextLanguage = "lua" | "python" | "js";
+/** RF-94/RF-204 (JS surface) + RF-JR-93/RF-LP-93: backend language under analysis. */
+export type ContextLanguage = "lua" | "python" | "js" | "julia" | "lisp";
 
 /** Display name + fence tag per backend language (single source of truth). */
 function languageProfile(language: ContextLanguage): { name: string; fence: string } {
   if (language === "python") return { name: "Python", fence: "python" };
   if (language === "js") return { name: "JavaScript", fence: "javascript" };
+  if (language === "julia") return { name: "Julia", fence: "julia" };
+  if (language === "lisp") return { name: "Common Lisp", fence: "lisp" };
   return { name: "Lua", fence: "lua" };
 }
 
@@ -319,6 +321,38 @@ export function parseJsContextReadOutput(output: string): PreviousContext | null
     return { general, turn };
   }
   return null;
+}
+
+// ============================================================================
+// RF-JR-93 / RF-LP-93: [CONTEXT] read/write snippets for the Julia and SBCL
+// backends. The context document is transported as a BASE64-encoded JSON string
+// so arbitrary generated text (quotes, backslashes, `$`, newlines) can never
+// break the language literal. Readers return the JSON frame as the turn value;
+// the host parses it with parseJsContextReadOutput (same JSON shape).
+// ============================================================================
+
+export function buildJuliaContextReadSnippet(): string {
+  return [
+    '__ctx = get(AGENT_STATE, "context", nothing)',
+    '__ctx isa AbstractString && !isempty(__ctx) ? __ctx : nothing',
+  ].join("\n");
+}
+
+export function buildJuliaContextWriteSnippet(state: AgentContextState): string {
+  const payload = Buffer.from(JSON.stringify(state), "utf8").toString("base64");
+  return `AGENT_STATE["context"] = String(base64decode("${payload}")); nothing`;
+}
+
+export function buildSbclContextReadSnippet(): string {
+  return [
+    '(let ((__ctx (state-get "context")))',
+    '  (if (and __ctx (stringp __ctx) (> (length __ctx) 0)) __ctx nil))',
+  ].join("\n");
+}
+
+export function buildSbclContextWriteSnippet(state: AgentContextState): string {
+  const payload = Buffer.from(JSON.stringify(state), "utf8").toString("base64");
+  return `(state-set "context" (base64-decode-string "${payload}"))`;
 }
 
 // ============================================================================

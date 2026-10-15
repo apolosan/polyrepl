@@ -4,9 +4,10 @@
  * RF-CLM-STATUS-METRICS-01..07: the CLM status surface (renderer + panel) MUST
  * surface the live metrics the user expects from a context-management module:
  *
- *   - managed bytes (sum of body bytes of every block in the snapshot)
- *   - injected bytes (bytes of `snapshot.text` — the rendered document the LLM
- *     actually receives through the mirror)
+ *   - managed tokens (estimated tokens across the body of every block; the byte
+ *     total remains available in the DTO as `managedBytes`)
+ *   - injected tokens (estimated tokens of `snapshot.text` — the rendered
+ *     document the LLM actually receives through the mirror)
  *   - protected blocks count
  *   - roles breakdown (a compact `user:1, assistant:3, tool:1` shape)
  *   - pending edits count (already existed; parity guard)
@@ -118,13 +119,16 @@ describe("clm/status-summary integrates metrics (RF-CLM-STATUS-METRICS-06/07)", 
       makeBlock(1, "assistant", "abcdefgh", false),
     ]);
     const out = summarizeClmState(baseInput({ snapshot: snap }));
-    // The managed-bytes / injected-bytes / roles breakdown lines must appear.
-    expect(out.text, "managed size '11 B' must surface in the text summary").toMatch(/11\s*B/);
-    expect(out.text, "injected bytes line must surface").toMatch(/injected/i);
+    // The managed-token / injected-token / roles breakdown lines must appear.
+    // "abc" (3 chars) + "abcdefgh" (8 chars) = 11 chars -> ceil(11/4) = 3 tokens;
+    // the raw byte count stays available in the machine-readable DTO.
+    expect(out.text, "managed size '3 tok' must surface in the text summary").toMatch(/managed=3\s*tok/);
+    expect(out.text, "injected tokens line must surface").toMatch(/injected=[^\n]*tok/);
     expect(out.text, "roles breakdown must surface").toMatch(/(user|assistant)/);
     // Details object must carry the numeric metrics as a machine-readable DTO.
     expect(out.details).toMatchObject({
       managedBytes: 11,
+      managedTokens: 3,
       protectedBlocks: 1,
     });
     expect(out.details.rolesBreakdown).toMatchObject({ user: 1, assistant: 1 });

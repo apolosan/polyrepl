@@ -21,7 +21,7 @@ export interface EnvelopeInput {
   recommendedActions?: string;
   env: {
     /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */
-    libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string } | { lang: "js"; node: string; rep: string; polyrepl: string };
+    libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string } | { lang: "js"; node: string; rep: string; polyrepl: string } | { lang: "julia"; node: string; rep: string; polyrepl: string } | { lang: "lisp"; node: string; rep: string; polyrepl: string };
   stateKeys: string[];
   agentVersion: number;
   input: string;
@@ -163,6 +163,10 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       ? `lua=${input.env.lua} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : input.env.lang === "js"
       ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
+      : input.env.lang === "julia"
+      ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
+      : input.env.lang === "lisp"
+      ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`;
   // S14 (RF-736): the library segment is OPTIONAL and budgeted — it must never crowd out the runtime
   // facts above it. If it does not fit, it is dropped rather than truncated mid-token.
@@ -210,7 +214,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     // "lua" here made every Python turn render as Lua (the recurring "invokes
     // the Lua REPL" complaint was this lie; routing was already correct).
     { label: "INPUT", body: input.input,
-      lang: "lua" in input.env ? "lua" : input.env.lang === "js" ? "javascript" : "python" },
+      lang: "lua" in input.env ? "lua"
+        : input.env.lang === "js" ? "javascript"
+        : input.env.lang === "julia" ? "julia"
+        : input.env.lang === "lisp" ? "lisp"
+        : "python" },
     ...(input.recommendedActions !== undefined && input.recommendedActions !== ""
       ? [{ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const }]
       : []),
@@ -377,11 +385,19 @@ export function buildCollapsedPreview(
   const outputLines = sectionBody(sections, "OUTPUT").length;
   const reflectionLines = sectionBody(sections, "REFLECTION").length;
   const contextLines = sectionBody(sections, "CONTEXT").length;
+  // RF-JR-91 / RF-LP-91: header reflects the ACTIVE backend. Each non-Lua
+  // backend has its own tag; falling back to LUAREPL for an unknown language
+  // used to silently mislabel Julia/Lisp/JS turns as Lua, which made the
+  // collapsed preview look identical to a Lua turn and confused the agent.
   const header =
     language === "js"
       ? "## [JSREPL]"
       : language === "python"
       ? "## [PYREPL]"
+      : language === "julia"
+      ? "## [JULIAREPL]"
+      : language === "lisp"
+      ? "## [LISPREPL]"
       : "## [LUAREPL]";
   // RF-164: SUBTASKS count surfaced in the collapsed preview when the section is present.
   // RF-330-b: section.label is the bare canonical English form (no brackets).

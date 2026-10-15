@@ -59,7 +59,10 @@ def build_prompt(context_general=None, turn_meta=None, locale="en-us") -> str:
 _REPL_DENYLIST_RE = [
     (re.compile(r"\bipykernel\b\s*[\d.]*", re.IGNORECASE), "ipykernel"),
     (re.compile(r"\bkernel\s+\d[\d.]*", re.IGNORECASE), "kernel version"),
-    (re.compile(r"\bREPL\s+(?:python|lua)\b", re.IGNORECASE), "REPL lang"),
+    (re.compile(r"\bREPL\s+(?:python|lua|julia|lisp|sbcl)\b", re.IGNORECASE), "REPL lang"),
+    # Julia/SBCL surface parity: the language-qualified REPL span must go on every surface.
+    (re.compile(r"\b(?:Julia|SBCL|Common\s+Lisp|Lisp)\s+REPL\b", re.IGNORECASE), "julia/lisp REPL"),
+    (re.compile(r"\b(?:JULIAREPL|LISPREPL)\b", re.IGNORECASE), "julia/lisp repl tag"),
     # JS surface parity: the language-qualified REPL span must go on every surface.
     (re.compile(r"\bREPL\b[^.;!?\n]{0,28}?\b(?:JavaScript|JS|js|Node\.js|node|nodejs)\b", re.IGNORECASE), "REPL js lang"),
     (re.compile(r"\b(?:JavaScript|JS)\s+REPL\b", re.IGNORECASE), "js REPL"),

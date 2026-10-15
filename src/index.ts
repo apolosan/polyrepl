@@ -12,13 +12,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
 import { t } from "./i18n/index.js";
 import {
-  activateBuiltins,
+  applyToolActivationGuard,
   deactivateBuiltins,
-  handleExtensionSubcommand,
   registerPolyreplCommand,
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
 import { runLearningHook } from "./repl/session-hooks.js";
+import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
 import { liveContextTool } from "./clm/live-context-tool.js";
 import { installClmExtension } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
@@ -40,22 +40,28 @@ import { recallClmActive } from "./clm/clm-flag.js";
 import { recallLearningActive } from "./repl/learning-flag.js";
 import {
   polyreplTool,
-  recallToolActive,
+  recallBuiltinUserPref,
   setHelpersSectionVisible as setPolyreplHelpersVisible,
 } from "./tools/polyrepl.js";
 import { ensureDefaultRepl } from "./tools/repl-toggle.js";
 
 
 // ============================================================================
-// RF-189: L3 lockout-prevention guard. When the polyrepl tool is OFF, this guard
-// auto-activates builtins + extensions so the agent never lands in a zero-tools
-// state. Called from `before_agent_start` after the regular `deactivateBuiltins`.
+// RF-189: L3 lockout-prevention guard. The implementation now lives in
+// `./tools/builtin-toggle.ts` — the module that already owns the builtin
+// family writers and imports the extension writers. Keeping it there lets the
+// /polyrepl command apply the guard in the SAME frame as the toggle without a
+// circular dependency on this entry point. Re-exported here for backwards
+// compatibility with existing importers (and the unit tests).
 // ============================================================================
 
 /**
  * Minimal API surface that the L3 guard needs: read/write the active tools list
  * and discover what tools exist. Compatible with the full `ExtensionAPI` (pi
  * host) AND with the narrower `BuiltinToggleApi` used in unit tests.
+ *
+ * Retained for backwards compatibility; the guard implementation takes the
+ * structural `BuiltinToggleApi` from `./tools/builtin-toggle.ts`.
  */
 export interface ToolToggleApi {
   getActiveTools(): string[];
@@ -63,12 +69,19 @@ export interface ToolToggleApi {
   setActiveTools(names: string[]): void;
 }
 
-export function applyToolActivationGuard(api: ToolToggleApi, projectRoot?: string): void {
-  const toolActive = recallToolActive(projectRoot);
-  if (toolActive) return; // polyrepl is ON — RF-12 invariant applies (builtins off)
-  // polyrepl is OFF — auto-activate builtins + extensions so the agent keeps usable action surface.
-  activateBuiltins(api as unknown as Parameters<typeof activateBuiltins>[0]);
-  handleExtensionSubcommand(["extension", "activate"], api as unknown as Parameters<typeof handleExtensionSubcommand>[1]);
+export { applyToolActivationGuard } from "./tools/builtin-toggle.js";
+
+/**
+ * RF-12 baseline: builtins are OFF by default at every session/turn boundary.
+ * An explicit `/polyrepl builtin on` (pref === true) is the ONLY thing that
+ * suspends the baseline — this is what keeps the user's opt-in from being
+ * undone while preserving the shipped default for a clean install.
+ */
+function applyRf12Baseline(api: ToolToggleApi, projectRoot?: string): void {
+  const root = projectRoot ?? process.cwd();
+  if (recallBuiltinUserPref(root) !== true) {
+    deactivateBuiltins(api as unknown as Parameters<typeof deactivateBuiltins>[0]);
+  }
 }
 
 export default function polyreplExtension(pi: ExtensionAPI): void {
@@ -77,12 +90,36 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
 
 
 
-  // RF-12: per-turn guard + initial state on the session
-  setBuiltinGuard(() => deactivateBuiltins(pi));
+  // RF-12: per-turn guard + initial state on the session.
+  // RF-TOGGLE-IMMEDIATE: the hooks enforce the RF-12 baseline (builtins off
+  // unless the user explicitly opted in) and then honour explicit preferences
+  // for the builtin/extension families via `applyToolActivationGuard`.
+  setBuiltinGuard(() => {
+    applyRf12Baseline(pi);
+    applyToolActivationGuard(pi);
+  });
   pi.on("session_start", async (_event, _ctx) => {
     // Resolve the real host session ID before any tools or panels query CLM state.
     clmSessionId(_ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined);
-    deactivateBuiltins(pi);
+    // RF-BIN-AUTO: apply any previously provisioned Julia/SBCL paths to the
+    // environment immediately, then provision in the BACKGROUND (opt-out via
+    // POLYREPL_AUTOINSTALL_BINARIES=0). Fire-and-forget: it never delays the
+    // session and never throws into it.
+    applyProvisionedEnv();
+    try {
+      autoProvisionToolchains({
+        onNotice: (message) =>
+          (_ctx as { ui?: { notify?: (m: string, level?: string) => void } } | undefined)?.ui?.notify?.(message, "info"),
+      });
+    } catch {
+      /* toolchain bootstrap must never break a session */
+    }
+    // RF-TOGGLE-IMMEDIATE + RF-12: the session boundary ALWAYS enforces the
+    // shipped default (builtins off) — a persisted `/polyrepl builtin on` is
+    // honoured for the rest of the session by before_agent_start/builtinGuard,
+    // but a restart starts from the product default. Extension preferences and
+    // the L3 lockout guard still apply.
+    applyToolActivationGuard(pi, undefined, { ignoreBuiltinOptIn: true });
     // RF-140: Python is the default REPL on first boot / fresh install
     ensureDefaultRepl(pi);
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
@@ -191,11 +228,12 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   });
 
   // Idempotent reinforcement: defaults can re-activate built-ins AFTER session_start;
-  // before EVERY agent turn we guarantee the product state.
+  // before EVERY agent turn we guarantee the product state. RF-TOGGLE-IMMEDIATE:
+  // a single call to applyToolActivationGuard replaces the prior
+  // `deactivateBuiltins(pi)` + `applyToolActivationGuard(pi)` pair so we don't
+  // double-fire and so the guard honors the user's explicit preferences.
   pi.on("before_agent_start", async () => {
-    deactivateBuiltins(pi);
-    // RF-189 L3: if the polyrepl tool is OFF, re-activate builtins + extensions
-    // so the agent never lands in zero-tools state.
+    applyRf12Baseline(pi);
     applyToolActivationGuard(pi);
   });
 

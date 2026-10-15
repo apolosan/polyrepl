@@ -57,7 +57,12 @@ export POLYREPL_TEST_PYTHON="$PYTHON"
 export KERAS_BACKEND=torch
 # Make direct imports of modules under src/python work in every standalone test process.
 export PYTHONPATH="$ROOT/src/python${PYTHONPATH:+:$PYTHONPATH}"
-printf '%s\n' "${TESTS[@]}" | xargs -P 4 -I{} sh -c '"$1" "$2" >"$3/$(echo "$2" | sed "s#^$4/##; s#/#_#g").log" 2>&1 || { echo "FAIL: ${2#$4/}" >>"$3/FAILED"; }' _ "$PYTHON" {} "$LOGS" "$ROOT"
+# RNF-2011 (runner): parallel jobs are configurable because some batteries spawn
+# cold imports (framework auto-register, Keras/Torch) whose CPU-bound startup can
+# exceed their own 15s subprocess budget when 4 run at once on a slow host. CI keeps
+# the default; constrained hosts can lower it: POLYREPL_TEST_PY_JOBS=2 bun run test:py
+JOBS="${POLYREPL_TEST_PY_JOBS:-4}"
+printf '%s\n' "${TESTS[@]}" | xargs -P "$JOBS" -I{} sh -c '"$1" "$2" >"$3/$(echo "$2" | sed "s#^$4/##; s#/#_#g").log" 2>&1 || { echo "FAIL: ${2#$4/}" >>"$3/FAILED"; }' _ "$PYTHON" {} "$LOGS" "$ROOT"
 if [[ -f "$LOGS/FAILED" ]]; then
   cat "$LOGS/FAILED" >&2
   while IFS= read -r failed; do

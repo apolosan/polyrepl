@@ -130,4 +130,25 @@ describe('clm/status-summary (RF-CLM-STATUS)', () => {
     expect(en.text.length).toBeGreaterThan(5);
     expect(pt.text.length).toBeGreaterThan(5);
   });
+
+  it('RF-CLM-STATUS-09 (RNF-CLM-TOKENS-MIRROR): mode=on shows the physical mirror path whenever provided (not only debug)', () => {
+    const mirror = '/proj/.agent/clm/pi-clm-polyrepl-sess-1/LIVE_CONTEXT.md';
+    const out = summarizeClmState(baseInput({
+      mode: 'on',
+      snapshot: baseSnapshot(),
+      liveContextPath: mirror,
+    }));
+    expect(out.text).toContain(mirror);
+    expect(out.details.liveContextPath).toBe(mirror);
+  });
+
+  it('RF-CLM-STATUS-10 (RNF-CLM-TOKENS): managed/injected sizes render in TOKENS, never in KB', () => {
+    const out = summarizeClmState(baseInput({ mode: 'on', snapshot: baseSnapshot() }));
+    expect(out.text).toMatch(/managed=\d+ tok/);
+    expect(out.text).toMatch(/injected=\d+ tok/);
+    expect(out.text).not.toMatch(/KB|MB/);
+    // Byte counters remain part of the machine-readable DTO.
+    expect(typeof out.details.managedBytes).toBe('number');
+    expect(typeof out.details.injectedBytes).toBe('number');
+  });
 });

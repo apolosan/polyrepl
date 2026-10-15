@@ -49,8 +49,10 @@ import { createJevPythonChannel } from "../repl/jev_python_channel.js";
 import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { LuaReplSession } from "../repl/session.js";
 import { JsBackend } from "../repl/backend-js.js";
+import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
 
@@ -63,8 +65,6 @@ const sessionByRoot = new Map<string, LuaReplSession>();
 const lastStateKeys = new Map<string, string[]>();
 /** Per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
 const learningTurnCounters = new Map<string, number>();
-/** RF-67: one-shot [HELPERS] gate for the jsrepl surface (first turn only). */
-let helpersGate = true;
 
 /** RF-784: test isolation — kill all sessions. */
 export function killAllJsReplForTests(): void {
@@ -149,6 +149,10 @@ export const jsreplTool = {
     ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown }; ui?: unknown },
   ): Promise<AgentToolResult<unknown>> {
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-typesafeai-credential-ts (JS surface): best-effort load of the
+    // TYPESAFE_API_KEY from the credential store so the JEV providers see it
+    // even when JS is the first backend used in the process. Idempotent.
+    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
     const timeoutMs = Math.min(Math.max(paramsObj.timeout_ms ?? 120_000, 100), 1_800_000);
     const journalPath = journalPathFor(projectRoot);
     try {
@@ -171,9 +175,10 @@ export const jsreplTool = {
         : await session.execute(paramsObj.code, { timeoutMs, signal });
       const durationMs = Date.now() - startedAt;
 
-      // RF-67: one-shot [HELPERS] gate — first jsrepl turn of the process only.
-      const showHelpers = helpersGate;
-      helpersGate = false;
+      // RF-67 / RF-HELPERS-ONCE: consume the SHARED session-scoped [HELPERS]
+      // gate — the catalog is offered exactly once per session, whichever
+      // backend receives the first call.
+      const showHelpers = consumeHelpersSection();
       const helpersCatalog = showHelpers
         ? await session.getHelpersCatalog(15_000).catch(() => "")
         : undefined;

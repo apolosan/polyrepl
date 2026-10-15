@@ -87,21 +87,13 @@ export const PYREPL_VERSION: string = getPolyreplVersion();
 const sessions = new Map<string, LuaReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
-// RF-67: one-shot [HELPERS] gate — armed on extension load (first interaction
-// of a session) and re-armed by index.ts on session_start / session_compact.
+/** RF-580: per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
 const learningTurnCounters = new Map<string, number>();
-
-let helpersSectionVisible = true;
-/** RF-67: re-arm the one-shot [HELPERS] section (session boundary events). */
-export function setHelpersSectionVisible(visible: boolean): void {
-  helpersSectionVisible = visible;
-}
-/** RF-67: consume the gate — true only for the first interaction after arming. */
-export function consumeHelpersSection(): boolean {
-  const visible = helpersSectionVisible;
-  helpersSectionVisible = false;
-  return visible;
-}
+// RF-67 / RF-HELPERS-ONCE: consume the SHARED session-scoped [HELPERS] gate so
+// the catalog is offered exactly ONCE per session across every backend.
+// Re-exported for backwards compatibility with existing importers/tests.
+import { consumeHelpersSection } from "../repl/helpers-gate.js";
+export { setHelpersSectionVisible, consumeHelpersSection } from "../repl/helpers-gate.js";
 
 /** Tests: clear singletons (kill any live subprocesses) between tmpdirs. */
 export function resetSessionsForTests(): void {

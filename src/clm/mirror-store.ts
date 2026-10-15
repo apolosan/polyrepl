@@ -14,6 +14,17 @@ export function safeSessionId(sessionId: string): string {
   return safe || "session";
 }
 
+/**
+ * RNF-CLM-TOKENS-MIRROR: resolve the physical on-disk path of the session's
+ * live-context mirror WITHOUT performing any I/O. Pure path arithmetic — the
+ * caller (status renderer / panel) can show the location even before the first
+ * turn creates the file. Mirrors the layout written by `writeMirrorForSession`.
+ */
+export function mirrorPathForSession(opts: { sessionId: string; baseDir?: string }): string {
+  const baseDir = resolve(opts.baseDir ?? tmpdir());
+  return join(baseDir, `${PREFIX}${safeSessionId(opts.sessionId)}`, FILENAME);
+}
+
 interface RegistryEntry { directory: string; refs: number; }
 const registry = new Map<string, RegistryEntry>();
 const locks = new Map<string, Promise<void>>();

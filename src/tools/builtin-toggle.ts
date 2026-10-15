@@ -19,6 +19,7 @@ import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from 
 import { handleExtensionSubcommand } from "./extension-toggle.js";
 import { COMPLEMENT_REPL, type ReplLanguage } from "./repl-toggle.js";
 import { handleLibrariesSubcommand } from "../repl/libhub-autoinstall.js";
+import { handleBinariesSubcommand } from "../repl/toolchain-bootstrap.js";
 import {
   applyEvent,
   createProgress,
@@ -29,8 +30,11 @@ import {
   handleReplSubcommand,
   handleToolActivationSubcommand,
 } from "./repl-toggle.js";
-import { recallLanguage } from "./polyrepl.js";
+import { recallLanguage, rememberBuiltinUserPref, rememberExtensionUserPref, recallToolActive, recallBuiltinUserPref, recallExtensionUserPref } from "./polyrepl.js";
+import { activateExtensions, deactivateExtensions } from "./extension-toggle.js";
 import * as fs from "node:fs";
+import * as path from "node:path";
+import { mirrorPathForSession } from "../clm/mirror-store.js";
 import {
   parseLearningToggle,
   rememberLearningKnob,
@@ -116,6 +120,74 @@ export function activateBuiltins(api: BuiltinToggleApi): ToggleResult {
     changed: true,
     message: t("builtin.restored", { count: missing.length, remaining: next.length }),
   };
+}
+
+// ============================================================================
+// RF-189 + RF-TOGGLE-IMMEDIATE: the per-turn tool-activation guard.
+//
+// Lives here (not in src/index.ts) so the /polyrepl command can apply it in the
+// SAME frame as the toggle AND the hooks (session_start / before_agent_start /
+// builtinGuard inside each polyrepl call) enforce the product invariants. This
+// module already owns the family writers (builtins) and imports the extension
+// writers, so the guard needs no circular dependency on the entry point.
+//
+// Contract (encoded by tests/unit/polyrepl-orthogonal-toggle.test.ts and
+// tests/unit/polyrepl-tool-toggle.test.ts):
+//   - polyrepl ON  → builtins: honor an explicit user pref (true=on, false=off);
+//                    with no pref recorded, the guard is a NO-OP (the user's
+//                    explicit toggles are the sole writer of the family state).
+//                    extensions: honor an explicit pref; otherwise no-op.
+//   - polyrepl OFF → L3 lockout prevention: activate builtins + extensions
+//                    UNLESS the user explicitly turned that family off.
+// ============================================================================
+export function applyToolActivationGuard(
+  api: BuiltinToggleApi,
+  projectRoot?: string,
+  opts?: {
+    /**
+     * RF-12 boundary mode: ignore `/polyrepl builtin on` and force the shipped
+     * default (builtins off) at the start of a session. The explicit opt-in is
+     * still honoured by the per-turn hooks (before_agent_start / builtinGuard),
+     * so `builtin on` persists for the rest of the session but a restart starts
+     * from the product default.
+     */
+    ignoreBuiltinOptIn?: boolean;
+  },
+): void {
+  const root = projectRoot ?? process.cwd();
+  const toolActive = recallToolActive(root);
+  const builtinPref = recallBuiltinUserPref(root);
+  const extensionPref = recallExtensionUserPref(root);
+
+  if (toolActive) {
+    // polyrepl is ON — honour an explicit user choice, otherwise keep the
+    // active set exactly as the user left it (RF-901..RF-912 orthogonality).
+    if (!opts?.ignoreBuiltinOptIn && builtinPref === true) {
+      activateBuiltins(api);
+    } else if (opts?.ignoreBuiltinOptIn || builtinPref === false) {
+      deactivateBuiltins(api);
+    }
+    if (extensionPref === false) {
+      deactivateExtensions(api);
+    } else if (extensionPref === true) {
+      activateExtensions(api);
+    }
+    return;
+  }
+
+  // polyrepl is OFF — L3 lockout prevention: builtins + extensions are ON
+  // unless the user explicitly turned that family off (honoring the choice,
+  // even if it means a zero-tools state — the user asked for it).
+  if (builtinPref === false) {
+    deactivateBuiltins(api);
+  } else {
+    activateBuiltins(api);
+  }
+  if (extensionPref === false) {
+    deactivateExtensions(api);
+  } else {
+    activateExtensions(api);
+  }
 }
 
 // RF-322: bare `language` (no id) — list every available locale, mark the active one,
@@ -300,6 +372,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.typesafeai"), detail: t("menu.cmd.typesafeai.detail") },
     { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
+    { token: t("menu.cmd.binaries"), detail: t("menu.cmd.binaries.detail") },
     { token: t("menu.cmd.toolOnOff"), detail: t("menu.cmd.toolOnOff.detail") },
   ];
 
@@ -364,10 +437,16 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             const pendingOps = getClmBufferSize(sessionId);
             const debugLogPath = isClmDebug() ? defaultDebugLogPath(clmRoot) : undefined;
             const locale = recallLocale(clmRoot);
+            // RNF-CLM-TOKENS-MIRROR: always compute the physical mirror path so
+            // the user can locate LIVE_CONTEXT.md for the current session. Same
+            // base-dir resolution used by the write path (env override → project).
+            const clmBaseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(clmRoot, ".agent", "clm");
+            const liveContextPath = mirrorPathForSession({ sessionId, baseDir: clmBaseDir });
             const summary = summarizeClmState({
               mode, sessionId,
               snapshot: snap,
               pendingBufferOps: pendingOps,
+              liveContextPath,
               debugLogPath,
               locale,
             });
@@ -412,6 +491,30 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         } catch {
           uiCtx?.ui?.setStatus?.(statusKey, undefined);
           notify(t("libraries.usage"), "info");
+        }
+        return;
+      }
+      // RF-BIN-CMD: `/polyrepl binaries install|status` — provision the Julia and
+      // SBCL toolchains (or report their state). `install` is synchronous and
+      // shows progress in the status bar; the automatic bootstrap stays active
+      // unless POLYREPL_AUTOINSTALL_BINARIES=0.
+      if ((parts[0] ?? "").toLowerCase() === "binaries") {
+        const uiCtx = ctx as {
+          ui?: { setStatus?(key: string, text?: string): void };
+        } | undefined;
+        const statusKey = "polyrepl-binaries";
+        try {
+          const out = await handleBinariesSubcommand(parts.slice(1), {
+            onProgress: (event) => {
+              const pct = event.fraction !== undefined ? ` ${(event.fraction * 100).toFixed(0)}%` : "";
+              uiCtx?.ui?.setStatus?.(statusKey, `${event.tool}: ${event.phase}${pct} — ${event.message}`);
+            },
+          });
+          uiCtx?.ui?.setStatus?.(statusKey, undefined);
+          notify(out.message, out.ok ? "info" : "warning");
+        } catch {
+          uiCtx?.ui?.setStatus?.(statusKey, undefined);
+          notify(t("binaries.usage"), "info");
         }
         return;
       }
@@ -521,10 +624,22 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         return;
       }
       // RF-189: bare on|off|activate|deactivate subdomain (tool activation toggle).
+      // RF-911: /polyrepl on/off is PURELY orthogonal — only the polyrepl tool's
+      // own presence in the active set changes. The cross-family side effects
+      // (RF-12 invariant, L3 lockout prevention) live in `applyToolActivationGuard`
+      // which is the per-turn hook. The slash command just does what the user asked.
       if (parts[0] === "on" || parts[0] === "off" || parts[0] === "activate" || parts[0] === "deactivate") {
         try {
           const r = handleToolActivationSubcommand(parts, api);
           if (!r) throw Object.assign(new Error(t("usage.unknown")), { usage: true });
+          // RF-TOGGLE-IMMEDIATE: apply the guard in the SAME frame as the
+          // toggle so the effect (L3 lockout prevention on `off`; the user's
+          // explicit builtin/extension preferences on `on`) is visible before
+          // the next agent turn starts.
+          if (r.changed) {
+            const toolRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+            applyToolActivationGuard(api, toolRoot);
+          }
           notify(r.message, r.changed ? "info" : "info");
         } catch (e) {
           notify((e as Error).message, "warning");
@@ -574,6 +689,12 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-120..RF-122: extension subdomain (singular "extension" per user spec).
       if (parts[0] === "extension") {
         try {
+          // RF-TOGGLE-IMMEDIATE: persist the user's explicit preference so the
+          // per-turn guard honors it instead of overwriting it on every turn.
+          const projectRootForBuiltin =
+            (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+          const wantExt = parts[1] === "activate" || parts[1] === "on";
+          rememberExtensionUserPref(wantExt, projectRootForBuiltin);
           const extResult = handleExtensionSubcommand(parts, api) ?? {
             changed: false,
             message: t("usage.unknown"),
@@ -595,10 +716,16 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         notify(t("usage.unknown"), "warning");
         return;
       }
-      const result =
-        parts[1] === "activate" || parts[1] === "on"
-          ? activateBuiltins(api)
-          : deactivateBuiltins(api);
+      const projectRootForBuiltin =
+        (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+      // RF-TOGGLE-IMMEDIATE: persist the user's explicit preference so the per-turn
+      // guard (applyToolActivationGuard in before_agent_start + builtinGuard)
+      // honors it instead of overwriting it on every turn.
+      const wantBuiltin = parts[1] === "activate" || parts[1] === "on";
+      rememberBuiltinUserPref(wantBuiltin, projectRootForBuiltin);
+      const result = wantBuiltin
+        ? activateBuiltins(api)
+        : deactivateBuiltins(api);
       notify(result.message, result.changed ? "info" : "warning");
     },
   });

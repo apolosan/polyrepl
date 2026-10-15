@@ -15,10 +15,30 @@ export interface ClmMetrics {
   managedBytes: number;
   /** `Buffer.byteLength(snapshot.text)` — the rendered document bytes that go into the LLM. */
   injectedBytes: number;
+  /**
+   * RNF-CLM-TOKENS: estimated tokens across every block body (chars/4 —
+   * the same heuristic used by `src/rlm/llm-query.ts`). Context management
+   * is a TOKEN budget, not a byte budget; the status surface therefore
+   * reports tokens (the byte counters remain available in the DTO for
+   * machine-readable consumers).
+   */
+  managedTokens: number;
+  /** RNF-CLM-TOKENS: estimated tokens of `snapshot.text` (what the LLM receives). */
+  injectedTokens: number;
   /** Count of blocks where `protected === true`. */
   protectedBlocks: number;
   /** Compact role histogram, e.g. `{user: 1, assistant: 3, tool: 1}`. */
   rolesBreakdown: Record<string, number>;
+}
+
+/**
+ * RNF-CLM-TOKENS: cross-backend token estimate. Same heuristic as
+ * `src/rlm/llm-query.ts` (4 characters per token). This is a display
+ * estimate for the status surface — never used for budget enforcement.
+ */
+export function estimateTokens(text: string | undefined | null): number {
+  if (typeof text !== 'string' || text.length === 0) return 0;
+  return Math.ceil(text.length / 4);
 }
 
 /** Defensive default when the snapshot is absent (e.g. CLM is off or no turn has run). */
@@ -26,6 +46,8 @@ export function computeClmMetrics(snapshot: ContextDocumentSnapshot | undefined)
   const empty: ClmMetrics = {
     managedBytes: 0,
     injectedBytes: 0,
+    managedTokens: 0,
+    injectedTokens: 0,
     protectedBlocks: 0,
     rolesBreakdown: {},
   };
@@ -33,14 +55,18 @@ export function computeClmMetrics(snapshot: ContextDocumentSnapshot | undefined)
     // Even with no blocks, snapshot.text may still exist (rare empty doc); fall through.
     if (snapshot && typeof snapshot.text === 'string') {
       empty.injectedBytes = Buffer.byteLength(snapshot.text, 'utf8');
+      empty.injectedTokens = estimateTokens(snapshot.text);
     }
     return empty;
   }
   let managed = 0;
+  let managedTokens = 0;
   let protectedCount = 0;
   const roles: Record<string, number> = {};
   for (const b of snapshot.blocks) {
-    managed += Buffer.byteLength(b?.body ?? '', 'utf8');
+    const body = b?.body ?? '';
+    managed += Buffer.byteLength(body, 'utf8');
+    managedTokens += estimateTokens(body);
     if (b?.protected === true) protectedCount += 1;
     const role = String(b?.role ?? 'unknown');
     roles[role] = (roles[role] ?? 0) + 1;
@@ -48,9 +74,23 @@ export function computeClmMetrics(snapshot: ContextDocumentSnapshot | undefined)
   return {
     managedBytes: managed,
     injectedBytes: Buffer.byteLength(snapshot.text ?? '', 'utf8'),
+    managedTokens,
+    injectedTokens: estimateTokens(snapshot.text ?? ''),
     protectedBlocks: protectedCount,
     rolesBreakdown: roles,
   };
+}
+
+/**
+ * RNF-CLM-TOKENS: compact token count for the panel / status renderer.
+ * Returns `"<n> tok"` below 1K, `"<n>.<d>k tok"` for 1K..1M, `"<n>.<d>M tok"` above.
+ * Never returns a precision above 1 decimal place (status surface, not telemetry).
+ */
+export function formatTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0 tok";
+  if (tokens < 1000) return `${tokens} tok`;
+  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k tok`;
+  return `${(tokens / 1_000_000).toFixed(1)}M tok`;
 }
 
 /**
