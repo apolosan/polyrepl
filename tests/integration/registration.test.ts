@@ -1,11 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import polyreplExtension from "../../src/index.js";
 
 // RF-01 (registro) + RF-12 (deactivate padrão no session_start):
 // factory registra tool `polyrepl` + comando `/polyrepl` (distinto da tool).
+// Isolation (2026-10-15): the test runs in a fresh tmp project root so the
+// user's persisted preferences in the repo `.agent/polyrepl-state.json`
+// (e.g. `/polyrepl off` + `builtin on`) cannot mask the shipped default.
 describe("polyreplExtension — registro e RF-12", () => {
   it("registra tool+comando e desativa builtins no session_start", async () => {
-    const registerTool = vi.fn();
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-registration-"));
+    const originalCwd = process.cwd();
+    process.chdir(tmpRoot);
+    // Seed CLM as enabled so the layered wiring registers its three tools
+    // regardless of the host's state (the assertions below cover RF-W-CLM-1).
+    fs.mkdirSync(path.join(tmpRoot, ".agent"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRoot, ".agent", "polyrepl-state.json"),
+      JSON.stringify({ __polyrepl_clm_active__: "on" }),
+    );
+    try {
+      const registerTool = vi.fn();
     const on = vi.fn();
     const startHandlers: Array<(evt: unknown, ctx: unknown) => Promise<void>> = [];
     on.mockImplementation(((evt: string, cb: never) => {
@@ -28,7 +45,6 @@ describe("polyreplExtension — registro e RF-12", () => {
       },
     };
     polyreplExtension(fakePi as never);
-
     // TOOLs registradas (RF-01 + RF-W-CLM-1): polyrepl + 3 CLM tools (live_context,
     // live_context_annotate, live_context_recall) via installClmExtension. The wiring
     // is a layered extension; pi supports multiple tools per extension. RF-01 still holds
@@ -73,5 +89,9 @@ describe("polyreplExtension — registro e RF-12", () => {
       expect(g).toMatch(/\bpolyrepl\b/);
     }
     expect(typeof def.execute).toBe("function");
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });
