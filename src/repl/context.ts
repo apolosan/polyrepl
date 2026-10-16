@@ -86,7 +86,7 @@ function capContext(text: string): string {
 }
 
 /** RF-94/RF-204 (JS surface) + RF-JR-93/RF-LP-93: backend language under analysis. */
-export type ContextLanguage = "lua" | "python" | "js" | "julia" | "lisp";
+export type ContextLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
 /** Display name + fence tag per backend language (single source of truth). */
 function languageProfile(language: ContextLanguage): { name: string; fence: string } {
@@ -94,6 +94,7 @@ function languageProfile(language: ContextLanguage): { name: string; fence: stri
   if (language === "js") return { name: "JavaScript", fence: "javascript" };
   if (language === "julia") return { name: "Julia", fence: "julia" };
   if (language === "lisp") return { name: "Common Lisp", fence: "lisp" };
+  if (language === "shell") return { name: "POSIX shell", fence: "bash" };
   return { name: "Lua", fence: "lua" };
 }
 
@@ -353,6 +354,28 @@ export function buildSbclContextReadSnippet(): string {
 export function buildSbclContextWriteSnippet(state: AgentContextState): string {
   const payload = Buffer.from(JSON.stringify(state), "utf8").toString("base64");
   return `(state-set "context" (base64-decode-string "${payload}"))`;
+}
+
+// ============================================================================
+// RF-SH-026/RF-SH-027 (SHREPL parity): [CONTEXT] read/write snippets for the
+// POSIX shell backend. The context document is transported as a JSON string in
+// AGENT_STATE["context"] (same frame as Julia/SBCL, parsed by
+// parseJsContextReadOutput). The write payload is base64-encoded in Node so
+// arbitrary generated text (quotes, backslashes, `$`, newlines) cannot break
+// the shell word splitting or expand anything inside the literal.
+// ============================================================================
+
+export function buildShellContextReadSnippet(): string {
+  return [
+    'if [ -n "${AGENT_STATE[context]:-}" ]; then',
+    '  printf \'%s\\n\' "${AGENT_STATE[context]}"',
+    "fi",
+  ].join("\n");
+}
+
+export function buildShellContextWriteSnippet(state: AgentContextState): string {
+  const payload = Buffer.from(JSON.stringify(state), "utf8").toString("base64");
+  return `AGENT_STATE[context]=$(printf '%s' '${payload}' | base64 -d 2>/dev/null || printf '%s' '${payload}' | base64 -D 2>/dev/null)`;
 }
 
 // ============================================================================

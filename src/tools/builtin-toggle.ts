@@ -30,6 +30,7 @@ import {
   handleReplSubcommand,
   handleToolActivationSubcommand,
 } from "./repl-toggle.js";
+import { rememberUnsafeConfirm } from "../repl/unsafe-confirm.js";
 import { recallLanguage, rememberBuiltinUserPref, rememberExtensionUserPref, recallToolActive, recallBuiltinUserPref, recallExtensionUserPref } from "./polyrepl.js";
 import { activateExtensions, deactivateExtensions } from "./extension-toggle.js";
 import * as fs from "node:fs";
@@ -159,6 +160,19 @@ export function applyToolActivationGuard(
   const builtinPref = recallBuiltinUserPref(root);
   const extensionPref = recallExtensionUserPref(root);
 
+  // RF-TOGGLE-IMMEDIATE (hard invariant): the persisted tool flag is the
+  // single source of truth for the `polyrepl` tool's presence in the active
+  // set. Enforce presence/absence HERE (not only in the slash command) so a
+  // tool-set rebuild by the host (registration, transcript restore, tree
+  // navigation) can never silently undo `/polyrepl on|off`.
+  const activeNow = api.getActiveTools();
+  const hasPolyrepl = activeNow.includes("polyrepl");
+  if (toolActive && !hasPolyrepl) {
+    api.setActiveTools([...activeNow, "polyrepl"]);
+  } else if (!toolActive && hasPolyrepl) {
+    api.setActiveTools(activeNow.filter((name) => name !== "polyrepl"));
+  }
+
   if (toolActive) {
     // polyrepl is ON — honour an explicit user choice, otherwise keep the
     // active set exactly as the user left it (RF-901..RF-912 orthogonality).
@@ -188,6 +202,32 @@ export function applyToolActivationGuard(
   } else {
     activateExtensions(api);
   }
+}
+
+// RF-189 + RF-TOGGLE-IMMEDIATE: hard gate for the tool_call hook. Returns a
+// block result when the persisted flag says polyrepl is OFF. The host may still
+// declare a stale tool list in the same turn the user ran `/polyrepl off`;
+// this gate makes the switch effective IMMEDIATELY (the model cannot execute a
+// blocked call). Never throws.
+export function polyreplToolCallGate(
+  toolName: string | undefined,
+  projectRoot?: string,
+): { block: true; reason: string } | undefined {
+  if (toolName !== "polyrepl") return undefined;
+  try {
+    if (!recallToolActive(projectRoot)) {
+      return {
+        block: true,
+        reason:
+          "polyrepl is OFF (disabled with /polyrepl off). No tool execution was performed. " +
+          "The user can re-enable it with /polyrepl on; do not retry until then.",
+      };
+    }
+  } catch {
+    // Fail-safe: a read failure must not block a legitimate call.
+    return undefined;
+  }
+  return undefined;
 }
 
 // RF-322: bare `language` (no id) — list every available locale, mark the active one,
@@ -366,6 +406,8 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.js"), detail: t("menu.cmd.js.detail") },
     { token: t("menu.cmd.julia"), detail: t("menu.cmd.julia.detail") },
     { token: t("menu.cmd.lisp"), detail: t("menu.cmd.lisp.detail") },
+    { token: t("menu.cmd.shell"), detail: t("menu.cmd.shell.detail") },
+    { token: t("menu.cmd.unsafe"), detail: t("menu.cmd.unsafe.detail") },
     { token: t("menu.cmd.language"), detail: t("menu.cmd.language.detail") },
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
@@ -518,6 +560,16 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         }
         return;
       }
+      // RF-SH-020: `/polyrepl unsafe` arms the ONE-SHOT explicit approval for
+      // the next destructive SHELL turn (RF-184 freezes the consolidated tool
+      // schema, so the confirmation rides the command surface instead). The
+      // shell backend consumes and clears the flag on that turn.
+      if ((parts[0] ?? "").toLowerCase() === "unsafe") {
+        const unsafeRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        rememberUnsafeConfirm(unsafeRoot);
+        notify(t("notice.unsafe.armed"), "warning");
+        return;
+      }
       const learningCmd = parseLearningToggle(args ?? "");
       if (learningCmd.kind === "learning") {
         const learningRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
@@ -630,14 +682,16 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // which is the per-turn hook. The slash command just does what the user asked.
       if (parts[0] === "on" || parts[0] === "off" || parts[0] === "activate" || parts[0] === "deactivate") {
         try {
-          const r = handleToolActivationSubcommand(parts, api);
+          // RF-TOGGLE-IMMEDIATE: thread ctx.cwd so the persisted flag is read
+          // and written in the SAME project root the per-turn guard uses.
+          const toolRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+          const r = handleToolActivationSubcommand(parts, api, toolRoot);
           if (!r) throw Object.assign(new Error(t("usage.unknown")), { usage: true });
           // RF-TOGGLE-IMMEDIATE: apply the guard in the SAME frame as the
           // toggle so the effect (L3 lockout prevention on `off`; the user's
           // explicit builtin/extension preferences on `on`) is visible before
           // the next agent turn starts.
           if (r.changed) {
-            const toolRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
             applyToolActivationGuard(api, toolRoot);
           }
           notify(r.message, r.changed ? "info" : "info");
@@ -650,7 +704,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-100..RF-105/RF-335/RF-790..793: REPL subdomain (lua|python|js).
       // Auto-exclusive: turning <lang> on/off switches to the 3-way complement.
       // RF-794: "javascript" alias for "js" — handleReplSubcommand maps it; tag lookup uses langKey (normalized above).
-      if (parts[0] === "lua" || parts[0] === "python" || parts[0] === "js" || parts[0] === "javascript" || parts[0] === "julia" || parts[0] === "lisp") {
+      if (parts[0] === "lua" || parts[0] === "python" || parts[0] === "js" || parts[0] === "javascript" || parts[0] === "julia" || parts[0] === "lisp" || parts[0] === "shell" || parts[0] === "bash" || parts[0] === "sh") {
         try {
           const projectRoot =
             (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
@@ -661,8 +715,9 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           //   off/deactivate <lang> -> tag = complement (just activated)
           const action = parts[1];
           const isOff = action === "off" || action === "deactivate";
-          // RF-794: normalize "javascript" → "js" so the complement lookup is safe
-          const langKey: ReplLanguage = (parts[0] === "javascript" ? "js" : parts[0]) as ReplLanguage;
+          // RF-794/RF-SH-025: normalize aliases so the complement lookup is safe
+          // ("javascript" → "js"; "bash"/"sh" → "shell").
+          const langKey: ReplLanguage = (parts[0] === "javascript" ? "js" : (parts[0] === "bash" || parts[0] === "sh") ? "shell" : parts[0]) as ReplLanguage;
           // RF-335/RF-793: tag = language ACTIVE after the operation.
           //   on/activate <lang>     -> tag = <lang> (just activated)
           //   off/deactivate <lang>  -> tag = COMPLEMENT_REPL[<lang>] (just activated)
@@ -678,6 +733,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             js: "JSREPL",
             julia: "JULIAREPL",
             lisp: "LISPREPL",
+            shell: "SHREPL",
           };
           const tag = `[${TAG_BY_LANG[tagLang]}]`;
           notify(`${tag} ${r.message}`, "info");
@@ -733,12 +789,14 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
 
 // =============================================================================
 // RF-12: per-turn guard injected by the factory — applies `deactivate` on every
-// turn. Set once at session_start and fired on every `before_agent_start`.
+// turn. Set once at session_start and fired on every `before_agent_start` (and,
+// for parity with the docs, by each backend tool through runBuiltinGuard).
+// The implementation lives in the dependency-free ./repl/builtin-guard.js so
+// tool modules can call it without an import cycle.
 // =============================================================================
-let builtinGuard: (() => void) | null = null;
-export function setBuiltinGuard(fn: () => void): void {
-  builtinGuard = fn;
-}
-export function getBuiltinGuard(): (() => void) | null {
-  return builtinGuard;
-}
+export {
+  getBuiltinGuard,
+  runBuiltinGuard,
+  setBuiltinGuard,
+  type BuiltinGuardFn,
+} from "../repl/builtin-guard.js";

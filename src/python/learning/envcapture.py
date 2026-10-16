@@ -59,10 +59,14 @@ def build_prompt(context_general=None, turn_meta=None, locale="en-us") -> str:
 _REPL_DENYLIST_RE = [
     (re.compile(r"\bipykernel\b\s*[\d.]*", re.IGNORECASE), "ipykernel"),
     (re.compile(r"\bkernel\s+\d[\d.]*", re.IGNORECASE), "kernel version"),
-    (re.compile(r"\bREPL\s+(?:python|lua|julia|lisp|sbcl)\b", re.IGNORECASE), "REPL lang"),
+    (re.compile(r"\bREPL\s+(?:python|lua|julia|lisp|sbcl|shell|bash|sh)\b", re.IGNORECASE), "REPL lang"),
     # Julia/SBCL surface parity: the language-qualified REPL span must go on every surface.
     (re.compile(r"\b(?:Julia|SBCL|Common\s+Lisp|Lisp)\s+REPL\b", re.IGNORECASE), "julia/lisp REPL"),
     (re.compile(r"\b(?:JULIAREPL|LISPREPL)\b", re.IGNORECASE), "julia/lisp repl tag"),
+    # Shell surface parity (RF-SH-026): the shell REPL span/tag must go too.
+    (re.compile(r"\b(?:Bash|POSIX\s+shell|Shell)\s+REPL\b", re.IGNORECASE), "shell REPL"),
+    (re.compile(r"\bSHREPL\b", re.IGNORECASE), "shrepl"),
+    (re.compile(r"\brepl process exited before sentinel\b", re.IGNORECASE), "shell sentinel"),
     # JS surface parity: the language-qualified REPL span must go on every surface.
     (re.compile(r"\bREPL\b[^.;!?\n]{0,28}?\b(?:JavaScript|JS|js|Node\.js|node|nodejs)\b", re.IGNORECASE), "REPL js lang"),
     (re.compile(r"\b(?:JavaScript|JS)\s+REPL\b", re.IGNORECASE), "js REPL"),

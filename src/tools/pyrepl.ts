@@ -93,6 +93,7 @@ const learningTurnCounters = new Map<string, number>();
 // the catalog is offered exactly ONCE per session across every backend.
 // Re-exported for backwards compatibility with existing importers/tests.
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
+import { runBuiltinGuard } from "../repl/builtin-guard.js";
 export { setHelpersSectionVisible, consumeHelpersSection } from "../repl/helpers-gate.js";
 
 /** Tests: clear singletons (kill any live subprocesses) between tmpdirs. */
@@ -167,6 +168,8 @@ export const pyreplTool = {
       throw new Error("[CANCELLED] pyrepl turn aborted before start");
     }
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-12: per-turn tool-activation guard (root-aware; idempotent).
+    runBuiltinGuard(projectRoot);
     const timeoutMs = params.timeout_ms ?? 120_000;
         // RF-typesafeai-credential-ts: best-effort load of TYPESAFE_API_KEY from disk
     // so TS-side Jev entry points can see it. Idempotent.

@@ -38,6 +38,20 @@ import {
 } from "../../src/tools/polyrepl.js";
 import { luareplTool } from "../../src/tools/luarepl.js";
 import { pyreplTool } from "../../src/tools/pyrepl.js";
+import { shellreplTool } from "../../src/tools/shellrepl.js";
+import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
+
+/**
+ * RF-140 (amended 2026-10-15): the no-hint default is platform-dependent
+ * (SHREPL on Linux, Python elsewhere). These tests assert the NEW contract
+ * dynamically so they stay correct if the default changes again.
+ */
+const DELEGATE_BY_LANG = {
+  lua: luareplTool,
+  python: pyreplTool,
+  shell: shellreplTool,
+} as const;
+const DEFAULT_DELEGATE = DELEGATE_BY_LANG[DEFAULT_REPL as keyof typeof DELEGATE_BY_LANG];
 
 let tmpDir: string;
 let originalCwd: string;
@@ -166,17 +180,17 @@ describe("RF-184.strict: routing ignores per-call `language` when a hint exists"
 // ============================================================================
 
 describe("RF-184.strict: fresh state (no hint) ALWAYS defaults to DEFAULT_REPL, regardless of any `language` arg", () => {
-  it("RF-184.strict.4.1: no hint + language:'lua' -> routes to Python (DEFAULT_REPL wins, NOT the caller's arg)", async () => {
-    const pySpy = vi.spyOn(pyreplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "py" }],
-      details: {},
+  it("RF-184.strict.4.1: no hint + language:'lua' -> routes to DEFAULT_REPL (DEFAULT_REPL wins, NOT the caller's arg)", async () => {
+    const defaultSpy = vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
     const luaSpy = vi.spyOn(luareplTool, "execute").mockResolvedValue({
       content: [{ type: "text", text: "lua" }],
       details: {},
     } as never);
 
-    await polyreplTool.execute(
+    const result = await polyreplTool.execute(
       "test-id",
       { code: "x", language: "lua" } as never,
       undefined,
@@ -184,21 +198,24 @@ describe("RF-184.strict: fresh state (no hint) ALWAYS defaults to DEFAULT_REPL, 
       { cwd: tmpDir },
     );
 
-    expect(pySpy, "DEFAULT_REPL=python MUST win on fresh state").toHaveBeenCalledTimes(1);
-    expect(luaSpy, "Lua MUST NOT be called when no hint exists, regardless of arg").not.toHaveBeenCalled();
+    expect((result.details as { polyreplLanguage?: string }).polyreplLanguage).toBe(DEFAULT_REPL);
+    expect(defaultSpy, "DEFAULT_REPL MUST win on fresh state").toHaveBeenCalledTimes(1);
+    if (DEFAULT_REPL !== "lua") {
+      expect(luaSpy, "Lua MUST NOT be called when no hint exists, regardless of arg").not.toHaveBeenCalled();
+    }
   });
 
-  it("RF-184.strict.5.1: no hint + language:'python' -> routes to Python (DEFAULT_REPL coincidence)", async () => {
+  it("RF-184.strict.5.1: no hint + language:'python' -> routes to DEFAULT_REPL (the arg is ignored)", async () => {
+    const defaultSpy = vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
+    } as never);
     const pySpy = vi.spyOn(pyreplTool, "execute").mockResolvedValue({
       content: [{ type: "text", text: "py" }],
       details: {},
     } as never);
-    const luaSpy = vi.spyOn(luareplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "lua" }],
-      details: {},
-    } as never);
 
-    await polyreplTool.execute(
+    const result = await polyreplTool.execute(
       "test-id",
       { code: "x", language: "python" } as never,
       undefined,
@@ -206,17 +223,20 @@ describe("RF-184.strict: fresh state (no hint) ALWAYS defaults to DEFAULT_REPL, 
       { cwd: tmpDir },
     );
 
-    expect(pySpy, "Python MUST be called when no hint + language:'python'").toHaveBeenCalledTimes(1);
-    expect(luaSpy, "Lua MUST NOT be called").not.toHaveBeenCalled();
+    expect((result.details as { polyreplLanguage?: string }).polyreplLanguage).toBe(DEFAULT_REPL);
+    expect(defaultSpy, "DEFAULT_REPL MUST win on fresh state").toHaveBeenCalledTimes(1);
+    if (DEFAULT_REPL !== "python") {
+      expect(pySpy, "Python MUST NOT be called when no hint exists and DEFAULT_REPL is not python").not.toHaveBeenCalled();
+    }
   });
 
-  it("RF-184.strict.6.1: no hint + no language arg -> routes to Python (DEFAULT_REPL bootstrap)", async () => {
-    const pySpy = vi.spyOn(pyreplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "py" }],
-      details: {},
+  it("RF-184.strict.6.1: no hint + no language arg -> routes to DEFAULT_REPL (DEFAULT_REPL bootstrap)", async () => {
+    const defaultSpy = vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
 
-    await polyreplTool.execute(
+    const result = await polyreplTool.execute(
       "test-id",
       { code: "x" },
       undefined,
@@ -224,7 +244,8 @@ describe("RF-184.strict: fresh state (no hint) ALWAYS defaults to DEFAULT_REPL, 
       { cwd: tmpDir },
     );
 
-    expect(pySpy, "DEFAULT_REPL=python MUST win on the very first call").toHaveBeenCalledTimes(1);
+    expect((result.details as { polyreplLanguage?: string }).polyreplLanguage).toBe(DEFAULT_REPL);
+    expect(defaultSpy, "DEFAULT_REPL MUST win on the very first call").toHaveBeenCalledTimes(1);
   });
 });
 
@@ -293,10 +314,10 @@ describe("RF-184.strict.7: execute() is read-only with respect to an existing hi
 // ============================================================================
 
 describe("RF-184.strict.8: fresh-state bootstrap ALWAYS writes DEFAULT_REPL, NEVER the caller's arg", () => {
-  it("RF-184.strict.8.1: no hint + language:'lua' -> bootstrap file says 'python' (NOT 'lua')", async () => {
-    const pySpy = vi.spyOn(pyreplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "py" }],
-      details: {},
+  it("RF-184.strict.8.1: no hint + language:'lua' -> bootstrap file says DEFAULT_REPL (NOT 'lua')", async () => {
+    const defaultSpy = vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
 
     await polyreplTool.execute(
@@ -312,15 +333,15 @@ describe("RF-184.strict.8: fresh-state bootstrap ALWAYS writes DEFAULT_REPL, NEV
     const onDisk = JSON.parse(fs.readFileSync(statePath, "utf8"));
     expect(
       onDisk.__polyrepl_last_used_language__,
-      "bootstrap MUST write DEFAULT_REPL (python), NOT the caller's language arg",
-    ).toBe("python");
-    expect(pySpy).toHaveBeenCalledTimes(1);
+      "bootstrap MUST write DEFAULT_REPL, NOT the caller's language arg",
+    ).toBe(DEFAULT_REPL);
+    expect(defaultSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("RF-184.strict.8.2: no hint + language:'python' -> bootstrap file says 'python' (consistency)", async () => {
-    const pySpy = vi.spyOn(pyreplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "py" }],
-      details: {},
+  it("RF-184.strict.8.2: no hint + language:'python' -> bootstrap file says DEFAULT_REPL (consistency)", async () => {
+    const defaultSpy = vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
 
     await polyreplTool.execute(
@@ -333,14 +354,14 @@ describe("RF-184.strict.8: fresh-state bootstrap ALWAYS writes DEFAULT_REPL, NEV
 
     const statePath = path.join(tmpDir, ".agent", "polyrepl-state.json");
     const onDisk = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    expect(onDisk.__polyrepl_last_used_language__).toBe("python");
-    expect(pySpy).toHaveBeenCalledTimes(1);
+    expect(onDisk.__polyrepl_last_used_language__).toBe(DEFAULT_REPL);
+    expect(defaultSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("RF-184.strict.8.3: no hint + no language arg -> bootstrap file says 'python' (sanity)", async () => {
-    const pySpy = vi.spyOn(pyreplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "py" }],
-      details: {},
+  it("RF-184.strict.8.3: no hint + no language arg -> bootstrap file says DEFAULT_REPL (sanity)", async () => {
+    const defaultSpy = vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
 
     await polyreplTool.execute(
@@ -353,8 +374,8 @@ describe("RF-184.strict.8: fresh-state bootstrap ALWAYS writes DEFAULT_REPL, NEV
 
     const statePath = path.join(tmpDir, ".agent", "polyrepl-state.json");
     const onDisk = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    expect(onDisk.__polyrepl_last_used_language__).toBe("python");
-    expect(pySpy).toHaveBeenCalledTimes(1);
+    expect(onDisk.__polyrepl_last_used_language__).toBe(DEFAULT_REPL);
+    expect(defaultSpy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -546,9 +567,9 @@ describe("RF-184.strict.12: sensitivity tests - these MUST kill any mutant that 
   });
 
   it("RF-184.strict.12.3: under OLD design that wrote `language` (which incorporated explicit) on bootstrap, the file would be 'lua' - the new design refuses", async () => {
-    vi.spyOn(pyreplTool, "execute").mockResolvedValue({
-      content: [{ type: "text", text: "py" }],
-      details: {},
+    vi.spyOn(DEFAULT_DELEGATE, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "default" }],
+      details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
 
     await polyreplTool.execute(
@@ -563,7 +584,7 @@ describe("RF-184.strict.12: sensitivity tests - these MUST kill any mutant that 
     const onDisk = JSON.parse(fs.readFileSync(statePath, "utf8"));
     expect(
       onDisk.__polyrepl_last_used_language__,
-      "bootstrap MUST write DEFAULT_REPL ('python'), not the caller's 'lua'",
-    ).toBe("python");
+      "bootstrap MUST write DEFAULT_REPL, not the caller's 'lua'",
+    ).toBe(DEFAULT_REPL);
   });
 });

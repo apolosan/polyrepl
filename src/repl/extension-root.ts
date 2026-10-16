@@ -49,6 +49,17 @@ export function resolvePythonBin(env: NodeJS.ProcessEnv = process.env): string |
   return value === "" ? undefined : value;
 }
 
+/**
+ * RF-SH-002 / SHREPL_PLAN: explicit bash interpreter override for the SHELL REPL.
+ * Returns the absolute path passed via SHREPL_BASH, or `undefined` so the bridge
+ * can fall back to its PATH-aware candidate chain (bash5.1 -> bash5 -> bash).
+ */
+export function resolveShellBin(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env?.SHREPL_BASH;
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return value === "" ? undefined : value;
+}
+
 export interface SpawnContext {
   projectRoot: string;
   extensionRoot: string;

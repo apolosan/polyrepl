@@ -50,15 +50,15 @@ describe("ensureDefaultRepl (RF-140 + RF-99 + RF-186)", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("RF-140: DEFAULT_REPL constant is 'python'", () => {
-    expect(DEFAULT_REPL).toBe("python");
+  it("RF-140: DEFAULT_REPL is SHREPL (shell) on Linux, python elsewhere", () => {
+    expect(DEFAULT_REPL).toBe(process.platform === "linux" ? "shell" : "python");
   });
 
   it("RF-140 (RF-99): neither polyrepl active -> activates polyrepl (the default)", () => {
     const pi = makePi(["read", "bash"]);
     const r = ensureDefaultRepl(pi);
     expect(r.changed).toBe(true);
-    expect(r.activeRepl).toBe("python");
+    expect(r.activeRepl).toBe(DEFAULT_REPL);
     const last = setCalls(pi).at(-1)!;
     expect(last).toContain("polyrepl");
   });
@@ -68,7 +68,7 @@ describe("ensureDefaultRepl (RF-140 + RF-99 + RF-186)", () => {
     const r = ensureDefaultRepl(pi);
     expect(r.changed).toBe(false);
     expect((pi.setActiveTools as unknown as Mock).mock.calls.length).toBe(0);
-    expect(r.activeRepl).toBe("python");
+    expect(r.activeRepl).toBe(DEFAULT_REPL);
   });
 
   it("RF-140 (RF-99): idempotent -> calling twice in a row produces no further mutations", () => {

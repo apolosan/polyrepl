@@ -33,6 +33,7 @@ import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
+import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import {
   buildSbclContextReadSnippet,
   buildSbclContextWriteSnippet,
@@ -116,6 +117,8 @@ export const sbclReplTool = {
   ): Promise<AgentToolResult<Record<string, unknown>>> {
     if (signal?.aborted) throw new Error("[CANCELLED] sbcl turn aborted before start");
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-12: per-turn tool-activation guard (root-aware; idempotent).
+    runBuiltinGuard(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 30000, 100), 1_800_000);
     const { getSbclSession } = await import("../repl/sbcl-session.js");
     const session = getSbclSession(projectRoot);

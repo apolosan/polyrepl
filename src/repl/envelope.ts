@@ -21,7 +21,7 @@ export interface EnvelopeInput {
   recommendedActions?: string;
   env: {
     /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */
-    libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string } | { lang: "js"; node: string; rep: string; polyrepl: string } | { lang: "julia"; node: string; rep: string; polyrepl: string } | { lang: "lisp"; node: string; rep: string; polyrepl: string };
+    libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string } | { lang: "js"; node: string; rep: string; polyrepl: string } | { lang: "julia"; node: string; rep: string; polyrepl: string } | { lang: "lisp"; node: string; rep: string; polyrepl: string } | { lang: "shell"; bash: string; node: string; rep: string; polyrepl: string };
   stateKeys: string[];
   agentVersion: number;
   input: string;
@@ -69,6 +69,7 @@ export interface EnvelopeSubtasks {
 const FENCE_LUA = "\x60\x60\x60lua";
 const FENCE_PYTHON = "\x60\x60\x60python";
 const FENCE_JS = "\x60\x60\x60javascript";
+const FENCE_BASH = "\x60\x60\x60bash";
 const FENCE_TEXT = "\x60\x60\x60text";
 const FENCE_CLOSE = "\x60\x60\x60";
 
@@ -167,6 +168,8 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : input.env.lang === "lisp"
       ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
+      : input.env.lang === "shell"
+      ? `lang=${input.env.lang} bash=${input.env.bash} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`;
   // S14 (RF-736): the library segment is OPTIONAL and budgeted — it must never crowd out the runtime
   // facts above it. If it does not fit, it is dropped rather than truncated mid-token.
@@ -214,10 +217,13 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     // "lua" here made every Python turn render as Lua (the recurring "invokes
     // the Lua REPL" complaint was this lie; routing was already correct).
     { label: "INPUT", body: input.input,
+      // RF-SH-025 + SHREPL_PLAN: shell/bash REPL maps to the "bash" fence language
+      // (Markdown convention) so snippets render with bash syntax highlighting in TUI / logs.
       lang: "lua" in input.env ? "lua"
         : input.env.lang === "js" ? "javascript"
         : input.env.lang === "julia" ? "julia"
         : input.env.lang === "lisp" ? "lisp"
+        : input.env.lang === "shell" ? "bash"
         : "python" },
     ...(input.recommendedActions !== undefined && input.recommendedActions !== ""
       ? [{ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const }]
@@ -250,6 +256,8 @@ function renderSection(section: EnvelopeSection): string {
       ? FENCE_PYTHON
       : section.lang === "javascript"
       ? FENCE_JS
+      : section.lang === "bash"
+      ? FENCE_BASH
       : FENCE_TEXT;
   return `${header}\n${fence}\n${section.body}\n${FENCE_CLOSE}`;
 }
@@ -371,7 +379,7 @@ function sectionBody(sections: ParsedSection[], label: string): string[] {
 export function buildCollapsedPreview(
   envelope: string,
   /** RF-93: active REPL tool's language. Default "lua" for backward compatibility. */
-  language: "lua" | "python" | "js" | "julia" | "lisp" = "lua",
+  language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua",
 ): string {
   const sections = parseEnvelopeSections(envelope);
   if (sections.length === 0) return envelope;
@@ -398,6 +406,8 @@ export function buildCollapsedPreview(
       ? "## [JULIAREPL]"
       : language === "lisp"
       ? "## [LISPREPL]"
+      : language === "shell"
+      ? "## [SHREPL]"
       : "## [LUAREPL]";
   // RF-164: SUBTASKS count surfaced in the collapsed preview when the section is present.
   // RF-330-b: section.label is the bare canonical English form (no brackets).

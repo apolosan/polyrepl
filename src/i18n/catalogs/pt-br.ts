@@ -134,7 +134,7 @@ export const ptBr: Record<string, string> = {
   "tool.guideline.4": "Dentro do polyrepl, PREFIRA os helpers embutidos à stdlib pura (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — os helpers retornam (valor, erro), nunca lançam exceção. Descubra ANTES de programar: helpers.list(), helpers.help('<nome>'), helpers.search('<palavra>').",
   "tool.guideline.5": "Ferramentas MCP são invocadas diretamente via helpers.mcp.call('<servidor>', '<ferramenta>', args) — sem ida e volta pelo polyrepl.",
   "tool.guideline.6": "polyrepl timeout_ms é parametrizável: mínimo 100 ms, padrão 120000 ms (2 min), máximo 1800000 ms (30 min). Aumente quando o script for mais longo que o padrão (ex.: npm install, cargo build, pipelines de várias etapas).",
-  "tool.guideline.7": "polyrepl roteia por ESTADO: a dica persistida em `.agent/polyrepl-state.json` (definida APENAS por `/polyrepl <lang> on|off`) é a ÚNICA fonte da verdade. DEFAULT_REPL ('python') é o fallback quando não há dica (RF-140). O parâmetro `language` por chamada foi REMOVIDO do schema (revisão estrita RF-184); chamadores legados que passem `language` são silenciosamente ignorados — agentes e sub-agentes NÃO devem executar Lua quando a dica é Python, e NÃO devem executar Python quando a dica é Lua. Não há detecção por conteúdo: enviar sintaxe Lua para um REPL Python é um erro do agente, e o kernel Python retorna erro de sintaxe.",
+  "tool.guideline.7": "polyrepl roteia por ESTADO: a dica persistida em `.agent/polyrepl-state.json` (definida APENAS por `/polyrepl <lang> on|off`) é a ÚNICA fonte da verdade. DEFAULT_REPL ('shell' no Linux, 'python' nas demais plataformas) é o fallback quando não há dica (RF-140, emendado em 2026-10-15). O parâmetro `language` por chamada foi REMOVIDO do schema (revisão estrita RF-184); chamadores legados que passem `language` são silenciosamente ignorados — agentes e sub-agentes NÃO devem executar Lua quando a dica é Python, e NÃO devem executar Python quando a dica é Lua. Não há detecção por conteúdo: enviar sintaxe Lua para um REPL Python é um erro do agente, e o kernel Python retorna erro de sintaxe.",
   "tool.guideline.8": "Orientação de bibliotecas — use o polyrepl com a biblioteca certa: numpy=arrays, scipy=algoritmos, pandas=tabelas, scikit-learn=ML clássico, torch=deep learning, tensorflow/keras=DL+serving, sympy=simbólico, numba=JIT, langgraph=grafos de agente, matplotlib=figuras. Antes de escolher, chame helpers.libs.route('<tarefa>') e leia helpers.libs.guide('<nome>'); a referência completa é docs/LIBRARIES_REPORT.md. Para dados tabulares prefira os helper packs (helpers.df, helpers.duck, helpers.stats) a chamadas diretas.",
 
   // Helpers preamble (RF-344)
@@ -146,6 +146,8 @@ export const ptBr: Record<string, string> = {
   "helpers.preamble.python.importNote": "helpers já está PRÉ-CARREGADO no namespace do kernel como global — use helpers.<pack>.<fn>() diretamente; NÃO precisa importar. `import helpers` também é seguro e equivalente (o pacote expõe a mesma superfície de packs e métodos de descoberta). Packs individuais também são injetados como globais diretos (fs, sh, state, ...) de modo que fs.read_file(...) / state.set(...) puros também funcionam.",
   "helpers.preamble.lua.intro": "Prefira os helpers à stdlib pura do Lua -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",
   "helpers.preamble.lua.mapping": "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | concat manual -> json.encode",
+  "helpers.preamble.shell.intro": "Prefira os helpers de shell empacotados a one-liners crus -- adicionam guardas de segurança (polyrepl_safe_rm), logging (polyrepl_log) e round-trip de opções (polyrepl_shopt_dump/apply) sem custo extra de tokens.",
+  "helpers.preamble.shell.mapping": "rm -rf -> polyrepl_safe_rm | echo debug -> polyrepl_log | bookkeeping de shopt -> polyrepl_shopt_dump / polyrepl_shopt_apply | sub-LLM -> llm_query / rlm_query",
   "helpers.preamble.principles": `Aplique os princípios de design ao escolher helpers:
   SOLID: SRP (um helper = uma responsabilidade), OCP (estenda via composição, não mutação), LSP (helpers são previsíveis), DIP (dependa de helpers, não da stdlib pura), ISP (use apenas o que precisa).
   DRY: reuse helpers em vez de reescrever lógica; duplicação gera inconsistência e bugs.
@@ -155,8 +157,8 @@ export const ptBr: Record<string, string> = {
   Fail Fast: helpers validam entradas cedo e falham com erros claros -- nunca engulam falhas em silêncio.`,
 
   // Usage messages
-  "usage.root": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp [ativar|on|desativar|off] | language [<id>] | libraries install|status",
-  "usage.unknown": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp|javascript ativar|on|desativar|off (alias: on=ativar, off=desativar; js alias: javascript)",
+  "usage.root": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell [ativar|on|desativar|off] | unsafe | language [<id>] | libraries install|status",
+  "usage.unknown": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell|bash ativar|on|desativar|off | unsafe (alias: on=ativar, off=desativar; js alias: javascript; shell alias: bash/sh; unsafe = confirmação one-shot de comando destrutivo para o próximo turno shell)",
   "usage.language": "uso: /polyrepl language [<id>]",
 
 // === feat_full_i18n_coverage_plan — Cycle 1 keys ===
@@ -173,6 +175,8 @@ export const ptBr: Record<string, string> = {
 "notice.noLlm.reflection": "[no-llm] reflexão indisponível — sintético",
 "notice.learning.on": "aprendizado: ativado",
 "notice.learning.off": "aprendizado: desativado",
+  // RF-SH-020: confirmação one-shot para comando destrutivo do shell.
+  "notice.unsafe.armed": "[SHREPL] confirmação de comando destrutivo armada para o PRÓXIMO turno do shell (one-shot) — comandos destrutivos são permitidos uma vez, depois o gate fecha de novo.",
 "notice.learning.invalid": "uso: /polyrepl learning on|off",
 "notice.noLlm.context": "[no-llm] contexto indisponível — sintético",
 "notice.noLlm.subtasks": "[no-llm] subtarefas indisponíveis — sintético",
@@ -267,7 +271,14 @@ export const ptBr: Record<string, string> = {
   "learning.recommendation.notice": "\"[aviso] Os itens acima sao RECOMENDACOES, nao obrigacoes. Cada item e uma acao observada no passado, no formato (ambiente_anterior | acao_anterior) -> score, onde ambiente_anterior e a situacao em que aquela acao se mostrou adequada, acao_anterior e a propria acao, e score mede a qualidade percebida daquela combinacao. Interprete segundo o seu criterio, ESPECIALMENTE quando seguir uma recomendacao causaria regressao ou um dano real (por exemplo, violacao de restricao critica, perda de dados ou acao destrutiva), ou quando voce nao estiver certo do que esta fazendo. Continue a sua tarefa a menos que uma recomendacao revele um bloqueio real.\"",
   "learning.recommendation.framed": "{letter}) {past_context}",
   // RF-330-PANEL: painel interativo do `/polyrepl` (paridade com o painel do `/clm`).
-  "panel.title": "painel de controle polyrepl",
+    // RF-SH-025: BACKEND SHELL 6º REPL — paridade i18n com menu.cmd.{julia,lisp}.
+  "menu.cmd.shell": "shell ativar|on | desativar|off",
+  "menu.cmd.shell.detail": "Ativa/desativa o REPL POSIX shell (SHREPL). Persiste em .agent/polyrepl-state.json (`__polyrepl_shell_active__`) e vale a partir da próxima invocação do polyrepl. Padrão OFF (RF-SH-005 + auditoria SHREPL_PLAN). O AGENT_STATE multi-turno persiste entre sessões via .agent_state.sh; segredos do ambiente pai (TOKEN/KEY/PASSWORD) são removidos antes de chegar ao bash (RF-SH-029, auditoria P-02). Para invocação direta pelo LLM use o canal dedicado da ferramenta `shellrepl`.",
+  "menu.cmd.unsafe": "unsafe",
+  "menu.cmd.unsafe.detail": "Arma uma confirmação ONE-SHOT para o próximo turno destrutivo do SHELL (rm -rf, dd para /dev/*, mkfs, find -delete, shutil.rmtree, awk system()). O backend shell consome e limpa a confirmação naquele turno; sem ela o safety gate bloqueia o trecho. Use somente após aprovação explícita do usuário.",
+  "tool.shellrepl.label": "Shell REPL",
+  "tool.shellrepl.description": "Executa trechos POSIX shell com estado persistido entre turnos via .agent_state.sh e sentinelas monotônicas MARK_<turno>_<pid> (RF-SH-007/008).",
+"panel.title": "painel de controle polyrepl",
   "panel.page.status": "Situa\u00E7\u00E3o",
   "panel.page.commands": "Comandos",
   "panel.page.toggles": "Chaves",

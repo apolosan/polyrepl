@@ -10,4 +10,5 @@ cpSync(resolve(root, "src", "python"), resolve(root, "dist", "python"), { recurs
 cpSync(resolve(root, "src", "js"), resolve(root, "dist", "js"), { recursive: true });
 cpSync(resolve(root, "src", "julia"), resolve(root, "dist", "julia"), { recursive: true });
 cpSync(resolve(root, "src", "sbcl"), resolve(root, "dist", "sbcl"), { recursive: true });
-console.log("assets copied: src/{lua,python,js,julia,sbcl} -> dist/{lua,python,js,julia,sbcl}");
+cpSync(resolve(root, "src", "shell"), resolve(root, "dist", "shell"), { recursive: true });
+console.log("assets copied: src/{lua,python,js,julia,sbcl,shell} -> dist/{lua,python,js,julia,sbcl,shell}");

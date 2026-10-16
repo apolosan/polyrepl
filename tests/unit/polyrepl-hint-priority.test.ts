@@ -18,6 +18,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { shellreplTool } from "../../src/tools/shellrepl.js";
+import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 describe("RF-99.override: persisted hint takes precedence over strong signals", () => {
   let tmpDir: string;
   let originalCwd: string;
@@ -86,22 +88,21 @@ describe("RF-99.override: persisted hint takes precedence over strong signals", 
     expect(pySpy, "python backend should NOT have been invoked when hint=lua").not.toHaveBeenCalled();
   });
 
-  it("RF-99.override.4: with NO hint, polyrepl defaults to python (DEFAULT_REPL) — no content-based detection", async () => {
-    // No .agent/polyrepl-state.json file -> hint is null.
+  it("RF-99.override.4: with NO hint, polyrepl defaults to DEFAULT_REPL — no content-based detection", async () => {
+    // No .agent/polyrepl-state.json file -> hint is null. RF-140 (amended
+    // 2026-10-15): DEFAULT_REPL is SHREPL on Linux, python elsewhere.
     const { luareplTool } = await import("../../src/tools/luarepl.js");
     const { pyreplTool } = await import("../../src/tools/pyrepl.js");
     const luaSpy = vi.spyOn(luareplTool, "execute");
     const pySpy = vi.spyOn(pyreplTool, "execute");
+    const shellSpy = vi.spyOn(shellreplTool, "execute");
     luaSpy.mockResolvedValue({ content: [{ type: "text", text: "lua" }], details: {} } as never);
     pySpy.mockResolvedValue({ content: [{ type: "text", text: "py" }], details: {} } as never);
+    shellSpy.mockResolvedValue({ content: [{ type: "text", text: "shell" }], details: {} } as never);
     const { polyreplTool } = await import("../../src/tools/polyrepl.js");
     const ctx = { cwd: tmpDir };
-    // A script with STRONG LUA SIGNALS (local, function) — under the
-    // A Lua-syntax script (`local x = 1; print(x)`) sent with no
-    // persisted hint must NOT route to Lua — routing is state-only, so
-    // DEFAULT_REPL ("python") is the target. The Lua REPL never sees this.
-    // (Sending Lua syntax to a Python-active REPL is the agent's mistake;
-    // the Python kernel returns a syntax error — which is correct.)
+    // A script with STRONG LUA SIGNALS (local, function) — routing is
+    // state-only, so DEFAULT_REPL is the target. The Lua REPL never sees this.
     await polyreplTool.execute(
       "call-4",
       { code: 'local x = 1; print(x)' },
@@ -109,21 +110,23 @@ describe("RF-99.override: persisted hint takes precedence over strong signals", 
       undefined,
       ctx,
     );
-    // No hint + ANY script -> DEFAULT_REPL (python).
-    expect(pySpy, "no hint + lua-syntax script -> python (default, no detection)").toHaveBeenCalledTimes(1);
+    if (DEFAULT_REPL === "shell") expect(shellSpy, "no hint -> shell (DEFAULT_REPL on Linux)").toHaveBeenCalledTimes(1);
+    else expect(shellSpy, "no hint + non-Linux default -> shell must NOT be auto-selected").not.toHaveBeenCalled();
+    if (DEFAULT_REPL === "python") expect(pySpy, "no hint -> python (DEFAULT_REPL off Linux)").toHaveBeenCalledTimes(1);
+    else expect(pySpy, "no hint + non-python default -> python must NOT be auto-selected").not.toHaveBeenCalled();
     expect(luaSpy, "no hint + lua-syntax script must NOT auto-route to lua (no detection)").not.toHaveBeenCalled();
   });
-  it("RF-99.override.5: with NO hint and an ambiguous script (print only), polyrepl defaults to python (no detection)", async () => {
-    // Pure-prose script: no strong Python or Lua signal. Under the old
+  it("RF-99.override.5: with NO hint and an ambiguous script (print only), polyrepl defaults to DEFAULT_REPL (no detection)", async () => {
     // Pure-prose script with no Python or Lua signal: with no persisted
-    // hint, routing is state-only, so DEFAULT_REPL ("python") is the target.
-    // The Lua REPL never sees this — no fallback to syntax sniffing.
+    // hint, routing is state-only, so DEFAULT_REPL is the target.
     const { luareplTool } = await import("../../src/tools/luarepl.js");
     const { pyreplTool } = await import("../../src/tools/pyrepl.js");
     const luaSpy = vi.spyOn(luareplTool, "execute");
     const pySpy = vi.spyOn(pyreplTool, "execute");
+    const shellSpy = vi.spyOn(shellreplTool, "execute");
     luaSpy.mockResolvedValue({ content: [{ type: "text", text: "lua" }], details: {} } as never);
     pySpy.mockResolvedValue({ content: [{ type: "text", text: "py" }], details: {} } as never);
+    shellSpy.mockResolvedValue({ content: [{ type: "text", text: "shell" }], details: {} } as never);
     const { polyreplTool } = await import("../../src/tools/polyrepl.js");
     const ctx = { cwd: tmpDir };
     await polyreplTool.execute(
@@ -133,7 +136,10 @@ describe("RF-99.override: persisted hint takes precedence over strong signals", 
       undefined,
       ctx,
     );
-    expect(pySpy, "no hint + ambiguous script -> python (DEFAULT_REPL)").toHaveBeenCalledTimes(1);
+    if (DEFAULT_REPL === "shell") expect(shellSpy, "no hint + ambiguous script -> shell (DEFAULT_REPL on Linux)").toHaveBeenCalledTimes(1);
+    else expect(shellSpy).not.toHaveBeenCalled();
+    if (DEFAULT_REPL === "python") expect(pySpy, "no hint + ambiguous script -> python (DEFAULT_REPL off Linux)").toHaveBeenCalledTimes(1);
+    else expect(pySpy).not.toHaveBeenCalled();
     expect(luaSpy).not.toHaveBeenCalled();
   });
 });

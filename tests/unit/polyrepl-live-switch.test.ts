@@ -25,7 +25,7 @@ import {
   recallLanguage,
   resetLiveLanguageForTests,
 } from "../../src/tools/polyrepl.js";
-import { activateRepl, handleReplSubcommand } from "../../src/tools/repl-toggle.js";
+import { activateRepl, handleReplSubcommand, DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 
 function makeFakePi(opts?: { active?: string[] }) {
   const active = opts?.active ?? ["read", "bash", "polyrepl", "mcp_outro"];
@@ -301,6 +301,7 @@ describe("RF-LIVE-SWITCH-v2: live routing survives ctx.cwd divergence + disk fai
     const { polyreplTool } = await import("../../src/tools/polyrepl.js");
     const { luareplTool } = await import("../../src/tools/luarepl.js");
     const { pyreplTool } = await import("../../src/tools/pyrepl.js");
+    const { shellreplTool } = await import("../../src/tools/shellrepl.js");
     const luaSpy = vi.spyOn(luareplTool, "execute").mockResolvedValue({
       content: [{ type: "text", text: "lua" }],
       details: {},
@@ -309,14 +310,21 @@ describe("RF-LIVE-SWITCH-v2: live routing survives ctx.cwd divergence + disk fai
       content: [{ type: "text", text: "py" }],
       details: {},
     } as never);
+    const shellSpy = vi.spyOn(shellreplTool, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "shell" }],
+      details: {},
+    } as never);
 
     const pi = makeFakePi();
     activateRepl(pi, "lua", tmpDirA);
     // Tool call in DIFFERENT cwd. No cache entry for tmpDirB, no file at
-    // tmpDirB → recallLanguage returns null → DEFAULT_REPL ("python") wins.
+    // tmpDirB → recallLanguage returns null → DEFAULT_REPL wins.
     const ctx = { cwd: tmpDirB };
     await polyreplTool.execute("v2.2b", { code: "x" }, undefined, undefined, ctx);
-    expect(pySpy, "cross-cwd falls back to DEFAULT_REPL (python)").toHaveBeenCalledTimes(1);
+    if (DEFAULT_REPL === "shell") expect(shellSpy, "cross-cwd falls back to DEFAULT_REPL (shell on Linux)").toHaveBeenCalledTimes(1);
+    else expect(shellSpy).not.toHaveBeenCalled();
+    if (DEFAULT_REPL === "python") expect(pySpy, "cross-cwd falls back to DEFAULT_REPL (python off Linux)").toHaveBeenCalledTimes(1);
+    else expect(pySpy).not.toHaveBeenCalled();
     expect(luaSpy, "Lua NOT called across cwds (per-cwd cache boundary)").not.toHaveBeenCalled();
   });
 

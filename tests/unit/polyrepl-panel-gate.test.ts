@@ -13,6 +13,7 @@ import {
 } from "../../src/tools/polyrepl-panel.js";
 import { POLYREPL_VERSION, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
 import { resetLiveLocaleForTests } from "../../src/i18n/index.js";
+import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 
 function makeApi(opts?: { active?: string[] }) {
   const active = opts?.active ?? ["read", "bash", "edit", "polyrepl", "mcp_outro", "ext_other"];
@@ -262,8 +263,16 @@ describe("RF-330-PANEL-11: panel mutations persist through the existing writers"
   it("RF-330-PANEL-11: the REPL cycle persists the language hint and keeps polyrepl active", () => {
     const api = makeApi();
     const controller = createPolyreplPanelController({ api, projectRoot: tmpDir });
-    // RF-REPL-5: the panel cycle covers every supported backend, including Julia and Lisp.
-    const expected: readonly string[] = ["js", "julia", "lisp", "lua", "python"];
+    // RF-REPL-5 / RF-SH-025: the panel cycle covers every supported backend,
+    // including Julia, Lisp and the POSIX shell backend (SHELL added 2026-10-15).
+    // RF-140 (amended): the cycle starts from DEFAULT_REPL (SHREPL on Linux),
+    // so the expected sequence is a rotation from it.
+    const CHOICES = ["lua", "python", "js", "julia", "lisp", "shell"] as const;
+    const start = CHOICES.indexOf(DEFAULT_REPL as (typeof CHOICES)[number]);
+    const expected: readonly string[] = Array.from(
+      { length: CHOICES.length },
+      (_, i) => CHOICES[(start + 1 + i) % CHOICES.length]!,
+    );
     for (const language of expected) {
       controller.apply("toggle.repl", 0);
       expect(readState()["__polyrepl_last_used_language__"]).toBe(language);

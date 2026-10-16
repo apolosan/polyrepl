@@ -8,8 +8,9 @@
 // callers that still pass it get a silent ignore — agents and sub-agents
 // MUST NOT execute Lua when the persisted hint is Python, and MUST NOT
 // execute Python when the hint is Lua. The fallback when no hint exists
-// is DEFAULT_REPL ("python", RF-140). There is NO content-based detection:
-// sending Lua syntax to a Python-active REPL is the agent's mistake and
+// is DEFAULT_REPL (SHREPL on Linux, RF-140 amended 2026-10-15). There is NO
+// content-based detection: sending Lua syntax to a Python-active REPL is the
+// agent's mistake and
 // returns a syntax error from the Python kernel, by design.
 //
 // The tool forwards execute() to the underlying luareplTool / pyreplTool so
@@ -53,6 +54,7 @@ import { pyreplTool } from "./pyrepl.js";
 import { jsreplTool } from "./jsrepl.js";
 import { juliaReplTool } from "./juliaRepl.js";
 import { sbclReplTool } from "./sbclRepl.js";
+import { shellreplTool } from "./shellrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
@@ -73,10 +75,12 @@ export {
   consumeHelpersSection,
 } from "../repl/helpers-gate.js";
 
-export type PolyreplLanguage = "lua" | "python" | "js" | "julia" | "lisp";
+export type PolyreplLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
 /** Persisted "last-used" language so a session's next call picks up where it left off. */
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
+/** RF-SH-005/RF-SH-023: explicit shell opt-in flag (default OFF per plan + audit). */
+export const SHELL_ACTIVE_KEY = "__polyrepl_shell_active__";
 
 // RF-CACHE: in-memory cache layer, keyed by project root.
 // The cache mirrors file semantics: each projectRoot has its own cached
@@ -137,6 +141,12 @@ export function rememberLanguage(language: PolyreplLanguage, projectRoot?: strin
     // the user explicitly toggles /polyrepl learning on|off.
     const state = readStateFile(statePath);
     state[LAST_USED_KEY] = language;
+    // RF-SH-005: the shell backend is opt-in. Switching to it flips the flag ON;
+    // switching to any other language flips it OFF only when the project has
+    // already opted in at least once — a project that never used shell keeps
+    // its byte-identical legacy state file (RF-188 compat; no new key noise).
+    if (language === "shell") state[SHELL_ACTIVE_KEY] = true;
+    else if (SHELL_ACTIVE_KEY in state) state[SHELL_ACTIVE_KEY] = false;
     writeStateFileAtomic(statePath, state);
   } catch (e) {
     // RF-188: persistence errors MUST be visible (no silent swallow).
@@ -144,6 +154,20 @@ export function rememberLanguage(language: PolyreplLanguage, projectRoot?: strin
     console.warn(`polyrepl: failed to persist language hint "${language}"`, e);
   }
 }
+/** RF-SH-005: read the persisted shell opt-in flag (absent → false). */
+export function recallShellActive(projectRoot?: string): boolean {
+  const root = projectRoot ?? process.cwd();
+  try {
+    const p = path.join(root, ".agent", "polyrepl-state.json");
+    if (!fs.existsSync(p)) return false;
+    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    return data[SHELL_ACTIVE_KEY] === true;
+  } catch (e) {
+    console.warn("polyrepl: failed to read shell active state", e);
+    return false;
+  }
+}
+
 export function recallLanguage(projectRoot?: string): PolyreplLanguage | null {
   // RF-CACHE: cache takes precedence over file. Per-cwd keying means cache
   // for project A does not satisfy a recall for project B.
@@ -157,7 +181,7 @@ export function recallLanguage(projectRoot?: string): PolyreplLanguage | null {
     const hint = data[LAST_USED_KEY];
     // Every supported backend must survive a cold cache; dropping a hint here silently
     // routes subsequent `polyrepl` calls to DEFAULT_REPL after a restart.
-    return hint === "lua" || hint === "python" || hint === "js" || hint === "julia" || hint === "lisp"
+    return hint === "lua" || hint === "python" || hint === "js" || hint === "julia" || hint === "lisp" || hint === "shell"
       ? (hint as PolyreplLanguage)
       : null;
   } catch (e) {
@@ -475,7 +499,7 @@ export const polyreplTool = {
     // Python REPL returns a syntax error (which is correct). The
     // priority chain is:
     //   1. persisted hint  (set by /polyrepl <lang> on)
-    //   2. DEFAULT_REPL    (python, per RF-140)
+    //   2. DEFAULT_REPL    (SHREPL on Linux per RF-140; python elsewhere)
     const language: PolyreplLanguage = hinted ?? DEFAULT_REPL;
     // RF-184 (strict revision, 2026-08-31): the /polyrepl toggle is the
     // SOLE writer of the persisted hint. The per-call `language` parameter
@@ -489,6 +513,7 @@ export const polyreplTool = {
               : language === "python" ? pyreplTool
               : language === "julia" ? juliaReplTool
               : language === "lisp" ? sbclReplTool
+              : language === "shell" ? shellreplTool
               : jsreplTool;
     // RF-309 + audit patch P-09: Branch by Abstraction. When the
     // intelligence v1 flag is ON, route to the new path; otherwise the
@@ -524,7 +549,7 @@ export const polyreplTool = {
     };
   },
 
-  renderCall(_args: { code?: string; language?: "lua" | "python" }, _theme: Theme): Component {
+  renderCall(_args: { code?: string; language?: PolyreplLanguage }, _theme: Theme): Component {
     return new Text("polyrepl", 0, 0);
   },
 

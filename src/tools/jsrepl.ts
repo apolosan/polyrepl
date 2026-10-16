@@ -53,6 +53,7 @@ import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js"
 import { LuaReplSession } from "../repl/session.js";
 import { JsBackend } from "../repl/backend-js.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
+import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
 
@@ -149,6 +150,8 @@ export const jsreplTool = {
     ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown }; ui?: unknown },
   ): Promise<AgentToolResult<unknown>> {
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-12: per-turn tool-activation guard (root-aware; idempotent).
+    runBuiltinGuard(projectRoot);
     // RF-typesafeai-credential-ts (JS surface): best-effort load of the
     // TYPESAFE_API_KEY from the credential store so the JEV providers see it
     // even when JS is the first backend used in the process. Idempotent.

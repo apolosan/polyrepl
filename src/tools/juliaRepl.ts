@@ -33,6 +33,7 @@ import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
+import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import {
   buildJuliaContextReadSnippet,
   buildJuliaContextWriteSnippet,
@@ -116,6 +117,8 @@ export const juliaReplTool = {
   ): Promise<AgentToolResult<Record<string, unknown>>> {
     if (signal?.aborted) throw new Error("[CANCELLED] julia turn aborted before start");
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-12: per-turn tool-activation guard (root-aware; idempotent).
+    runBuiltinGuard(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 60000, 100), 1_800_000);
     const { getJuliaSession } = await import("../repl/julia-session.js");
     const session = getJuliaSession(projectRoot);

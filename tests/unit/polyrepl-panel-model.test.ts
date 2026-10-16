@@ -13,6 +13,7 @@ import {
   pageOf,
 } from "../../src/tools/polyrepl-panel.js";
 import { buildMenu } from "../../src/tools/builtin-toggle.js";
+import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 import { POLYREPL_VERSION, rememberLanguage, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
 import { rememberLocale, resetLiveLocaleForTests } from "../../src/i18n/index.js";
 import {
@@ -176,8 +177,8 @@ describe("RF-330-PANEL-3: toggles page", () => {
     const model = buildPolyreplPanelModel(makeApi());
     const repl = findPanelRow(model, "toggle.repl");
     expect(repl?.kind).toBe("cycle");
-    expect([...(repl?.choices ?? [])]).toEqual(["lua", "python", "js", "julia", "lisp"]);
-    expect(repl?.value).toBe("python");
+    expect([...(repl?.choices ?? [])]).toEqual(["lua", "python", "js", "julia", "lisp", "shell"]);
+    expect(repl?.value).toBe(DEFAULT_REPL);
     const locale = findPanelRow(model, "toggle.locale");
     expect(locale?.kind).toBe("cycle");
     expect([...(locale?.choices ?? [])]).toEqual(["en-us", "pt-br"]);
@@ -274,7 +275,7 @@ describe("RF-330-PANEL-2: robustness and localization", () => {
     fs.mkdirSync(path.join(tmpDir, ".agent"), { recursive: true });
     fs.writeFileSync(statePath(), "{ not json");
     const model = buildPolyreplPanelModel(makeApi());
-    expect(findPanelRow(model, "status.repl")?.value).toBe("python");
+    expect(findPanelRow(model, "status.repl")?.value).toBe(DEFAULT_REPL);
     expect(findPanelRow(model, "status.locale")?.value).toBe("en-us");
   });
 

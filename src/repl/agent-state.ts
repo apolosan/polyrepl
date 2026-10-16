@@ -5,7 +5,7 @@
 import * as fs from "node:fs/promises";
 
 export const AGENT_STATE_VERSION = 1 as const;
-export const AGENT_STATE_BACKENDS = ["lua", "python", "js", "julia", "lisp"] as const;
+export const AGENT_STATE_BACKENDS = ["lua", "python", "js", "julia", "lisp", "shell"] as const;
 export type AgentStateBackend = (typeof AGENT_STATE_BACKENDS)[number];
 
 export interface AgentStateDocument {

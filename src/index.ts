@@ -14,6 +14,7 @@ import { t } from "./i18n/index.js";
 import {
   applyToolActivationGuard,
   deactivateBuiltins,
+  polyreplToolCallGate,
   registerPolyreplCommand,
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
@@ -94,9 +95,9 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-TOGGLE-IMMEDIATE: the hooks enforce the RF-12 baseline (builtins off
   // unless the user explicitly opted in) and then honour explicit preferences
   // for the builtin/extension families via `applyToolActivationGuard`.
-  setBuiltinGuard(() => {
-    applyRf12Baseline(pi);
-    applyToolActivationGuard(pi);
+  setBuiltinGuard((root) => {
+    applyRf12Baseline(pi, root);
+    applyToolActivationGuard(pi, root);
   });
   pi.on("session_start", async (_event, _ctx) => {
     // Resolve the real host session ID before any tools or panels query CLM state.
@@ -119,8 +120,10 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     // honoured for the rest of the session by before_agent_start/builtinGuard,
     // but a restart starts from the product default. Extension preferences and
     // the L3 lockout guard still apply.
-    applyToolActivationGuard(pi, undefined, { ignoreBuiltinOptIn: true });
-    // RF-140: Python is the default REPL on first boot / fresh install
+    const sessionRoot = (_ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+    applyToolActivationGuard(pi, sessionRoot, { ignoreBuiltinOptIn: true });
+    // RF-140: SHREPL is the default REPL on first boot / fresh install on Linux
+    // (see DEFAULT_REPL; Python remains the fallback on platforms without bash 4+).
     ensureDefaultRepl(pi);
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
     setPolyreplHelpersVisible(true);
@@ -232,9 +235,21 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // a single call to applyToolActivationGuard replaces the prior
   // `deactivateBuiltins(pi)` + `applyToolActivationGuard(pi)` pair so we don't
   // double-fire and so the guard honors the user's explicit preferences.
-  pi.on("before_agent_start", async () => {
-    applyRf12Baseline(pi);
-    applyToolActivationGuard(pi);
+  pi.on("before_agent_start", async (_event, ctx) => {
+    const turnRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+    applyRf12Baseline(pi, turnRoot);
+    applyToolActivationGuard(pi, turnRoot);
+  });
+
+  // RF-TOGGLE-IMMEDIATE (immediate enforcement): `/polyrepl off` removes the
+  // tool from the active set on the next request, but a model that already saw
+  // the tool (mid-turn switch, stale transcript) could still try to call it.
+  // Block the call itself while the persisted flag says OFF, and never block
+  // when it says ON. This makes the switch effective in the SAME turn.
+  pi.on("tool_call", async (event, ctx) => {
+    const toolName = (event as { toolName?: string } | undefined)?.toolName;
+    const callRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+    return polyreplToolCallGate(toolName, callRoot);
   });
 
   // RF-67: /compact and auto-compaction reset the model context — re-arm the

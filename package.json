@@ -1,8 +1,8 @@
 {
   "name": "polyrepl",
-  "version": "0.20.1",
+  "version": "0.21.0",
   "type": "module",
-  "description": "pi extension: polyglot REPL execution environment (Lua + Python) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; Python is the default.",
+  "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; POSIX shell is the default on Linux, Python elsewhere.",
   "keywords": [
     "pi-package",
     "pi-extension",

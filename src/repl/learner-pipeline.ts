@@ -59,7 +59,7 @@ import { recallLocale } from "../i18n/index.js";
 import { resolveExtensionRoot } from "./extension-root.js";
 
 /** RF-JR-93 / RF-LP-93: backends served by this shared pipeline. */
-export type LearnerPipelineLanguage = "julia" | "lisp";
+export type LearnerPipelineLanguage = "julia" | "lisp" | "shell";
 
 /** Structural subset of the pi turn context these hooks need. */
 export interface LearnerPipelineContext {

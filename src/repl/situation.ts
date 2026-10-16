@@ -31,7 +31,7 @@ export interface SituationEvidence {
   /** Rolling session context ([CONTEXT] general), when available. */
   contextGeneral?: string;
   /** Active REPL language. */
-  language: "lua" | "python" | "js" | "julia" | "lisp";
+  language: "lua" | "python" | "js" | "julia" | "lisp" | "shell";
   /** 1-based turn counter, when known. */
   turn?: number;
   /** Whether the executed script succeeded. */
@@ -86,7 +86,11 @@ const _REPL_DENYLIST: RegExp[] = [
   // "kernel 5.5.1"
   /\bkernel\s+\d+\.\d+\.?\d*/gi,
   // "REPL Python" / "REPL lua" (not "REPL Pythonic")
-  /\bREPL\s+(?:python|lua)\b(?!\w)/gi,
+  /\bREPL\s+(?:python|lua|shell|bash|sh)\b(?!\w)/gi,
+  // Shell surface parity (RF-SH-026): "Bash REPL" / "POSIX shell REPL" / "Shell REPL".
+  /\b(?:Bash|POSIX\s+shell|Shell)\s+REPL\b/gi,
+  // "SHREPL"
+  /\bSHREPL\b/gi,
   // JS surface parity: "REPL de JavaScript" / "REPL ativo de JavaScript" / "REPL em
   // JavaScript" / "REPL JavaScript" / "REPL js" — the language-qualified runtime span
   // must go exactly as it does for python/lua, so the narrative stays operational.

@@ -112,7 +112,7 @@ function cap(text: string, max: number): string {
     : text.slice(0, max) + `\n… [+${text.length - max} chars cut from prompt evidence]`;
 }
 /** RF-JR-93 / RF-LP-93: backend languages that can drive a reflected turn. */
-export type ReflectionLanguage = "lua" | "python" | "js" | "julia" | "lisp";
+export type ReflectionLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
 /** Human language name used in the reflection prompt. */
 function reflectionLanguageLabel(language: ReflectionLanguage): string {
@@ -120,11 +120,12 @@ function reflectionLanguageLabel(language: ReflectionLanguage): string {
   if (language === "js") return "JavaScript";
   if (language === "julia") return "Julia";
   if (language === "lisp") return "Common Lisp";
+  if (language === "shell") return "POSIX shell";
   return "Lua";
 }
 
-/** Short script label used in the `action:` summary line. */
-function reflectionScriptLabel(language: ReflectionLanguage): string {
+/** Short script label used in the `action:` summary line. Exported for surface tests. */
+export function reflectionScriptLabel(language: ReflectionLanguage): string {
   return `${language === "js" ? "js" : language} script`;
 }
 
@@ -132,8 +133,10 @@ function reflectionScriptLabel(language: ReflectionLanguage): string {
 function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguage, uiLocale?: LocaleId): string {
   const scriptLabel = reflectionScriptLabel(language);
   // Compute the language-aware fence opener as a string to avoid two adjacent
-  // template literals (which TS interprets as a tagged template).
-  const fenceOpen = "```" + language;
+  // template literals (which TS interprets as a tagged template). The shell
+  // turn renders with the `bash` highlighter (RFC convention).
+  const fenceTag = language === "shell" ? "bash" : language;
+  const fenceOpen = "```" + fenceTag;
   const prev = new Set(inp.prevStateKeys ?? []);
   const curr = new Set(inp.stateKeys);
   const added = [...curr].filter((k) => !prev.has(k));

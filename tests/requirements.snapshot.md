@@ -864,3 +864,24 @@ IDs are unique: RF-500…RF-589 and RNF-500…RNF-529 were verified free before 
 - RF-736 (S14): `ENV_MAX_BYTES` (240) is enforced for `[ENV]`; the segment is dropped whole rather than truncated mid-token when it does not fit.
 - RF-737 (S14): `readLibsManifest()` degrades silently (absent/corrupt → `undefined`), so the host simply omits the segment.
 - RNF-705 (S14): the refresh rides the existing session-start sync (no new process, no kernel-boot cost) and emits one `libs_probe` journal event when it writes.
+
+## SHREPL — POSIX Shell REPL (6th backend, 2026-10-15)
+
+The SHREPL requirement matrix is maintained separately in `docs/REQUIREMENTS_SHELL.md`
+(RF-SH-001..045 + RNF-SH-001..005) and in the `## RF-SH-... — POSIX Shell REPL (SHREPL)`
+section of `tests/REQUIREMENTS.md`. Summary of the user-visible contract:
+
+- RF-SH-001..010: `ShellBackend`/`InterpreterBackend` seam, bash discovery, real bash
+  spawn, sentinel protocol, `AGENT_STATE` snapshot/restore.
+- RF-SH-011..019: stateful turns (vars, functions, aliases, cwd, heredoc, continuation,
+  empty no-op, timeout, graceful `exit 0`, stderr merge).
+- RF-SH-020/021: destructive-command safety gate + one-shot explicit approval
+  (`unsafe_confirm` on the direct tool, `/polyrepl unsafe` on the consolidated tool).
+- RF-SH-022..030: env-strip, immediate `/polyrepl on|off`, routing, DEGRADED classifier,
+  learner/JEV parity, flock.
+- RF-SH-031..045: regression baseline, orphan recovery, heredoc/quoting, indirect
+  bypass vectors, option round-trips, immediate toggle, panel parity, explicit backend
+  unions, `/polyrepl unsafe` discoverability, root-aware per-turn guard, routing test,
+  bridge-helper composition.
+- RNF-SH-001..005: timing envelopes, coverage targets, existing-suite regression gate
+  and the `/polyrepl shell on` latency budget.

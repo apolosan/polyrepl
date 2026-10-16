@@ -60,7 +60,7 @@ export interface DiscoverOpts {
   probeTimeoutMs?: number;
 }
 export interface InterpreterBackend {
-  readonly language: "lua" | "python" | "js" | "julia" | "lisp";
+  readonly language: "lua" | "python" | "js" | "julia" | "lisp" | "shell";
   discover(opts?: DiscoverOpts): Promise<BackendDiscovery>;
   /** Args appended to the interpreter binary at spawn. */
   /** Args appended to the interpreter binary at spawn; python needs the bridge script + kernel dir (ctx). */

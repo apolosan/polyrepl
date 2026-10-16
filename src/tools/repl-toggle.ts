@@ -1,6 +1,7 @@
 // RF-100..RF-105 + RF-140 (default REPL) + RF-189 (tool activation) +
-// RF-185 (auto-exclusive REPL modes) + RF-324 (i18n): /polyrepl lua|python
-// subdomain + session-start default + tool-activation toggle.
+// RF-185 (auto-exclusive REPL modes) + RF-324 (i18n) + RF-SH-023/025 (SHELL):
+// /polyrepl lua|python|js|julia|lisp|shell subdomain (SHELL added by SHREPL_PLAN,
+// 6th REPL, opt-in via __polyrepl_shell_active__ in .agent/polyrepl-state.json).
 //
 // NO closure state — derived from getActiveTools+setActiveTools. All user-facing
 // messages are routed through t() (i18n); the builtin-toggle handler prefixes
@@ -9,7 +10,7 @@ import type { BuiltinToggleApi } from "./builtin-toggle.js";
 import { t } from "../i18n/index.js";
 import { rememberLanguage, recallLanguage, rememberToolActive, recallToolActive } from "./polyrepl.js";
 
-export type ReplLanguage = "lua" | "python" | "js" | "julia" | "lisp";
+export type ReplLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
 // RF-99: a single consolidated tool handles BOTH languages. The "lua"/"python"
 // hint is the SESSION-LEVEL mode that decides which backend runs the next call.
@@ -18,16 +19,28 @@ export const REPL_TOOL_NAME: Record<ReplLanguage, string> = {
   lua: "polyrepl",
   python: "polyrepl",
   js: "polyrepl", julia: "polyrepl", lisp: "polyrepl",
+  // RF-SH-023/SHREPL_PLAN audit: 6th REPL still goes through the single tool.
+  shell: "polyrepl",
 };
 
-/** The default REPL language on first boot / fresh install (RF-140). */
-export const DEFAULT_REPL: ReplLanguage = "python";
+/**
+ * The default REPL language on first boot / fresh install (RF-140, amended
+ * 2026-10-15 by explicit user instruction: SHREPL is the default after install).
+ * POSIX shell on Linux (the supported host ships bash >= 4 with associative
+ * arrays); Python elsewhere, because macOS ships bash 3.2 (no associative
+ * arrays) and Windows has no bash — a broken default there would be worse than
+ * keeping the historical Python fallback.
+ */
+export const DEFAULT_REPL: ReplLanguage =
+  process.platform === "linux" ? "shell" : "python";
 
 /** RF-185: the auto-exclusive complement of each language. */
 export const COMPLEMENT_REPL: Record<ReplLanguage, ReplLanguage> = {
   lua: "python",
   python: "lua",
   js: "python", julia: "python", lisp: "python",
+  // RF-SH-023: shell off → auto-switch to lua (preserves a usable REPL).
+  shell: "lua",
 };
 
 export interface ReplToggleResult {
@@ -96,8 +109,8 @@ export function deactivateRepl(
  *  - polyrepl tool active   → no-op: the persisted hint (user's explicit
  *                             choice) is PRESERVED — session_start never
  *                             rewrites it (RF-186).
- *  - polyrepl tool inactive → activate the default (Python) and bootstrap the
- *                             hint (RF-140).
+ *  - polyrepl tool inactive → activate the default (SHREPL on Linux; see
+ *                             DEFAULT_REPL) and bootstrap the hint (RF-140).
  */
 export function ensureDefaultRepl(api: BuiltinToggleApi): ReplToggleResult {
   const before = api.getActiveTools();
@@ -113,7 +126,7 @@ export function ensureDefaultRepl(api: BuiltinToggleApi): ReplToggleResult {
 }
 
 const REPL_USAGE =
-  "usage: /polyrepl lua|python|js|julia|lisp on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to its complement; the polyrepl tool is never deactivated)";
+  "usage: /polyrepl lua|python|js|julia|lisp|shell|bash on|off|activate|deactivate (auto-exclusive: on = switch to <lang>; off = switch to its complement; the polyrepl tool is never deactivated; shell default = OFF per SHREPL_PLAN audit)";
 
 export function handleReplSubcommand(
   parts: string[],
@@ -122,13 +135,15 @@ export function handleReplSubcommand(
 ): ReplToggleResult | null {
   // RF-794: "javascript" is an alias for "js" (full word vs short form)
   const raw = parts[0];
-  const normalized = raw === "javascript" ? "js" : raw;
+  // RF-SH-025 + SHREPL_PLAN: "bash" and "sh" are aliases for the shell REPL.
+  const normalized = raw === "javascript" ? "js" : (raw === "bash" || raw === "sh" ? "shell" : raw);
   const lang: ReplLanguage | null =
     normalized === "lua" ? "lua" :
     normalized === "python" ? "python" :
     normalized === "js" ? "js" :
     normalized === "julia" ? "julia" :
-    normalized === "lisp" ? "lisp" : null;
+    normalized === "lisp" ? "lisp" :
+    normalized === "shell" ? "shell" : null;
   if (!lang) return null;
   const action = parts[1];
   if (action !== "on" && action !== "off" && action !== "activate" && action !== "deactivate") {

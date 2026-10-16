@@ -22,6 +22,7 @@ import {
   activateRepl,
   ensureDefaultRepl,
   handleReplSubcommand,
+  DEFAULT_REPL,
 } from "../../src/tools/repl-toggle.js";
 import { recallLanguage } from "../../src/tools/polyrepl.js";
 import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
@@ -55,12 +56,17 @@ describe("RF-184: execute() never overwrites an existing persisted hint", () => 
     process.chdir(tmpDir);
     const { luareplTool } = await import("../../src/tools/luarepl.js");
     const { pyreplTool } = await import("../../src/tools/pyrepl.js");
+    const { shellreplTool } = await import("../../src/tools/shellrepl.js");
     vi.spyOn(luareplTool, "execute").mockResolvedValue({
       content: [{ type: "text", text: "lua-output" }],
       details: {},
     } as never);
     vi.spyOn(pyreplTool, "execute").mockResolvedValue({
       content: [{ type: "text", text: "py-output" }],
+      details: {},
+    } as never);
+    vi.spyOn(shellreplTool, "execute").mockResolvedValue({
+      content: [{ type: "text", text: "shell-output" }],
       details: {},
     } as never);
   });
@@ -95,7 +101,7 @@ describe("RF-184: execute() never overwrites an existing persisted hint", () => 
     expect(fs.existsSync(STATE_FILE_ABS(tmpDir))).toBe(false);
     const { polyreplTool } = await import("../../src/tools/polyrepl.js");
     await polyreplTool.execute("c3", { code: "print(1)" }, undefined, undefined, { cwd: tmpDir });
-    expect(recallLanguage(tmpDir), "first-ever call must bootstrap the hint so routing stays deterministic").toBe("python");
+    expect(recallLanguage(tmpDir), "first-ever call must bootstrap the hint so routing stays deterministic").toBe(DEFAULT_REPL);
   });
 });
 
@@ -176,12 +182,12 @@ describe("RF-186: ensureDefaultRepl preserves an explicit user hint", () => {
     ).toBe("lua");
   });
 
-  it("RF-186.2: polyrepl inactive -> boot activates it and bootstraps hint=python", () => {
+  it("RF-186.2: polyrepl inactive -> boot activates it and bootstraps hint=DEFAULT_REPL", () => {
     const pi = makePi(["read", "bash"]);
     const r = ensureDefaultRepl(pi);
     expect(r.changed).toBe(true);
     expect(pi.getActiveTools()).toContain("polyrepl");
-    expect(recallLanguage(tmpDir)).toBe("python");
+    expect(recallLanguage(tmpDir)).toBe(DEFAULT_REPL);
   });
 });
 

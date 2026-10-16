@@ -132,7 +132,7 @@ export const enUs: Record<string, string> = {
   "tool.guideline.4": "Within polyrepl, PREFER the bundled helpers over raw stdlib (helpers.fs.read_file/write_file/ls, helpers.sh.run, helpers.json.encode/decode, helpers.text.peek, helpers.mcp.call, helpers.state.get/set) — helpers return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>').",
   "tool.guideline.5": "MCP tools are invoked directly via helpers.mcp.call('<server>', '<tool>', args) — no polyrepl round-trip needed.",
   "tool.guideline.6": "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
-  "tool.guideline.7": "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL ('python') is the no-hint fallback (RF-140). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision); legacy callers passing 'language' are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
+  "tool.guideline.7": "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL ('shell' on Linux, 'python' elsewhere) is the no-hint fallback (RF-140, amended 2026-10-15). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision); legacy callers passing 'language' are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
   "tool.guideline.8": "Library orientation — use polyrepl with the right library: numpy=arrays, scipy=algorithms, pandas=tables, scikit-learn=classical ML, torch=deep learning, tensorflow/keras=DL+serving, sympy=symbolic, numba=JIT, langgraph=agent graphs, matplotlib=figures. Before choosing, call helpers.libs.route('<task>') and read helpers.libs.guide('<name>'); the full reference is docs/LIBRARIES_REPORT.md. For tabular work prefer the helper packs (helpers.df, helpers.duck, helpers.stats) over raw library calls.",
 
   // Helpers preamble (RF-344)
@@ -144,6 +144,8 @@ export const enUs: Record<string, string> = {
   "helpers.preamble.python.importNote": "helpers is PRE-LOADED in the kernel namespace as a global — use helpers.<pack>.<fn>() directly; NO import needed. `import helpers` is also safe and equivalent (the package exposes the same pack surface and discovery methods). Individual packs are also injected as direct globals (fs, sh, state, ...) so even bare fs.read_file(...) / state.set(...) works.",
   "helpers.preamble.lua.intro": "Prefer helpers over raw Lua stdlib -- they save tokens, enforce safety guards, and catch errors early.",
   "helpers.preamble.lua.mapping": "io.open -> fs.read_file | os.execute -> sh.run | io.write -> fs.write_file | manual concat -> json.encode",
+  "helpers.preamble.shell.intro": "Prefer the bundled shell helpers over raw one-liners -- they add safety guards (polyrepl_safe_rm), logging (polyrepl_log) and option round-trips (polyrepl_shopt_dump/apply) without extra tokens.",
+  "helpers.preamble.shell.mapping": "rm -rf -> polyrepl_safe_rm | echo debug -> polyrepl_log | shopt bookkeeping -> polyrepl_shopt_dump / polyrepl_shopt_apply | sub-LLM -> llm_query / rlm_query",
   "helpers.preamble.principles": `Apply design principles when choosing helpers:
   SOLID: SRP (one helper = one job), OCP (extend via composition, not mutation), LSP (helpers are predictable), DIP (depend on helpers, not raw stdlib), ISP (use only what you need).
   DRY: reuse helpers instead of rewriting logic; duplication breeds inconsistency and bugs.
@@ -153,8 +155,8 @@ export const enUs: Record<string, string> = {
   Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.`,
 
   // Usage messages
-  "usage.root": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp [activate|on|deactivate|off] | language [<id>] | libraries install|status",
-  "usage.unknown": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|javascript activate|on|deactivate|off (alias: on=activate, off=deactivate; js alias: javascript)",
+  "usage.root": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell [activate|on|deactivate|off] | unsafe | language [<id>] | libraries install|status",
+  "usage.unknown": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell|bash activate|on|deactivate|off | unsafe (alias: on=activate, off=deactivate; js alias: javascript; shell aliases: bash/sh; unsafe = one-shot destructive approval for the next shell turn)",
   "usage.language": "usage: /polyrepl language [<id>]",
 
 // === feat_full_i18n_coverage_plan — Cycle 1 keys ===
@@ -171,6 +173,8 @@ export const enUs: Record<string, string> = {
 "notice.noLlm.reflection": "[no-llm] reflection unavailable — synthetic",
 "notice.learning.on": "learning: on",
 "notice.learning.off": "learning: off",
+  // RF-SH-020: one-shot shell destructive-command approval.
+  "notice.unsafe.armed": "[SHREPL] unsafe confirmation armed for the NEXT shell turn (one-shot) — destructive commands are allowed once, then the gate closes again.",
 "notice.learning.invalid": "usage: /polyrepl learning on|off",
 "notice.noLlm.context": "[no-llm] context unavailable — synthetic",
 "notice.noLlm.subtasks": "[no-llm] subtasks unavailable — synthetic",
@@ -265,7 +269,14 @@ export const enUs: Record<string, string> = {
   "learning.recommendation.notice": "[notice] The items above are RECOMMENDATIONS, not obligations. Each item is an action observed in the past, in the format (past_environment | past_action) -> score, where past_environment is the situation in which that action proved adequate, past_action is the action itself, and score measures the perceived quality of that combination. Interpret at your discretion, ESPECIALLY when following a recommendation would cause regression or real harm (for example, a critical-restriction violation, data loss, or a destructive action), or when you are not certain about what you are doing. Continue your task unless a recommendation reveals a real blocker.",
   "learning.recommendation.framed": "{letter}) {past_context}",
   // RF-330-PANEL: interactive `/polyrepl` panel (parity with the `/clm` panel).
-  "panel.title": "polyrepl control panel",
+    // RF-SH-025: SHELL backend 6th REPL — i18n parity with menu.cmd.{julia,lisp}.
+  "menu.cmd.shell": "shell activate|on | deactivate|off",
+  "menu.cmd.shell.detail": "Toggle the POSIX shell REPL (SHREPL) on/off. Persists in .agent/polyrepl-state.json (`__polyrepl_shell_active__`) and takes effect on the very next polyrepl invocation. Default OFF (RF-SH-005 + SHREPL_PLAN audit). Multi-turn AGENT_STATE is persisted across sessions via .agent_state.sh; secrets in parent env (TOKEN/KEY/PASSWORD) are stripped before reaching bash (RF-SH-029, audit P-02). For direct LLM invocation use the dedicated `shellrepl` tool channel.",
+  "menu.cmd.unsafe": "unsafe",
+  "menu.cmd.unsafe.detail": "Arm a ONE-SHOT explicit approval for the next destructive SHELL turn (rm -rf, dd to /dev/*, mkfs, find -delete, shutil.rmtree, awk system()). The shell backend consumes and clears the approval on that turn; without it the safety gate blocks the snippet. Use only after the user explicitly approved the command.",
+  "tool.shellrepl.label": "Shell REPL",
+  "tool.shellrepl.description": "Execute POSIX shell snippets with state persisted across turns via .agent_state.sh and monotonic MARK_<turn>_<pid> sentinels (RF-SH-007/008).",
+"panel.title": "polyrepl control panel",
   "panel.page.status": "Status",
   "panel.page.commands": "Commands",
   "panel.page.toggles": "Toggles",

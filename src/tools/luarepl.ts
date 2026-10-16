@@ -86,11 +86,7 @@ const learningTurnCounters = new Map<string, number>();
 // Re-exported for backwards compatibility with existing importers/tests.
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 export { setHelpersSectionVisible, consumeHelpersSection } from "../repl/helpers-gate.js";
-/** RF-12: guard injected by the factory — applies `deactivate` on every turn (usage invariant). */
-let builtinGuard: (() => void) | null = null;
-export function setBuiltinGuard(fn: () => void): void {
-  builtinGuard = fn;
-}
+import { runBuiltinGuard } from "../repl/builtin-guard.js";
 /** Tests: clear singletons (kill any live subprocesses) between tmpdirs. */
 export function resetSessionsForTests(): void {
   for (const s of sessions.values()) s.kill();
@@ -161,8 +157,9 @@ export const luareplTool = {
       throw new Error("[CANCELLED] luarepl turn aborted before start");
     }
     const projectRoot = ctx?.cwd ?? process.cwd();
-    // RF-12: invariant — no agent turn runs with builtins active
-    builtinGuard?.();
+    // RF-12: invariant — no agent turn runs with builtins active. Thread the
+    // session root so the guard reads the SAME state the command wrote.
+    runBuiltinGuard(projectRoot);
     const timeoutMs = params.timeout_ms ?? 120_000;
     // RF-typesafeai-credential-ts: best-effort load of the TYPESAFE_API_KEY from the
     // credential file so TS-side Jev entry points can see it. Safe to call repeatedly;

@@ -50,6 +50,7 @@ import { clmSessionId, getClmBufferSize, getClmSnapshotForSession } from "../clm
 import { mirrorPathForSession } from "../clm/mirror-store.js";
 import * as path from "node:path";
 import { recallLanguage, rememberLanguage, type PolyreplLanguage } from "./polyrepl.js";
+import { DEFAULT_REPL } from "./repl-toggle.js";
 
 /** The four pages, mirroring the `/clm` panel (overview · input · edits · settings). */
 export const POLYREPL_PANEL_TABS = ["status", "commands", "toggles", "settings"] as const;
@@ -113,6 +114,8 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.js", key: "menu.cmd.js" },
   { id: "cmd.julia", key: "menu.cmd.julia" },
   { id: "cmd.lisp", key: "menu.cmd.lisp" },
+  { id: "cmd.shell", key: "menu.cmd.shell" },
+  { id: "cmd.unsafe", key: "menu.cmd.unsafe" },
   { id: "cmd.language", key: "menu.cmd.language" },
   { id: "cmd.learning", key: "menu.cmd.learning" },
   { id: "cmd.learning.knobs", key: "menu.cmd.learning.knobs" },
@@ -122,7 +125,7 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.toolOnOff", key: "menu.cmd.toolOnOff" },
 ];
 
-const REPL_CHOICES: readonly string[] = ["lua", "python", "js", "julia", "lisp"];
+const REPL_CHOICES: readonly string[] = ["lua", "python", "js", "julia", "lisp", "shell"];
 const MODE_CHOICES: readonly string[] = ["knn", "xmeans"];
 
 function sourceOf(tool: { sourceInfo?: { source?: string } }): string {
@@ -206,7 +209,7 @@ export function buildPolyreplPanelModel(
   const builtinActive = active.filter((name) => builtins.includes(name)).length;
   const otherActive = active.filter((name) => others.includes(name)).length;
 
-  const repl = recallLanguage(root) ?? "python";
+  const repl = recallLanguage(root) ?? DEFAULT_REPL;
   const locale = recallLocale(root);
   const polyreplActive = active.includes("polyrepl");
   const learningOn = recallLearningActive(root);
@@ -415,7 +418,7 @@ export function createPolyreplPanelController(opts: {
           else env.POLYREPL_JEV_ALL = "1";
           return;
         case "toggle.repl": {
-          const next = cycleValue(REPL_CHOICES, recallLanguage(root) ?? "python", delta);
+          const next = cycleValue(REPL_CHOICES, recallLanguage(root) ?? DEFAULT_REPL, delta);
           rememberLanguage(next as PolyreplLanguage, root);
           const active = api.getActiveTools();
           if (!active.includes("polyrepl")) api.setActiveTools([...active, "polyrepl"]);

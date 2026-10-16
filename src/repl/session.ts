@@ -735,13 +735,15 @@ function pythonEnv(): NodeJS.ProcessEnv {
  *  Python branch: localized intro, mapping, AND import-contract guidance
  *  (helpers pre-loaded; `import helpers` safe; packs as direct globals).
  *  Lua branch: byte-identical to the pre-i18n text (regression guard). */
-export function getHelpersPreamble(language: "lua" | "python" | "js" | "julia" | "lisp" = "lua", locale?: "en-us" | "pt-br"): string {
+export function getHelpersPreamble(language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua", locale?: "en-us" | "pt-br"): string {
   const intro = t(
     language === "python"
       ? "helpers.preamble.python.intro"
       : language === "js"
         ? "helpers.preamble.js.intro"
-        : "helpers.preamble.lua.intro",
+        : language === "shell"
+          ? "helpers.preamble.shell.intro"
+          : "helpers.preamble.lua.intro",
     undefined,
     locale,
   );
@@ -750,7 +752,9 @@ export function getHelpersPreamble(language: "lua" | "python" | "js" | "julia" |
       ? "helpers.preamble.python.mapping"
       : language === "js"
         ? "helpers.preamble.js.mapping"
-        : "helpers.preamble.lua.mapping",
+        : language === "shell"
+          ? "helpers.preamble.shell.mapping"
+          : "helpers.preamble.lua.mapping",
     undefined,
     locale,
   );

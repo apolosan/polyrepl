@@ -1,10 +1,10 @@
 # polyrepl
 
-> pi extension: **polyglot REPL execution** (Lua + Python + JavaScript) with persistent agent state, print-gating, and episodic memory. Replaces granular tools — the agent's exclusive action surface. **JavaScript** runs via Node.js >= 18 (switch with `/polyrepl js on`); uses a child-process bridge (`src/js/bridge.mjs`, sentinel+nonce protocol, TLA support via `AsyncFunction`); zero new npm dependencies.
+> pi extension: **polyglot REPL execution** (Lua + Python + JavaScript + Julia + Common Lisp + POSIX shell) with persistent agent state, print-gating, and episodic memory. Replaces granular tools — the agent's exclusive action surface. **JavaScript** runs via Node.js >= 18 (switch with `/polyrepl js on`); uses a child-process bridge (`src/js/bridge.mjs`, sentinel+nonce protocol, TLA support via `AsyncFunction`); zero new npm dependencies. **Shell (SHREPL)** runs a persistent `bash` (switch with `/polyrepl shell on`), keeps vars/functions/aliases/cwd across turns, snapshots `AGENT_STATE` to `.agent/snapshots/agent_state.sh`, strips secret env vars and gates destructive commands (`src/shell/bridge.mjs`).
 
 ## Overview
 
-polyrepl provides the agent with a **persistent REPL** in either Lua (via the `luarepl` tool) or Python (via the `pyrepl` tool). The two REPLs are **mutually exclusive** — at any moment exactly one is active, controlled by the `/polyrepl` meta-command. **Python is the default**; Lua is an alternate.
+polyrepl provides the agent with a **persistent REPL** in one of six backends (POSIX shell, Lua, Python, JavaScript, Julia, Common Lisp). At any moment exactly one is active, controlled by the `/polyrepl` meta-command. **SHREPL (POSIX shell) is the default after install on Linux** (bash >= 4 ships with the supported host); **Python remains the default on other platforms** and is always one command away (`/polyrepl python on`).
 
 State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contract are identical across both REPLs.
 
@@ -39,16 +39,18 @@ Windows has no official SBCL binary in this contract: `/polyrepl binaries status
 
 ```
 # In a pi session:
-/polyrepl python on          # activate the Python REPL (default)
+/polyrepl shell on           # activate the shell REPL (default on Linux after install)
+/polyrepl python on          # switch to the Python REPL (cross-platform default)
 /polyrepl lua on             # switch to the Lua REPL
 
 pyrepl({ code: "AGENT_STATE['counter'] = 41" })
 luarepl({ code: "AGENT_STATE.total = 41" })
+shellrepl({ code: "AGENT_STATE[build]=$(git rev-parse --short HEAD); echo $AGENT_STATE[build]" })
 ```
 
 ## Tools
 
-### `pyrepl` — Python REPL (default)
+### `pyrepl` — Python REPL (cross-platform default)
 
 ```
 pyrepl({
@@ -71,6 +73,19 @@ luarepl({ code: "AGENT_STATE.total = 41", timeout_ms?: 60000 })
 - Same contract as `pyrepl` but bound to the pure Lua interpreter in `-i` mode.
 - `AGENT_STATE` is a Lua table that persists across turns.
 
+### `shellrepl` — POSIX shell REPL (default after install on Linux)
+
+```
+/polyrepl shell on          # aliases: /polyrepl bash on, /polyrepl sh on
+shellrepl({ code: "make -j4 2>&1 | tail -20", timeout_ms?: 10000 })
+```
+
+- Persistent `bash` subprocess: plain variables, functions, aliases (`expand_aliases`) and cwd survive across turns (RF-SH-011..014).
+- `AGENT_STATE` is a bash associative array snapshotted via `declare -p` to `.agent/snapshots/agent_state.sh` after every turn and restored when bash respawns (RF-SH-010); `shopt` options and cwd round-trip too (audit P-08).
+- Parent env is sanitized (whitelist + secret regex; TOKEN/KEY/PASSWORD never reach bash, RF-SH-029) and destructive commands (`rm -rf`, `dd of=/dev/*`, `mkfs`, `find / -delete`, `shutil.rmtree('/')`, fork bombs) are blocked unless the user arms the one-shot approval with `/polyrepl unsafe` (or passes `unsafe_confirm: true` to the direct `shellrepl` tool) — RF-SH-020/021 + audit P-07).
+- Full learner/JEV parity with the other backends: `[CONTEXT]`/`[SITUATION]`/`[RECOMMENDED_ACTIONS]`/`[LEARNING]`/`[REFLECTION]`, telemetry, pair recording and consolidation; shell failures (`command not found`, path/permission, syntax) classify as `DEGRADED`.
+- Every turn is wrapped in a monotonic `MARK_<turn>_<pid>` sentinel; timeout/abort SIGTERM/SIGKILL the whole process group (RF-SH-018, P-05). Switching off returns to Lua (`COMPLEMENT_REPL.shell`).
+
 ## The `/polyrepl` meta-command
 
 | Subcommand | Effect |
@@ -80,6 +95,8 @@ luarepl({ code: "AGENT_STATE.total = 41", timeout_ms?: 60000 })
 | `/polyrepl lua off` / `lua deactivate` | Switch off the Lua REPL. |
 | `/polyrepl python on` / `python activate` | Switch to the Python REPL (deactivates `luarepl`). |
 | `/polyrepl python off` / `python deactivate` | Switch off the Python REPL. |
+| `/polyrepl shell on` / `shell activate` | Switch to the POSIX shell REPL (aliases `bash`, `sh`). |
+| `/polyrepl shell off` / `shell deactivate` | Switch the shell REPL off (falls back to Lua). |
 | `/polyrepl builtin on` / `builtin activate` | Restore pi built-in tools. |
 | `/polyrepl builtin off` / `builtin deactivate` | Remove built-in tools. |
 | `/polyrepl extension on` / `extension activate` | Restore tools from other extensions/MCP. |
