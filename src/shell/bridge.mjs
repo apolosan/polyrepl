@@ -1,9 +1,9 @@
-// SHREPL bridge — Node ESM driver (RF-SH-006/007/008/022/029/030 + audit P-01..P-06).
+// SHREPL bridge — Node ESM driver (RF-SH-006/007/008/022/029/030 + RF-XLANG-02 + audit P-01..P-06).
 // Pure functions exported for unit testing; spawnShellSync() spawns real bash.
 // No npm deps. AGENTS.md Restriction 13 (en-US authored artifacts).
 import { spawn, spawnSync } from "node:child_process";
-import { openSync, closeSync, fsyncSync, writeSync, writeFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { openSync, closeSync, fsyncSync, writeSync, writeFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, mkdirSync, rmdirSync, chmodSync } from "node:fs";
+import { join, dirname } from "node:path";
 
 // ---------- Audit P-02: env strip (RF-SH-029) ----------
 export const SAFE_ENV_KEYS = ["PATH", "HOME", "LANG", "TERM", "EDITOR", "PWD", "SHLVL", "_"];
@@ -254,6 +254,210 @@ export function lastSpawnedPid() {
 function _registerPid(pid) { _lastPid = pid; }
 
 // ---------- Real bash subprocess (integration test seam + production runtime) ----------
+// ---------- RF-XLANG-02: canonical cross-REPL AGENT_STATE JSON bridge ----------
+// The Lua/Python/JS/Julia/SBCL runtimes exchange AGENT_STATE through the raw
+// UTF-8 JSON map at `.agent/snapshots/agent_state.json` (RF-95/RF-200). Before
+// this bridge, SHREPL only persisted its native `agent_state.sh`, so a key set
+// in the shell was invisible to every other backend and vice versa. These
+// helpers implement the SAME protocol (existence-guarded injection, merge with
+// the latest map under the sibling `.lock` directory, atomic temp+rename) using
+// the Node driver, which is where the shell runtime already lives.
+
+/** Canonical shared map filename (same literal every backend uses). */
+export const SHARED_STATE_FILENAME = "agent_state.json";
+/** A lock older than this is considered stale and may be reclaimed. */
+export const SHARED_STATE_LOCK_STALE_MS = 120_000;
+/** Default bounded wait for a concurrent writer's lock. */
+export const SHARED_STATE_LOCK_TIMEOUT_MS = 15_000;
+
+/** Derive `<dir>/agent_state.json` from the native `<dir>/agent_state.sh` path. */
+export function sharedStateJsonPath(statePath) {
+  if (!statePath) return null;
+  return join(dirname(String(statePath)), SHARED_STATE_FILENAME);
+}
+
+/** Single-quote a string for safe use as bash DATA (never executed). */
+export function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * Convert a JSON value to the string a bash associative array stores:
+ * strings stay verbatim, everything else is compact JSON. Bash cannot hold a
+ * NUL byte, so NULs are dropped instead of truncating the value.
+ */
+export function jsonValueToShellString(value) {
+  if (value === undefined) return undefined;
+  if (typeof value === "string") return value.replace(/\u0000/g, "");
+  const encoded = JSON.stringify(value);
+  return encoded === undefined ? undefined : encoded;
+}
+
+/**
+ * Convert a bash string to a JSON value: structured/scalar JSON text is
+ * promoted; anything else (plain text, quoted text, `01234`, `-x`) stays a
+ * literal string so no shell text is ever silently reinterpreted.
+ */
+export function shellStringToJsonValue(text) {
+  const raw = String(text);
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return raw;
+  const first = trimmed.charAt(0);
+  const structured = first === "{" || first === "[" || first === "-" ||
+    (first >= "0" && first <= "9") || trimmed === "true" || trimmed === "false" || trimmed === "null";
+  if (!structured) return raw;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return typeof parsed === "string" ? raw : parsed;
+  } catch {
+    return raw;
+  }
+}
+
+/** Decode the NUL-separated `<key>\0<value>\0` bytes produced by buildStateKvCall. */
+export function decodeStateKvBuffer(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer), "utf8");
+  const fields = [];
+  let start = 0;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 0) {
+      fields.push(buf.subarray(start, i).toString("utf8"));
+      start = i + 1;
+    }
+  }
+  // A trailing field without its NUL terminator is still a complete value.
+  if (start < buf.length) fields.push(buf.subarray(start).toString("utf8"));
+  const out = {};
+  for (let i = 0; i + 1 < fields.length; i += 2) out[fields[i]] = fields[i + 1];
+  return out;
+}
+
+/** Map every shell string to its JSON value (promotion rule). */
+export function agentStateKvToJson(rows) {
+  const out = {};
+  for (const key of Object.keys(rows || {})) out[key] = shellStringToJsonValue(rows[key]);
+  return out;
+}
+
+/**
+ * Read the shared map. Accepts the raw map, the legacy typed envelope
+ * (`{version,backend,created_at,data}`) and the `AGENT_STATE=` prefix.
+ * A missing/corrupt/non-object file degrades to {} (RNF-24 fail-safe).
+ */
+export function readSharedState(jsonPath) {
+  if (!jsonPath || !existsSync(jsonPath)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(jsonPath, "utf8").replace(/^AGENT_STATE=/, ""));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (
+      parsed.version === 1 &&
+      typeof parsed.backend === "string" &&
+      typeof parsed.created_at === "string" &&
+      parsed.data && typeof parsed.data === "object" && !Array.isArray(parsed.data)
+    ) {
+      return parsed.data;
+    }
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+/** Synchronous bounded sleep used by the lock retry loop (Node has no sync sleep). */
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const until = Date.now() + ms;
+    while (Date.now() < until) { /* busy fallback */ }
+  }
+}
+
+/**
+ * Merge `values` (own keys win) into the shared map under the sibling
+ * `.lock` directory and replace the file atomically. Keys listed in
+ * `opts.removed` are deleted AFTER the merge (RF-XLANG-04 delete
+ * propagation). Corrupt files are recovered. Returns true on success;
+ * throws on lock timeout/IO failure.
+ */
+export function mergeSharedStateJson(jsonPath, values, opts) {
+  if (!jsonPath) return false;
+  mkdirSync(dirname(jsonPath), { recursive: true, mode: 0o700 });
+  const lockPath = jsonPath + ".lock";
+  const timeoutMs = (opts && opts.timeoutMs) || SHARED_STATE_LOCK_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  let locked = false;
+  while (!locked) {
+    try {
+      mkdirSync(lockPath, { mode: 0o700 });
+      locked = true;
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") throw err;
+      try {
+        if (Date.now() - statSync(lockPath).mtimeMs > SHARED_STATE_LOCK_STALE_MS) {
+          rmdirSync(lockPath);
+          continue;
+        }
+      } catch { /* lock vanished or is not a directory: retry */ }
+      if (Date.now() >= deadline) {
+        throw new Error("timed out waiting for AGENT_STATE lock: " + lockPath);
+      }
+      sleepSync(25);
+    }
+  }
+  try {
+    const latest = readSharedState(jsonPath);
+    const merged = Object.assign({}, latest, values);
+    // RF-XLANG-04: explicit removals win over the merge (a key cannot be both
+    // present in `values` and listed in `removed` by construction).
+    if (opts && Array.isArray(opts.removed)) {
+      for (const key of opts.removed) delete merged[key];
+    }
+    const tmpPath = jsonPath + "." + process.pid + "." + Math.random().toString(16).slice(2) + ".tmp";
+    writeFileSync(tmpPath, JSON.stringify(merged, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    renameSync(tmpPath, jsonPath);
+    try { chmodSync(jsonPath, 0o600); } catch { /* best-effort hardening */ }
+    return true;
+  } finally {
+    try { rmdirSync(lockPath); } catch { /* already reclaimed */ }
+  }
+}
+
+/**
+ * Build the existence-guarded assignment lines that make shared keys visible
+ * to the shell WITHOUT clobbering the session's own state. Keys and values are
+ * single-quoted data; a hostile value cannot execute.
+ */
+export function buildSharedStateInjections(sharedState, opts) {
+  const varName = (opts && opts.tempVar) || "__polyrepl_shared_key";
+  const lines = [];
+  for (const key of Object.keys(sharedState || {})) {
+    const value = jsonValueToShellString(sharedState[key]);
+    if (value === undefined) continue;
+    const guard = "${AGENT_STATE[$" + varName + "]+x}";
+    lines.push(
+      varName + "=" + shellQuote(key) +
+      "; if [[ -z \"" + guard + "\" ]]; then AGENT_STATE[$" + varName + "]=" + shellQuote(value) + "; fi",
+    );
+  }
+  if (lines.length > 0) lines.push("unset " + varName + " 2>/dev/null || true");
+  return lines;
+}
+
+/**
+ * Bash statement that dumps AGENT_STATE as NUL-separated raw key/value bytes
+ * into `kvPath` (atomic temp+rename). No escaping is involved, so multiline and
+ * quote-heavy values round-trip byte-exactly.
+ */
+export function buildStateKvCall(kvPath) {
+  const quoted = shellQuote(kvPath);
+  const variable = "__polyrepl_kv_path";
+  return (
+    variable + "=" + quoted + "; { for __k in \"${!AGENT_STATE[@]}\"; do printf '%s\\0%s\\0' \"$__k\" \"${AGENT_STATE[$__k]}\"; done; } > \"$" +
+    variable + ".tmp\" 2>/dev/null && mv -f \"$" + variable + ".tmp\" \"$" + variable + "\" 2>/dev/null && chmod 600 \"$" + variable + "\" 2>/dev/null || true; unset " + variable + " 2>/dev/null || true"
+  );
+}
+
 /**
  * One-line bash script that snapshots the session state atomically, under a
  * real flock when util-linux `flock` is available (audit P-03):
@@ -363,6 +567,19 @@ export class ShellSession {
     this.bin = opts.bin || "bash";
     this.cwd = opts.cwd || process.cwd();
     this.statePath = opts.statePath || null;
+    // RF-XLANG-02: canonical shared map. Default: sibling agent_state.json;
+    // an explicit null disables the cross-REPL bridge for this session.
+    this.stateJsonPath = opts.stateJsonPath === undefined
+      ? sharedStateJsonPath(this.statePath)
+      : opts.stateJsonPath;
+    // RF-XLANG-04: bounded wait for the canonical-map lock (the stream handler
+    // is synchronous, so the wait is deliberately shorter than the 15 s default).
+    this.sharedStateLockTimeoutMs = Number(opts.sharedStateLockTimeoutMs) > 0
+      ? Number(opts.sharedStateLockTimeoutMs)
+      : 2000;
+    // Keys known to exist in the live shell (from the last KV dump). They are
+    // NOT re-injected, so a large shared map is not re-sent every turn.
+    this.knownShellKeys = new Set();
     this.helpersDirs = Array.isArray(opts.helpersDirs) ? opts.helpersDirs.slice() : [];
     this.defaultTimeoutMs = opts.defaultTimeoutMs || 10000;
     // Memory guard: a runaway producer (e.g. `yes`) must not grow the Node
@@ -388,6 +605,11 @@ export class ShellSession {
   async start() {
     if (this.child) return;
     this.killed = false;
+    // RF-XLANG-02: the native snapshot + the shared KV sidecar live under the
+    // state directory; ensure it exists before bash tries to write there.
+    if (this.statePath) {
+      try { mkdirSync(dirname(this.statePath), { recursive: true, mode: 0o700 }); } catch { /* best-effort */ }
+    }
     this._reapStalePid();
     const child = spawn(this.bin, ["--noprofile", "--norc"], {
       cwd: this.cwd,
@@ -453,6 +675,10 @@ export class ShellSession {
     }
     if (this.turnState) throw new Error("shell session busy: previous turn still running");
     const nonce = ++this.turn + "_" + (this.pid || process.pid);
+    // RF-XLANG-02: internal plumbing turns (learner context read/write) set
+    // `sharedState: false` so they neither receive shared keys nor trigger
+    // another full merge of the canonical map for no state change.
+    const sharedBridge = opts.sharedState !== false && !!this.stateJsonPath;
     const ts = {
       nonce,
       startTag: "POLYREPL_MARK_" + nonce + "_START",
@@ -462,6 +688,7 @@ export class ShellSession {
       keys: [],
       started: false,
       exitCode: 0,
+      sharedBridge,
     };
     this.turnState = ts;
     const timeoutMs = Math.max(1, Number(opts.timeoutMs) || this.defaultTimeoutMs);
@@ -486,7 +713,11 @@ export class ShellSession {
       }
       ts.timer = setTimeout(() => this._handleTimeout(ts), timeoutMs);
       const persist = this.statePath ? '__polyrepl_persist "' + this.statePath + '"' : ":";
+      // RF-XLANG-02: inject shared keys the live shell is missing. Injected
+      // lines run before the START sentinel, so they never enter the turn output.
+      const injectLines = sharedBridge ? this._sharedStateInjectionLines() : [];
       const lines = [
+        ...injectLines,
         persist,
         "printf 'POLYREPL_MARK_" + nonce + "_START\\n'",
         "{",
@@ -494,6 +725,8 @@ export class ShellSession {
         "} 2>&1",
         "__polyrepl_rc=$?",
         persist,
+        // RF-XLANG-02: publish the post-turn state for the JSON merge.
+        sharedBridge && this.statePath ? buildStateKvCall(this.statePath + ".kv") : ":",
         'for __k in "${!AGENT_STATE[@]}"; do printf \'POLYREPL_KEY:' + nonce + ':%s\\n\' "$__k"; done 2>/dev/null || true',
         "printf 'POLYREPL_MARK_" + nonce + "_END:%s\\n' \"$__polyrepl_rc\"",
         "",
@@ -504,10 +737,58 @@ export class ShellSession {
     });
   }
 
-  /** Persist the current AGENT_STATE snapshot synchronously via a fresh child. */
-  persistSync() {
-    if (!this.statePath) return;
-    spawnShellSync(buildStateDumpScript(this.statePath), { statePath: null, timeoutMs: 5000 });
+  /**
+   * RF-XLANG-02: lines that make shared-map keys visible to the live shell.
+   * Keys the session already owns are skipped (checks actual last-known state,
+   * never re-sends large values that were already injected/restored).
+   */
+  _sharedStateInjectionLines() {
+    if (!this.stateJsonPath) return [];
+    let shared = {};
+    try { shared = readSharedState(this.stateJsonPath); } catch { return []; }
+    const missing = {};
+    for (const key of Object.keys(shared)) {
+      if (this.knownShellKeys.has(key)) continue;
+      missing[key] = shared[key];
+    }
+    return buildSharedStateInjections(missing);
+  }
+
+  /**
+   * RF-XLANG-02: merge the framed turn's AGENT_STATE into the canonical JSON.
+   * Best-effort by contract: a merge failure never breaks a shell turn. The
+   * last-known key set is refreshed from the ACTUAL dumped state so a respawn
+   * that lost keys re-injects them on the next turn.
+   */
+  _syncSharedStateFromKv(ts) {
+    if (!this.statePath || !this.stateJsonPath) return;
+    const kvPath = this.statePath + ".kv";
+    if (!existsSync(kvPath)) return;
+    let rows = {};
+    try {
+      rows = decodeStateKvBuffer(readFileSync(kvPath));
+    } catch {
+      return;
+    }
+    // RF-XLANG-04: consume the sidecar exactly once (no state residue).
+    try { unlinkSync(kvPath); } catch { /* already gone */ }
+    const current = new Set(Object.keys(rows));
+    // RF-XLANG-04: keys this session owned on the previous sync and dropped now
+    // (`unset`) are removed from the canonical map; foreign keys are untouched.
+    const removed = [...this.knownShellKeys].filter((key) => !current.has(key));
+    this.knownShellKeys = current;
+    const report = { path: this.stateJsonPath };
+    try {
+      mergeSharedStateJson(this.stateJsonPath, agentStateKvToJson(rows), {
+        timeoutMs: this.sharedStateLockTimeoutMs,
+        removed,
+      });
+      report.keys = current.size;
+      if (removed.length > 0) report.removed = removed.length;
+    } catch (err) {
+      report.error = err && err.message ? err.message : String(err);
+    }
+    if (ts) ts.sharedState = report;
   }
 
   /** Close the session (SIGKILL by default) and remove the pid file. */
@@ -612,6 +893,8 @@ export class ShellSession {
     }
     if (ei >= 0) {
       ts.exitCode = parseInt(rest.slice(ei + ts.endTag.length + 1), 10) || 0;
+      // RF-XLANG-02: only a fully framed turn publishes state to the canonical map.
+      if (ts.sharedBridge) this._syncSharedStateFromKv(ts);
       this._finalizeTurn({ ok: true, exitCode: ts.exitCode });
     }
   }
@@ -653,6 +936,7 @@ export class ShellSession {
       keys: this.stateKeys.slice(),
     };
     if (status.error) result.error = status.error;
+    if (ts.sharedState) result.sharedState = ts.sharedState;
     if (status.timedOut) result.timedOut = true;
     if (status.shutdown) result.shutdown = true;
     if (ts.outputTruncated) result.outputTruncated = true;

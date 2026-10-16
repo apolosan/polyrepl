@@ -81,6 +81,13 @@ export interface InterpreterBackend {
   snapshotFileName(): string;
   /** Lua/Python source snippet restoring AGENT_STATE from the snapshot file. */
   restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string;
+  /**
+   * RF-XLANG-03: optional snippet merging canonical-map keys that appeared
+   * AFTER the session booted (pooled sessions). Implementations MUST only fill
+   * missing keys so the session's own state always wins; a missing method
+   * means the backend has no mid-session refresh (Lua/Python respawn per turn).
+   */
+  sharedRefreshSnippet?(jsonPath: string): string;
   /** Serializer snippet persisting AGENT_STATE to the snapshot file. */
   dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string;
   /** Snippet producing the one-shot [HELPERS] catalog text (RET channel). */

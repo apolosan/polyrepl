@@ -1,3 +1,24 @@
+## [0.21.1] - 2026-10-16
+
+### Fixed
+- **AGENT_STATE is now shared with SHREPL (RF-XLANG-02 / RF-SH-047).** The shell backend only persisted its native `agent_state.sh`, so a key registered in `AGENT_STATE` under SHREPL was invisible to LUAREPL/PYREPL/JSREPL/JULIAREPL/LISPREPL and vice versa. `ShellSession` (`src/shell/bridge.mjs`) now joins the canonical `.agent/snapshots/agent_state.json` map used by the other five runtimes: shared keys are injected existence-guarded (single-quoted data, before the `START` sentinel) on every user turn — so a key written by another REPL mid-session appears without respawn — and each framed turn dumps `AGENT_STATE` as NUL-separated raw bytes (`agent_state.sh.kv`, 0600) and merges it back under the sibling `.lock` (atomic temp+rename, 0600, corrupt/missing recovered). The session's own keys win, foreign keys are preserved, structured JSON text is promoted both ways (Lua table `<->` shell string), and the native snapshot contract is unchanged. `sharedState: false` keeps internal learner plumbing turns out of the bridge.
+- **Mid-session refresh parity for the pooled JS/Julia/SBCL sessions (RF-XLANG-03).** These sessions only read the canonical map at boot, so a key another REPL wrote while the session stayed alive was invisible until respawn. `JsBackend.sharedRefreshSnippet` + `LuaReplSession.refreshSharedState` (called by `jsreplTool` before each turn), `__polyrepl_load_state!` per frame (Julia) and `refresh-agent-state` per frame (SBCL) now fill ONLY missing keys (local state always wins); a broken map is a silent no-op and a refresh failure is journaled (`shared_state_refresh_failed`) without breaking the turn.
+- **Shell-side canonical-map lifecycle and observability (RF-XLANG-04 / RF-SH-048).** `unset` in the shell now removes the key from the canonical map (tracked previous-key set; foreign keys preserved), the NUL sidecar is consumed exactly once and removed, `[DUMP]` reports `shared=<path> keys=N [removed=N]` (or `shared=ERROR <reason>`; legacy bodies without `shared` stay byte-identical), a blocked/failed merge is surfaced in `result.sharedState` and journaled as `shell_shared_state_merge_failed`, and the bounded lock wait is configurable (`sharedStateLockTimeoutMs`, default 2000 ms).
+- **Dead-code removal.** `src/repl/backend-julia.ts` and `src/repl/backend-sbcl.ts` had zero consumers and silently ignored `jsonPath` (divergence risk against the live `julia-session`/`sbcl-session` bridges) — deleted. `ShellSession.persistSync` was unused and would have wiped the snapshot from a fresh empty shell — deleted. The discovery modules (`backend-{julia,sbcl}-discovery`) are kept and still used.
+
+### Added
+- **Cross-REPL sharing matrix documented** (G5) in `README.md`: native snapshot, mid-session refresh and same-key precedence for all six runtimes, plus the merge/delete/journal invariants.
+
+### Tests added
+- `tests/unit/shell-state-sharing.test.ts` (31), `tests/integration/shell-lua-state-sharing.test.ts` (4), `tests/integration/shellrepl-shared-state.test.ts` (4), `tests/integration/js-shared-state-refresh.test.ts` (3), `tests/integration/julia-sbcl-shared-state-refresh.test.ts` (2), `tests/unit/envelope-dump-shared.test.ts` (3) — real bash/Node/Lua/Julia/SBCL subprocesses, hostile quoting, corrupt/locked map, concurrent cross-process writers, delete propagation, sidecar lifecycle, journal/dump observability and sensitivity-verified regression coverage.
+
+### Tests modified (Restriction 15 exception (a) — documented RF amendment RF-XLANG-04)
+- `tests/unit/shell-state-sharing.test.ts` (mode 0600 test): the sidecar assertion (`agent_state.sh.kv` exists with 0600) contradicted the new RF-XLANG-04 lifecycle requirement (sidecar consumed and removed per turn); replaced by the canonical-map 0600 assertion + a `buildStateKvCall` hardening assertion. Registered in `AGENT_STATE.tests_modified`.
+
+### Validation
+- `bun run lint` (`tsc --noEmit`) → 0 errors; `bun run build` → 0 errors/warnings.
+- Targeted suites green; the pre-existing environment failures in this container (pt-BR locale-dependent `DEGRADED` message, one-shot bash perf budget, toolchain PATH, `test:py` load timeout) reproduce identically on the pristine tree.
+
 ## [0.21.0] - 2026-10-15
 ### Added
 - **POSIX Shell REPL (SHREPL) as the 6th REPL backend (RF-SH-001..038 + RNF-SH-001..005).** `/polyrepl shell on|off|bash on|sh on` activates the persistent bash session with `.agent/snapshots/agent_state.sh` persistence via `declare -p` + `shopt -p`, restored on respawn. `ShellBackend` (`src/repl/backend-shell.ts`) implements the existing `InterpreterBackend` seam additively (Branch-by-Abstraction, RF-99); `repl-toggle.ts`/`builtin-toggle.ts` expose the subcommand + menu row; `EnvelopeInput.env` accepts `{ lang: "shell" }` and the `[INPUT]` fence renders as `bash`. Default OFF (`__polyrepl_shell_active__`). The five pre-existing routes (Lua/Python/JS/Julia/SBCL) are untouched.

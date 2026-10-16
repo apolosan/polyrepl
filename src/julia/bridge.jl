@@ -64,10 +64,15 @@ function __polyrepl_read_shared_state(path::String)::Dict{String,Any}
 end
 
 function __polyrepl_load_state!()
+    # RF-XLANG-03: fill ONLY missing keys. At boot AGENT_STATE is empty (full
+    # load); on every later turn this refreshes keys another REPL wrote
+    # mid-session without clobbering the session's own values.
     path = __polyrepl_snapshot_path()
     isempty(path) && return
     for (key, value) in __polyrepl_read_shared_state(path)
-        AGENT_STATE[key] = value
+        if !haskey(AGENT_STATE, key)
+            AGENT_STATE[key] = value
+        end
     end
 end
 
@@ -170,6 +175,7 @@ while !eof(stdin)
         payload = raw[nextind(raw, split_at):end]
     end
     isempty(nonce) && continue
+    __polyrepl_load_state!()
     kind, result = __polyrepl_eval(decode_code(payload))
     save_error = __polyrepl_save_state!()
     if save_error !== nothing

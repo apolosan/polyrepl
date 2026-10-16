@@ -301,6 +301,22 @@ export class LuaReplSession {
     }
     return result;
   }
+  /**
+   * RF-XLANG-03: merge canonical-map keys written by another REPL since this
+   * (pooled) session booted. Uses the backend's optional sharedRefreshSnippet;
+   * a backend without one (Lua/Python respawn per turn) is a no-op. Runner
+   * failures propagate to the caller, which degrades without breaking the turn.
+   */
+  async refreshSharedState(opts: { timeoutMs?: number } = {}): Promise<void> {
+    const snippet = this.backend.sharedRefreshSnippet;
+    if (typeof snippet !== "function") return;
+    if (!fs.existsSync(this.jsonPath)) return;
+    await this.ensureAlive();
+    await this.execute(snippet.call(this.backend, this.jsonPath), {
+      timeoutMs: opts.timeoutMs ?? 5000,
+    });
+  }
+
   /** RNF-03/RF-03: serialises AGENT_STATE to disk; returns dump metadata. */
   async persistSnapshot(opts: ExecuteOptions): Promise<SnapshotInfo> {
     await this.ensureAlive();

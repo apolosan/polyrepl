@@ -42,7 +42,14 @@ export interface EnvelopeInput {
   /** RF-616: body of the [LEARNING] section; absent when the learner has no card yet. */
   learning?: string;
   dump?: 
-    | { ok: true; path: string; bytes: number; keyCount: number }
+    | {
+      ok: true;
+      path: string;
+      bytes: number;
+      keyCount: number;
+      /** RF-XLANG-04: canonical cross-REPL merge report (absent when unused). */
+      shared?: { path: string; keys: number; removed?: number } | { path: string; error: string };
+    }
     | { ok: false; reason: string };
 }
 export interface EnvelopeSection {
@@ -146,6 +153,20 @@ export function getReflectionNotice(): string {
 export function buildEnvelope(input: EnvelopeInput): string {
   return buildEnvelopeSections(input).map(renderSection).join("\n\n");
 }
+
+/**
+ * RF-XLANG-04: optional [DUMP] segment describing the canonical cross-REPL
+ * merge. Returns "" when no merge information exists, keeping the legacy
+ * dump body byte-identical for every other backend.
+ */
+function sharedSegment(
+  shared?: { path: string; keys: number; removed?: number } | { path: string; error: string },
+): string {
+  if (!shared) return "";
+  if ("error" in shared) return ` shared=ERROR ${shared.error}`;
+  const removed = shared.removed && shared.removed > 0 ? ` removed=${shared.removed}` : "";
+  return ` shared=${shared.path} keys=${shared.keys}${removed}`;
+}
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
 export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   // RF-320: cap the displayed key list at MAX_DISPLAY_KEYS so a large AGENT_STATE
@@ -181,7 +202,7 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     baseEnvBody.length + libsSegment.length <= ENV_MAX_BYTES ? `${baseEnvBody}${libsSegment}` : baseEnvBody;
   const dumpBody = input.dump
     ? input.dump.ok
-      ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}`
+      ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}${sharedSegment(input.dump.shared)}`
       : `ERROR ${input.dump.reason}`
     : "";
   const sections: EnvelopeSection[] = [

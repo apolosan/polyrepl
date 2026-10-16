@@ -172,6 +172,19 @@
     (clrhash *agent-state*)
     (maphash (lambda (key value) (setf (gethash key *agent-state*) value)) data)))
 
+(defun refresh-agent-state ()
+  ;; RF-XLANG-03: fill ONLY missing keys so a key another REPL wrote while this
+  ;; pooled session was alive becomes visible without clobbering local values.
+  (let* ((path (snapshot-path))
+         (data (read-shared-agent-state path)))
+    (maphash (lambda (key value)
+               (multiple-value-bind (existing present)
+                   (gethash key *agent-state*)
+                 (declare (ignore existing))
+                 (unless present
+                   (setf (gethash key *agent-state*) value))))
+             data)))
+
 (defun persist-agent-state ()
   (let ((path (snapshot-path)))
     (when (not (string= path ""))
@@ -210,6 +223,7 @@
         while raw
         do (multiple-value-bind (nonce payload) (split-frame raw)
              (unless (string= nonce "")
+               (refresh-agent-state)
                (multiple-value-bind (result condition) (safe-eval (decode-code payload))
                  (let ((save-error (persist-agent-state)))
                    (cond

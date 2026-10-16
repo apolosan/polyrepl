@@ -277,7 +277,7 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.unsafe": "unsafe",
   "menu.cmd.unsafe.detail": "Arma uma confirmação ONE-SHOT para o próximo turno destrutivo do SHELL (rm -rf, dd para /dev/*, mkfs, find -delete, shutil.rmtree, awk system()). O backend shell consome e limpa a confirmação naquele turno; sem ela o safety gate bloqueia o trecho. Use somente após aprovação explícita do usuário.",
   "tool.shellrepl.label": "Shell REPL",
-  "tool.shellrepl.description": "Executa trechos POSIX shell com estado persistido entre turnos via .agent_state.sh e sentinelas monotônicas MARK_<turno>_<pid> (RF-SH-007/008).",
+  "tool.shellrepl.description": "Executa trechos POSIX shell; o AGENT_STATE persiste entre turnos (nativo .agent/snapshots/agent_state.sh + mapa compartilhado entre REPLs agent_state.json) com sentinelas monotônicas MARK_<turno>_<pid> (RF-SH-007/008, RF-XLANG-02).",
 "panel.title": "painel de controle polyrepl",
   "panel.page.status": "Situa\u00E7\u00E3o",
   "panel.page.commands": "Comandos",

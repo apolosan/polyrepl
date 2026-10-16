@@ -275,7 +275,7 @@ export const enUs: Record<string, string> = {
   "menu.cmd.unsafe": "unsafe",
   "menu.cmd.unsafe.detail": "Arm a ONE-SHOT explicit approval for the next destructive SHELL turn (rm -rf, dd to /dev/*, mkfs, find -delete, shutil.rmtree, awk system()). The shell backend consumes and clears the approval on that turn; without it the safety gate blocks the snippet. Use only after the user explicitly approved the command.",
   "tool.shellrepl.label": "Shell REPL",
-  "tool.shellrepl.description": "Execute POSIX shell snippets with state persisted across turns via .agent_state.sh and monotonic MARK_<turn>_<pid> sentinels (RF-SH-007/008).",
+  "tool.shellrepl.description": "Execute POSIX shell snippets; AGENT_STATE persists across turns (native .agent/snapshots/agent_state.sh + shared cross-REPL agent_state.json) with monotonic MARK_<turn>_<pid> sentinels (RF-SH-007/008, RF-XLANG-02).",
 "panel.title": "polyrepl control panel",
   "panel.page.status": "Status",
   "panel.page.commands": "Commands",

@@ -6,6 +6,12 @@
 // functions/aliases/cwd are snapshotted to `.agent/snapshots/agent_state.sh`
 // and restored on respawn (RF-SH-010, audit P-08).
 //
+// RF-XLANG-02: the SAME session also participates in the canonical cross-REPL
+// JSON map `.agent/snapshots/agent_state.json` — shared keys are injected
+// (existence-guarded) before each turn and the post-turn AGENT_STATE is merged
+// back under the sibling `.lock`, so a key written here is readable/modifiable
+// from Lua/Python/JS/Julia/SBCL and vice versa.
+//
 // Parity: the tool runs the same learner/JEV pipeline as Lua/Python/JS/Julia/
 // SBCL (`runLearnerPipeline` + `recordLearnerTurn`), so `/polyrepl learning on`
 // and `/polyrepl typesafeai on` produce [CONTEXT]/[SITUATION]/
@@ -126,14 +132,17 @@ interface ShellTurnDetails {
   truncated?: boolean;
   fullPath?: string;
   degraded?: boolean;
+  /** RF-XLANG-04: canonical cross-REPL merge report for this turn. */
+  sharedState?: { path: string; keys: number; removed?: number } | { path: string; error: string };
 }
 
 export const shellreplTool = {
   name: "shellrepl",
   label: "Shell REPL",
   description:
-    "Execute POSIX shell snippets inside the polyrepl SHELL backend (RF-SH-001..038). " +
+    "Execute POSIX shell snippets inside the polyrepl SHELL backend (RF-SH-001..047). " +
     "Persistent bash process: plain vars/functions/aliases/cwd survive across turns, AGENT_STATE is snapshotted to .agent/snapshots/agent_state.sh and restored on respawn. " +
+    "RF-XLANG-02: the session also reads/writes the canonical cross-REPL map .agent/snapshots/agent_state.json, so a key registered here is visible to the other REPLs (and vice versa). " +
     "Parent env is sanitized (no TOKEN/KEY/PASSWORD leak); every turn is wrapped in a monotonic sentinel nonce. " +
     "Destructive commands (rm -rf, dd to raw devices, mkfs, find -delete, shutil.rmtree, awk system()) require unsafe_confirm=true for the turn. " +
     "Prefer the consolidated `polyrepl` tool with the persisted shell hint; this entry exists for direct LLM invocation.",
@@ -210,6 +219,17 @@ export const shellreplTool = {
     }
     const durationMs = Date.now() - t0;
 
+    // RF-XLANG-04: observable degradation — a failed canonical merge never
+    // breaks the turn, but it MUST reach the journal (AGENTS.md §10).
+    if (result.sharedState && "error" in result.sharedState) {
+      try {
+        appendEvent(journalPathFor(projectRoot), {
+          event: "shell_shared_state_merge_failed",
+          error: result.sharedState.error,
+        });
+      } catch { /* journal must never break a turn */ }
+    }
+
     // RF-SH-022/029: state keys come from the live bash session (not from a
     // re-parse of the snapshot) so a secret never leaks into the envelope.
     const stateKeys = result.keys ?? [];
@@ -222,7 +242,14 @@ export const shellreplTool = {
       ? (result.output ?? "")
       : `${result.output ?? ""}${result.output && !result.output.endsWith("\n") ? "\n" : ""}${result.error ?? "shell turn failed"}`;
     const dumpSection = dumpMeta && dumpMeta.bytes > 0
-      ? { ok: true as const, path: dumpMeta.path, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
+      ? {
+          ok: true as const,
+          path: dumpMeta.path,
+          bytes: dumpMeta.bytes,
+          keyCount: dumpMeta.keyCount,
+          // RF-XLANG-04: report the canonical cross-REPL merge next to the native dump.
+          ...(result.sharedState ? { shared: result.sharedState } : {}),
+        }
       : { ok: false as const, reason: result.ok ? "snapshot not present" : "turn failed before snapshot" };
 
     // RF-SH-026: classify shell failures (command not found / path / syntax)
@@ -259,12 +286,15 @@ export const shellreplTool = {
       ...(signal ? { signal } : {}),
       readContext: async () => {
         const session = await getSession(projectRoot);
-        const read = await session.execute(buildShellContextReadSnippet(), { timeoutMs: 5000 });
+        // RF-XLANG-02: plumbing turn — no shared-map injection/merge churn.
+        const read = await session.execute(buildShellContextReadSnippet(), { timeoutMs: 5000, sharedState: false });
         return read.ok ? parseJsContextReadOutput(read.output) : null;
       },
       writeContext: async (state) => {
         const session = await getSession(projectRoot);
-        await session.execute(buildShellContextWriteSnippet(state), { timeoutMs: 5000 });
+        // RF-XLANG-02: plumbing turn — the next user turn publishes the new
+        // context to the canonical map in its own merge.
+        await session.execute(buildShellContextWriteSnippet(state), { timeoutMs: 5000, sharedState: false });
       },
     });
     lastStateKeys.set(projectRoot, stateKeys);
@@ -352,6 +382,7 @@ export const shellreplTool = {
         stateKeys,
         durationMs,
         envelope,
+        ...(result.sharedState ? { sharedState: result.sharedState } : {}),
         ...(failure.degraded ? { degraded: true } : {}),
         ...(truncation.truncated ? { truncated: true } : {}),
         ...(fullPath ? { fullPath } : {}),

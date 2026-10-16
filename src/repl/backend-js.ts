@@ -275,6 +275,29 @@ export class JsBackend implements InterpreterBackend {
     );
   }
 
+  /**
+   * RF-XLANG-03: JSREPL is a pooled session, so keys another REPL wrote after
+   * boot must be merged before each turn. Fills ONLY missing keys (local state
+   * wins) and degrades silently on a missing/corrupt map. Single physical line
+   * (block comments only), same constraint as restoreSnippet.
+   */
+  sharedRefreshSnippet(jsonPath: string): string {
+    const p = jsQ(jsonPath);
+    return (
+      `(function () {` +
+      ` try {` +
+      `  const fs = require("node:fs");` +
+      `  if (!fs.existsSync(${p})) return;` +
+      `  const parsed = JSON.parse(fs.readFileSync(${p}, "utf8").replace(/^AGENT_STATE=/, ""));` +
+      `  const data = (parsed && parsed.version === 1 && typeof parsed.backend === "string" && typeof parsed.created_at === "string" && parsed.data && typeof parsed.data === "object") ? parsed.data : parsed;` +
+      `  if (!data || typeof data !== "object" || Array.isArray(data)) return;` +
+      `  const state = (globalThis.AGENT_STATE && typeof globalThis.AGENT_STATE === "object") ? globalThis.AGENT_STATE : (globalThis.AGENT_STATE = {});` +
+      `  for (const key of Object.keys(data)) { if (!Object.prototype.hasOwnProperty.call(state, key)) state[key] = data[key]; }` +
+      ` } catch (_e) { /* RF-XLANG-03 fail-safe: a broken map never breaks the turn */ }` +
+      ` })();`
+    );
+  }
+
   /** [ENV] line for this language. */
   envLine(info: { version: string; bin: string; polyrepl: string; kernel?: string; jc?: string; zmq?: string }): string {
     // RF-96: key is "polyrepl" (canonical package version).

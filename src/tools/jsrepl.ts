@@ -160,6 +160,16 @@ export const jsreplTool = {
     const journalPath = journalPathFor(projectRoot);
     try {
       const session = await getSession(projectRoot);
+      // RF-XLANG-03: pooled session — merge keys other REPLs wrote since boot
+      // (the JSREPL session is NOT respawned between turns). Degrades silently.
+      try {
+        await session.refreshSharedState({ timeoutMs: 5000 });
+      } catch (e) {
+        appendEvent(journalPath, {
+          event: "shared_state_refresh_failed",
+          error: (e as Error).message,
+        });
+      }
       const startedAt = Date.now();
       // M1 / RF-13 + RF-JSH-17: route the turn through the host-call bridge when RLM is
       // available so JS code can await llm_query/rlm_query mid-turn (Lua/Python parity).

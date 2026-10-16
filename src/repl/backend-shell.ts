@@ -8,6 +8,11 @@
 // This adapter remains the InterpreterBackend seam (discovery/spawnArgs/contract)
 // and now COMPOSES the same sentinel/state helpers as the bridge instead of
 // re-implementing their literals, so the two paths cannot drift.
+//
+// RF-XLANG-02 boundary: the canonical cross-REPL JSON bridge (SHREPL <-> Lua/
+// Python/JS/Julia/SBCL) lives in `ShellSession` because reading/writing
+// agent_state.json requires a JSON codec, and this pure-bash seam has none.
+// `shellreplTool` always runs through ShellSession, so the live path is bridged.
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";

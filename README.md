@@ -81,10 +81,25 @@ shellrepl({ code: "make -j4 2>&1 | tail -20", timeout_ms?: 10000 })
 ```
 
 - Persistent `bash` subprocess: plain variables, functions, aliases (`expand_aliases`) and cwd survive across turns (RF-SH-011..014).
-- `AGENT_STATE` is a bash associative array snapshotted via `declare -p` to `.agent/snapshots/agent_state.sh` after every turn and restored when bash respawns (RF-SH-010); `shopt` options and cwd round-trip too (audit P-08).
+- `AGENT_STATE` is a bash associative array snapshotted via `declare -p` to `.agent/snapshots/agent_state.sh` after every turn and restored when bash respawns (RF-SH-010); `shopt` options and cwd round-trip too (audit P-08). It also joins the canonical cross-REPL map `.agent/snapshots/agent_state.json` (RF-XLANG-02): keys written by Lua/Python/JS/Julia/SBCL are injected before each turn (native values win) and the post-turn state is merged back, so `unset` in the shell also removes the key from the map (RF-XLANG-04).
 - Parent env is sanitized (whitelist + secret regex; TOKEN/KEY/PASSWORD never reach bash, RF-SH-029) and destructive commands (`rm -rf`, `dd of=/dev/*`, `mkfs`, `find / -delete`, `shutil.rmtree('/')`, fork bombs) are blocked unless the user arms the one-shot approval with `/polyrepl unsafe` (or passes `unsafe_confirm: true` to the direct `shellrepl` tool) — RF-SH-020/021 + audit P-07).
 - Full learner/JEV parity with the other backends: `[CONTEXT]`/`[SITUATION]`/`[RECOMMENDED_ACTIONS]`/`[LEARNING]`/`[REFLECTION]`, telemetry, pair recording and consolidation; shell failures (`command not found`, path/permission, syntax) classify as `DEGRADED`.
 - Every turn is wrapped in a monotonic `MARK_<turn>_<pid>` sentinel; timeout/abort SIGTERM/SIGKILL the whole process group (RF-SH-018, P-05). Switching off returns to Lua (`COMPLEMENT_REPL.shell`).
+
+## Cross-REPL AGENT_STATE sharing
+
+All six runtimes exchange JSON-shaped values through the raw UTF-8 map `.agent/snapshots/agent_state.json` (RF-95/RF-200/RF-XLANG-01..04). Writers merge the latest map under the sibling `.lock` directory and replace it atomically (temp + rename, mode 0600); runtime-only values (functions, cycles, NaN/Infinity, depth > 32) are omitted and a corrupt map degrades to `{}`.
+
+| Backend | Native snapshot | Mid-session refresh | Same-key precedence |
+|---|---|---|---|
+| Lua | `agent_state.lua` | respawn per turn (restore) | native > canonical |
+| Python | `agent_state.py` | respawn per turn (restore) | native > canonical |
+| JS | `agent_state.js` | pooled session: refresh before each turn (RF-XLANG-03) | canonical > native, live > canonical |
+| Julia | canonical JSON only | pooled bridge: missing-key merge per frame (RF-XLANG-03) | local > canonical |
+| SBCL | canonical JSON only | pooled bridge: missing-key merge per frame (RF-XLANG-03) | local > canonical |
+| Shell | `agent_state.sh` | pooled session: injection before each turn (RF-XLANG-02) | native > canonical |
+
+Invariants: disjoint keys are always preserved; a key dropped locally (`unset` in the shell) is removed from the canonical map by the shell bridge (other writers keep merge-only semantics); the [DUMP] section reports the canonical merge (`shared=<path> keys=N` or `shared=ERROR <reason>`) and merge failures are journaled (`shell_shared_state_merge_failed`).
 
 ## The `/polyrepl` meta-command
 
