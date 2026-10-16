@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pyreplTool, resetSessionsForTests as resetPy } from "../../src/tools/pyrepl.js";
 import { luareplTool, resetSessionsForTests as resetLua } from "../../src/tools/luarepl.js";
-import { polyreplTool } from "../../src/tools/polyrepl.js";
+import { polyreplTool, rememberLanguage, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
 
 function tmpRoot(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -83,8 +83,15 @@ describe("RF-DISPOSE: lua dispose symmetric", () => {
 
 describe("RF-DISPOSE: polyrepl gateway disposes", () => {
   let dir: string;
-  beforeEach(() => { dir = tmpRoot("dispose-poly-"); });
-  afterEach(() => { resetPy(); resetLua(); try { fs.rmSync(dir, {recursive:true, force:true}); }catch{} });
+  beforeEach(() => {
+    dir = tmpRoot("dispose-poly-");
+    resetLiveLanguageForTests();
+    // RF-140 (amended): the no-hint default is SHREPL on Linux, so this
+    // Python-specific gateway test must PIN the hint (the contract under test
+    // is the delegate dispose path, not the default).
+    rememberLanguage("python", dir);
+  });
+  afterEach(() => { resetPy(); resetLua(); resetLiveLanguageForTests(); try { fs.rmSync(dir, {recursive:true, force:true}); }catch{} });
 
   it("RF-DISPOSE-05: polyrepl python path disposes (via delegate)", async () => {
     const r1: any = await polyreplTool.execute("a", { code: "import os; print(os.getpid())" }, undefined, undefined, { cwd: dir });
