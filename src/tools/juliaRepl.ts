@@ -44,7 +44,18 @@ import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
 
 const extensionRootPath = resolveExtensionRoot();
-const HELPERS_PATH = path.join(extensionRootPath, "src/julia/helpers.jl");
+/**
+ * RF-HELPER-AVAIL: the [HELPERS] catalog must resolve in a production install
+ * too. `package.json#files` ships only `dist/`, so the old unconditional
+ * `src/julia/helpers.jl` path returned ENOENT and the catalog fell back to
+ * "(helpers catalog unavailable)". Prefer `src/` (dev / tests, always fresh)
+ * and fall back to the shipped `dist/` copy in production.
+ */
+function resolveHelpersPath(relative: string): string {
+  const source = path.join(extensionRootPath, "src", relative);
+  return fs.existsSync(source) ? source : path.join(extensionRootPath, "dist", relative);
+}
+const HELPERS_PATH = resolveHelpersPath("julia/helpers.jl");
 
 /** RF-JR-68: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
 const lastStateKeys = new Map<string, string[]>();
@@ -82,8 +93,10 @@ function readHelpersCatalog(): string {
     const text = fs.readFileSync(HELPERS_PATH, "utf8");
     // Extract just the function signatures so the envelope stays compact.
     const lines = text.split(/\r?\n/).filter((l) => /^\s*(function|[a-z_][a-zA-Z0-9_]*\s*\()/.test(l));
+    // Keep the full function surface: the helper file grew past the old 30-line
+    // cap, which could hide canonical helpers from the one-shot [HELPERS] gate.
     cachedHelpersCatalog = lines.length > 0
-      ? lines.map((l) => l.trim()).filter((s) => s.length > 0).slice(0, 30).join("\n")
+      ? lines.map((l) => l.trim()).filter((s) => s.length > 0).slice(0, 120).join("\n")
       : "(no helpers registered)";
   } catch {
     cachedHelpersCatalog = "(helpers catalog unavailable)";

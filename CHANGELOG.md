@@ -1,3 +1,25 @@
+## [0.21.2] - 2026-10-16
+
+### Fixed
+- **Cross-REPL helper parity (RF-HELPER-PARITY-01..08 / RF-HELPER-AVAIL).** "Not all helpers are available in the REPLs" is closed on every backend. The canonical catalog in `src/repl/helper-catalog.ts` now records the native symbol per language (Lua/Python/JS/Julia/SBCL/Shell) and `helpersMissingFor()` + `tests/unit/repl/helper-parity.test.ts` fail by name when a backend drops one of the 13 canonical helpers.
+  - **Python**: `helpers.path.*` (the pathlib additions), `helpers.skills.export/import_/sync` (RF-644), `helpers.learn.status_card` and the learner/verdict surface (RF-613) are registered; new canonical `crypto` pack (`sha256`, `sha512`, `hmac`, `random_bytes`, `random_uuid`, `base64_*`), `json.pretty` and `sh.has`. Packs whose optional third-party dependency is missing (`df`/`duck`/`pdf`/`webextract`/`feeds`/`retry`/`log`/`schedule`/`shell`/`psutil`) stay registered as a degraded namespace that raises a clear `RuntimeError` instead of disappearing, so `helpers.df`/`helpers.pdf`/`helpers.retry` exist in every environment.
+  - **Lua**: new `crypto.random_uuid`; `path.join` accepts the canonical varargs signature (`path.join('a','b')`) in addition to the parts table; `json.pretty` no longer misclassifies every object as an array (it returned `[]` for `{"a":1}`); the turn parser strips interactive prompt prefixes before sentinel matching so a `> <<LUAREPL:...>>` frame is not lost.
+  - **Discovery caps**: the Julia/SBCL/Shell `[HELPERS]` catalogs no longer truncate at 30/40 lines, which hid `helpers.sh.has`, `helpers.crypto.*`, `state_*`, `sys_*` and `time_*` from the one-shot gate.
+  - **JS**: `helpers.sh.run` accepts numeric-string/options-object timeouts, maps a real timeout to exit code 124 and preserves partial output; `helpers.psutil.list_processes` returns the clean `[null, error]` tuple instead of throwing `TypeError` when the process table is unreadable.
+  - **Julia**: the `PolyreplHelpers` module gains `helpers.fs/json/path/sh/crypto` namespaces (plus `sh.has`, `json.pretty`, `sh.has`, `random_bytes`) and the bridge aliases it as `helpers`, so the canonical call shape resolves in Main; a `catalog()/list()/search()/help()` discovery surface is exposed.
+  - **SBCL**: canonical dotted symbols (`helpers.fs.read-file`, `helpers.json.pretty`, `helpers.sh.has`, `helpers.crypto.*`) alongside the historical bare names; `json-pretty`; the `sha256` fallback now feeds `sha256sum` through a string stream (the bare string was interpreted as a pathname) and `random-uuid` uses OS entropy via `/dev/urandom`; `random-bytes`, `file-exists`, `mkdir-p` and a varargs `join-paths` fix.
+  - **Shell (SHREPL)**: new `proc.sh`, `bench.sh` and `crypto.sh` packs (the plan's missing `proc`/`benchmark`) plus `json_pretty`, `time_iso_now`, `time_sleep_ms`, `sys_pid/cwd/platform/env` and `fs_find/stat/count_lines/copy/move/rm`.
+- **Production helper-catalog path (Julia/SBCL).** `package.json#files` ships only `dist/`, so `juliaRepl`/`sbclRepl` read `(helpers catalog unavailable)` from the absent `src/` copy; the tools now prefer `src/` (dev) and fall back to the shipped `dist/<lang>/helpers.*`.
+
+### Added
+- **SHREPL runtime helper discovery (RF-SH-006).** The shell REPL now exposes the same self-documenting surface as the other five backends, callable from inside the session: `helpers.catalog` (packs + one-line summaries), `helpers.list [pack]`, `helpers.search <keyword>` and `helpers.help <name>`. The discovery parses the loaded `*.sh` packs at runtime (using the comment line above each function as its summary) and understands the `POLYREPL_HELPERS_DIR` exported by the bridge/backend prelude; internal `__*` helpers are never listed. The one-shot `[HELPERS]` section appends the discovery hint so the agent learns the entry points on the first turn, and every shell helper gained a one-line summary comment.
+- `docs/HELPERS_PARITY.md` — canonical helper -> native symbol matrix for all six REPLs.
+- Batteries: `tests/unit/repl/helper-parity.test.ts` (6-language coverage), `tests/unit/python/helpers_canonical_parity.test.py`, `tests/integration/helpers-canonical-lua.test.ts`, `tests/integration/js-helpers-canonical.test.ts`, `tests/unit/shell-helpers-discovery.test.ts` (7 SHREPL discovery cases).
+
+### Validation
+- `npx tsc --noEmit` → 0 errors; `npm run build` → 0 errors; `scripts/gen-js-helpers.mjs --check` → JS bundle in sync (44 packs).
+- Full `vitest run`: 3335 passed / 1 failed (the pre-existing environmental `ci-test-py-script` venv-provisioning timeout; zero regressions), plus the real-interpreter scenario suites (Lua 5.4/5.5, Python kernel, Julia 1.10, SBCL) green.
+
 ## [0.21.1] - 2026-10-16
 
 ### Fixed

@@ -640,7 +640,13 @@ export class LuaReplSession {
             }
           }
           // RF-795: JS bridge emits JSREPL-prefixed sentinels; Lua keeps LUAREPL.
-          const sentinel = parseSentinelLine(lineOut.trim(), isPy ? "PYREPL" : isJs ? "JSREPL" : "LUAREPL");
+          // A readline-less Lua build does NOT echo the submitted line, so the
+          // `> ` prompt can share the physical line with the sentinel
+          // (`> <<LUAREPL:<nonce>:OK>>`). Strip the prompt prefixes before
+          // matching, or every turn hangs waiting for a frame that already
+          // arrived (Lua 5.5 compiled without readline).
+          const probeLine = lineOut.trim().replace(/^(?:> )+/, "");
+          const sentinel = parseSentinelLine(probeLine, isPy ? "PYREPL" : isJs ? "JSREPL" : "LUAREPL");
           if (sentinel && sentinel.nonce === nonce) {
             const output = strip(collectedText());
             this.firstReadDone = true;
@@ -692,8 +698,8 @@ export class LuaReplSession {
             return;
           }
           const retPrefix = isJs ? "<<JSREPL_RET>>" : isPy ? "<<PYREPL_RET>>" : "<<LUAREPL_RET>>";
-          if (lineOut.startsWith(retPrefix)) {
-            const hex = lineOut.slice(retPrefix.length).trim();
+          if (probeLine.startsWith(retPrefix)) {
+            const hex = probeLine.slice(retPrefix.length).trim();
             pendingReturns.push(Buffer.from(hex, "hex").toString("utf8"));
             retsBuffered = true;
             continue;

@@ -12,3 +12,10 @@ def decode(text: str) -> tuple:
         return (_stdlib_json.loads(text), None)
     except (TypeError, ValueError) as e:
         return (None, str(e))
+
+def pretty(text: str) -> tuple:
+    """Pretty-print a JSON string (2-space indent). Returns (text, err)."""
+    try:
+        return (_stdlib_json.dumps(_stdlib_json.loads(text), ensure_ascii=False, indent=2), None)
+    except (TypeError, ValueError) as e:
+        return (None, str(e))

@@ -644,6 +644,11 @@ export class ShellSession {
       "shopt -s expand_aliases 2>/dev/null || true",
       "declare -A AGENT_STATE 2>/dev/null || true",
       "__polyrepl_persist() { local __p=\"$1\"; " + buildStateDumpScript("$__p") + "; }",
+      // RF-SH-006: the runtime discovery surface (helpers.catalog/list/search/help)
+      // needs the pack directories; colon-separated for multi-dir sessions.
+      this.helpersDirs.length > 0
+        ? "POLYREPL_HELPERS_DIR=" + JSON.stringify(this.helpersDirs.join(":"))
+        : "unset POLYREPL_HELPERS_DIR 2>/dev/null || true",
       ...this.helpersDirs.map((d) => 'for __f in "' + d + '"/*.sh; do [ -r "$__f" ] && . "$__f"; done 2>/dev/null || true'),
       this.statePath ? '[ -s "' + this.statePath + '" ] && . "' + this.statePath + '" >/dev/null 2>&1 || true' : "true",
     ];

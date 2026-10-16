@@ -11,11 +11,21 @@ _CONTRACTS: Dict[str, str] = {}
 
 
 def _infer_contract(fn: Callable, pack: str = None, name: str = None) -> str:
-    """Infers the convention from the function docstring, falling back to the pack header.
+    """Infers the convention from the return annotation, then the docstring, then the pack header.
 
-    The pack header is the canonical contract table (`fs.exists(path) -> bool`), so a function
-    without its own docstring still declares a convention instead of defaulting to silence.
+    The annotation is authoritative when present (`-> tuple`, `-> bool`); the pack header is the
+    canonical contract table (`fs.exists(path) -> bool`), so a function without its own docstring
+    still declares a convention instead of defaulting to silence.
     """
+    try:
+        import typing as _typing
+        annotation = (getattr(fn, "__annotations__", None) or {}).get("return")
+        if annotation is tuple or _typing.get_origin(annotation) is tuple:
+            return "tuple"
+        if annotation is bool:
+            return "bool"
+    except Exception:
+        pass
     heads = []
     doc = (fn.__doc__ or "").strip()
     if doc:
@@ -155,16 +165,26 @@ for _pack, _names, _attrs in (
     ("llm",      ("estimate_tokens", "chunk", "pack", "truncate", "head_tail_summary", "find_import_block"), None),
     ("pi",       ("project_config", "global_config", "list_packages", "session_info", "apply_env_overrides"), None),
     ("mcp",      ("servers", "tools", "call"),                                          None),
-    ("sh",       ("run", "run_batch"),                                                   None),
+    ("sh",       ("run", "run_batch", "has"),                                           None),
     # RF-FIX-LIB-08: file is `json_pack.py` (renamed to avoid shadowing
     # stdlib `json`); the public pack name is still "json" so user code
     # keeps using `helpers.json.encode(...)`.
-    ("json_pack",("encode", "decode"),                                                   "json"),
-    ("path",     ("basename", "dirname", "is_absolute", "join", "resolve", "root", "mkdir_p"),      None),
+    ("json_pack",("encode", "decode", "pretty"),                                        "json"),
+    # Canonical cross-REPL helper catalog (src/repl/helper-catalog.ts): the
+    # crypto pack mirrors Lua `crypto.*` / JS `helpers.crypto.*` so
+    # `crypto.sha256` and `crypto.random_uuid` are available in every REPL.
+    ("crypto",   ("sha256", "sha512", "hmac", "random_bytes", "random_uuid", "base64_encode", "base64_decode"), None),
+    ("path",     ("basename", "dirname", "is_absolute", "join", "resolve", "root", "mkdir_p", "Path", "exists", "is_file", "is_dir", "parent", "name", "suffix", "glob", "read_text", "write_text"), None),
     ("time",     ("now", "sleep_ms"),                                                    None),
     ("text",     ("lines", "md_table"),                                                  None),
     ("state",    ("set", "get", "keys", "suggest_key", "validate_key", "set_smart", "keys_detailed", "describe", "mnemonic_guidance", "context_register", "context_recover", "context_keys", "context_decompress"), None),
     ("lcg",      ("store", "compile", "invoke"),                                          None),
+    # TypeSafe (Jev) adapter — docs/TYPESAFE_WIRING.md documents the
+    # `helpers.jev.system_one_safe/clear_cache/circuit_state` surface; the pack
+    # must be reachable from the facade, not only importable as a submodule.
+    ("jev",      ("system_one_safe", "clear_cache", "circuit_state", "JevUnavailable"), None),
+    # Compression helper used by the Jev telemetry path (RF-J3/RF-J5).
+    ("minify",   ("minify_whitespace",),                                                  None),
 
     # Step 3 packs (Tier-1 wrappers + engine surface, 2026-XX)
     ("shell", ("cmd", "run", "run_batch", "sh_command", "sh_ls", "sh_git"), None),
@@ -174,9 +194,12 @@ for _pack, _names, _attrs in (
     # the public name `libs` so the agent can ask `helpers.libs.route("<task>")` in any turn.
     ("libs", ("roles", "guide", "available", "route", "report_path"), "libs"),
     # R3: unsupervised-learning facade (status/report/purge are read-only or explicit).
-    ("learn", ("ensure", "telemetry_path", "embed", "status", "report", "purge", "consolidate", "min_pattern_samples"), None),
+    # RF-613: `status_card` is the helper that mirrors the on-disk learning card; the
+    # remaining entries expose the recommend/verdict/invoke surface the learner owns.
+    ("learn", ("ensure", "telemetry_path", "embed", "status", "report", "purge", "consolidate", "min_pattern_samples", "status_card", "verdict", "invoke", "reuse_line", "embed_env", "learn_turn", "recommend", "top_k", "set_top_k", "min_samples", "set_min_samples", "universes_status", "train_ae"), None),
     # R5: generated-skill registry (explicit call only; never auto-executes).
-    ("skills", ("synthesize", "list", "describe", "run", "promote", "demote"), None),
+    # RF-644: export/import_/sync are the portable bundle surface.
+    ("skills", ("synthesize", "list", "describe", "run", "promote", "demote", "export", "import_", "sync"), None),
     ("schedule", ("every", "every_seconds", "every_minutes", "every_hours", "do", "run_pending", "cancel", "clear"), None),
     ("webextract", ("text", "metadata", "extract"), None),
     ("feeds", ("parse", "entries", "latest"), None),
@@ -186,7 +209,7 @@ for _pack, _names, _attrs in (
     ("retry", ("retry", "Retrying"), None),
     ("log", ("info", "warning", "error", "exception", "bind", "add_sink"), None),
     ("psutil", ("virtual_memory", "cpu_percent", "disk_usage", "list_processes", "kill_process", "cpu_count"), None),
-    ("ast_engine", ("parse_text", "walk", "find_node", "last_node", "validate_syntax", "round_trip", "find_dangerous_calls", "trace", "safe_eval", "SafetyError"), None),
+    ("ast_engine", ("parse_text", "walk", "find_node", "last_node", "validate_syntax", "round_trip", "find_dangerous_calls", "trace", "safe_eval", "SafetyError", "limit"), None),
     ("resource_limit", ("set_memory_limit_mb", "set_cpu_seconds", "set_file_size_limit_mb", "get_memory_limit", "get_cpu_limit"), None),
     ("traceback_format", ("format_exception", "format_last", "frames", "safe_exc_info"), None),
 ):
@@ -203,6 +226,37 @@ for _pack, _names, _attrs in (
             if hasattr(_mod, _n):
                 register(_reg_name, _n, getattr(_mod, _n))
     except Exception as _e:
+        # RF-HELPER-AVAIL / RF-HELPER-PARITY: a pack whose optional third-party
+        # dependency is missing MUST still exist as a helper namespace (and in
+        # the registry) and degrade with a CLEAR error on call. Previously the
+        # pack vanished silently, so `helpers.df`/`helpers.pdf`/`helpers.retry`
+        # raised AttributeError in any environment without the optional library.
+        import types as _types
+        _reg_name = _attrs if isinstance(_attrs, str) else _pack
+        _stub = _types.ModuleType(f"polyrepl_stub_{_reg_name}")
+        _stub.__doc__ = f"{_reg_name} helper pack — dependency unavailable: {_e}"
+        _stub.__polyrepl_unavailable__ = str(_e)
+
+        def _make_missing(_helper_name, _pack_name=_reg_name, _error=_e):
+            # Bind the loop variable and the exception at definition time: `_e`
+            # is cleared when the except block exits and `_reg_name` would
+            # otherwise resolve to the last pack of the loop.
+            def _missing(*_args, **_kwargs):
+                raise RuntimeError(
+                    f"helper {_pack_name}.{_helper_name} unavailable: {_error}"
+                )
+            _missing.__name__ = _helper_name
+            _missing.__qualname__ = f"{_pack_name}.{_helper_name}"
+            _missing.__doc__ = (
+                f"{_pack_name}.{_helper_name} — dependency unavailable: {_error}"
+            )
+            return _missing
+
+        _PACKS[_reg_name] = _stub
+        for _n in _names:
+            setattr(_stub, _n, _make_missing(_n))
+            register(_reg_name, _n, getattr(_stub, _n))
+
         # Contract: auto-register warnings are SILENT by default so that
         # `python3 -c "import framework"` keeps stderr clean for downstream
         # consumers (e2e tests that assert stderr=="" and helpers pack

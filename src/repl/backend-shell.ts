@@ -74,6 +74,9 @@ export class ShellBackend implements InterpreterBackend {
     parts.push("  if [[ -s \"$p\" ]]; then source \"$p\" || echo POLYREPL:$n:restore-failed; fi");
     parts.push("  echo POLYREPL:$n:OK");
     parts.push("}");
+    // RF-SH-006: export the pack directory so `helpers.catalog/list/search/help`
+    // can introspect the loaded packs at runtime.
+    parts.push("POLYREPL_HELPERS_DIR=" + JSON.stringify(helpersDir));
     parts.push("if [[ -d \"" + helpersDir + "\" ]]; then for f in \"" + helpersDir + "\"/*.sh; do [[ -r \"$f\" ]] && source \"$f\"; done; fi");
     return parts.join("\n");
   }

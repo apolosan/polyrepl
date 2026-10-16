@@ -346,3 +346,18 @@ helpers.def("crypto", "sha512", "SHA-512 hex digest (RFC 6234 vectors).", {
   end
   return table.concat(out)
 end)
+
+-- Canonical cross-REPL alias (src/repl/helper-catalog.ts): JS exposes
+-- `crypto.random_uuid`; Lua's native v4 generator lives in the `random` pack
+-- as `random.uuid4`. Reimplemented here from the entropy core so the canonical
+-- name resolves regardless of the pack load order, without duplicating state.
+helpers.def("crypto", "random_uuid", "RFC 4122 version 4 UUID from the OS entropy source.", {}, function()
+  local bytes = _G.crypto.random_bytes(16)
+  if not bytes then return nil, "crypto.random_uuid: entropy source unavailable" end
+  local b = { bytes:byte(1, 16) }
+  b[7] = (b[7] % 16) + 0x40
+  b[9] = (b[9] % 64) + 0x80
+  local hex = string.format("%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+    b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15], b[16])
+  return hex, nil
+end)

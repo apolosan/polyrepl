@@ -203,9 +203,16 @@
         (%json-decode-local text))))
 
 (defun join-paths (&rest parts)
-  (namestring (apply #'uiop:merge-pathnames* parts)))
-(defun basename* (p) (file-namestring p))
-(defun dirname* (p) (directory-namestring p))
+  ;; POSIX path join: concatenate the components with `/`, collapsing duplicate
+  ;; separators. (uiop:merge-pathnames* only accepts two arguments and treats a
+  ;; component without a directory as a file name, so it cannot join N parts.)
+  (let ((strings (mapcar (lambda (p) (string-right-trim "/" (namestring p))) parts)))
+    (if (string= (car strings) "")
+        (format nil "/~{~A~^/~}" (cdr strings))
+        (format nil "~{~A~^/~}" strings))))
+(defun basename* (p) (file-namestring (pathname p)))
+(defun dirname* (p) (let ((dir (directory-namestring (pathname p))))
+                     (if (string= dir "") "." (string-right-trim "/" dir))))
 
 (defun run (cmd)
   (handler-case
@@ -227,7 +234,11 @@
           (if (and hex (fboundp hex)) (funcall hex result)
               (error "IRONCLAD hex formatter is unavailable")))
         (multiple-value-bind (output error-output status)
-            (uiop:run-program (list "sha256sum") :input (format nil "~A" text)
+            (uiop:run-program (list "sha256sum")
+                              ;; A bare STRING is interpreted by uiop as a PATHNAME;
+                              ;; wrap the text in a stream so the digest is computed
+                              ;; from the string contents (the reported fallback bug).
+                              :input (make-string-input-stream (format nil "~A" text))
                               :output :string :error-output :string
                               :ignore-error-status t)
           (declare (ignore error-output))
@@ -236,10 +247,101 @@
               (error "SHA-256 helper requires IRONCLAD or sha256sum"))))))
 
 (defun random-uuid ()
-  (format nil "~8,'0X-~4,'0X-4~3,'0X-~4,'0X-~12,'0X"
-          (random (expt 2 32)) (random (expt 2 16))
-          (random (expt 2 12)) (+ #x8000 (random #x4000))
-          (random (expt 2 48))))
+  ;; RFC 4122 v4 from OS entropy (the bare `(random …)` generator is seeded
+  ;; deterministically per process and is not suitable for identifiers).
+  (let ((bytes (random-bytes 16)))
+    (setf (aref bytes 6) (logior #x40 (logand (aref bytes 6) #x0f)))
+    (setf (aref bytes 8) (logior #x80 (logand (aref bytes 8) #x3f)))
+    (let ((hex (with-output-to-string (out)
+                 (loop for byte across bytes do (format out "~2,'0x" byte)))))
+      (format nil "~A-~A-~A-~A-~A"
+              (subseq hex 0 8) (subseq hex 8 12) (subseq hex 12 16)
+              (subseq hex 16 20) (subseq hex 20 32)))))
 
 (defun state-get (key) (gethash key *agent-state*))
 (defun state-set (key value) (setf (gethash key *agent-state*) value))
+
+;;; ---------------------------------------------------------------------------
+;;; Canonical cross-REPL surface (src/repl/helper-catalog.ts).
+;;; The bare names above stay for existing callers; the dotted `helpers.<pack>.<fn>`
+;;; symbols below give Common Lisp the same namespace shape as Lua/Python/JS:
+;;;   (helpers.fs.read-file "/tmp/x")  (helpers.json.encode value)
+;;;   (helpers.path.join "a" "b")      (helpers.sh.run "ls")        etc.
+;;; ---------------------------------------------------------------------------
+
+(defun file-exists (path) (and (stringp path) (probe-file path) t))
+(defun mkdir-p (path) (ensure-directories-exist path) t)
+
+(defun json-pretty (text)
+  "Pretty-print a JSON string with a two-space indent."
+  (labels ((indent (n) (make-string (* 2 n) :initial-element #\Space))
+           (render (value depth)
+             (cond
+               ((hash-table-p value)
+                (if (zerop (hash-table-count value))
+                    "{}"
+                    (with-output-to-string (out)
+                      (write-string "{" out)
+                      (let ((first t))
+                        (maphash
+                         (lambda (key item)
+                           (unless first (write-string "," out))
+                           (setf first nil)
+                           (write-char #\Newline out)
+                           (write-string (indent (1+ depth)) out)
+                           (write-string (json-encode key) out)
+                           (write-string ": " out)
+                           (write-string (render item (1+ depth)) out))
+                         value))
+                      (write-char #\Newline out)
+                      (write-string (indent depth) out)
+                      (write-string "}" out))))
+               ((and (vectorp value) (not (stringp value)))
+                (if (zerop (length value))
+                    "[]"
+                    (with-output-to-string (out)
+                      (write-string "[" out)
+                      (loop for index from 0 below (length value)
+                            do (unless (zerop index) (write-string "," out))
+                               (write-char #\Newline out)
+                               (write-string (indent (1+ depth)) out)
+                               (write-string (render (aref value index) (1+ depth)) out))
+                      (write-char #\Newline out)
+                      (write-string (indent depth) out)
+                      (write-string "]" out))))
+               (t (json-encode value)))))
+    (render (json-decode text) 0)))
+
+(defun sh-has (bin)
+  "True when the executable `bin` exists on PATH (no subprocess spawn)."
+  (and (stringp bin) (plusp (length bin))
+       (loop for dir in (uiop:getenv-absolute-directories "PATH")
+             for candidate = (merge-pathnames bin dir)
+             thereis (probe-file candidate))))
+
+(defun random-bytes (n)
+  "N bytes from the OS entropy source (/dev/urandom) as an octet vector."
+  (let* ((count (max 1 (min 65536 (if (integerp n) n 16))))
+         (bytes (make-array count :element-type '(unsigned-byte 8))))
+    (with-open-file (stream "/dev/urandom" :direction :input
+                                           :element-type '(unsigned-byte 8)
+                                           :if-does-not-exist :error)
+      (read-sequence bytes stream))
+    bytes))
+
+(defun helpers.fs.read-file (path) (read-file path))
+(defun helpers.fs.write-file (path content) (write-file path content))
+(defun helpers.fs.exists (path) (file-exists path))
+(defun helpers.fs.ls (&optional (dir ".")) (ls dir))
+(defun helpers.fs.mkdir-p (path) (mkdir-p path))
+(defun helpers.json.encode (value) (json-encode value))
+(defun helpers.json.decode (text) (json-decode text))
+(defun helpers.json.pretty (text) (json-pretty text))
+(defun helpers.path.join (&rest parts) (apply #'join-paths parts))
+(defun helpers.path.basename (p) (basename* p))
+(defun helpers.path.dirname (p) (dirname* p))
+(defun helpers.sh.run (cmd) (run cmd))
+(defun helpers.sh.has (bin) (sh-has bin))
+(defun helpers.crypto.sha256 (text) (sha256 text))
+(defun helpers.crypto.random-uuid () (random-uuid))
+(defun helpers.crypto.random-bytes (n) (random-bytes n))

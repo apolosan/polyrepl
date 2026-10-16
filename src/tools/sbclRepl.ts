@@ -44,7 +44,16 @@ import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
 
 const extensionRootPath = resolveExtensionRoot();
-const HELPERS_PATH = path.join(extensionRootPath, "src/sbcl/helpers.lisp");
+/**
+ * RF-HELPER-AVAIL: same dist/src fallback as juliaRepl — `package.json#files`
+ * ships only `dist/`, so a production install must read
+ * `dist/sbcl/helpers.lisp` instead of the (absent) `src/` copy.
+ */
+function resolveHelpersPath(relative: string): string {
+  const source = path.join(extensionRootPath, "src", relative);
+  return fs.existsSync(source) ? source : path.join(extensionRootPath, "dist", relative);
+}
+const HELPERS_PATH = resolveHelpersPath("sbcl/helpers.lisp");
 
 /** RF-LP-68: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
 const lastStateKeys = new Map<string, string[]>();
@@ -82,8 +91,11 @@ function readHelpersCatalog(): string {
     const text = fs.readFileSync(HELPERS_PATH, "utf8");
     // Extract just the defun signatures so the envelope stays compact.
     const lines = text.split(/\r?\n/).filter((l) => /^\s*\(defun\s+/.test(l));
+    // Keep the FULL defun surface: the canonical `helpers.<pack>.<fn>` symbols are
+    // appended after the historical bare names, so a 30-line cap silently hid
+    // `helpers.sh.has`/`helpers.crypto.sha256` from the one-shot [HELPERS] gate.
     cachedHelpersCatalog = lines.length > 0
-      ? lines.map((l) => l.trim()).filter((s) => s.length > 0).slice(0, 30).join("\n")
+      ? lines.map((l) => l.trim()).filter((s) => s.length > 0).slice(0, 120).join("\n")
       : "(no helpers registered)";
   } catch {
     cachedHelpersCatalog = "(helpers catalog unavailable)";

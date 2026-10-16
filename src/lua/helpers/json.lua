@@ -193,12 +193,21 @@ helpers.def("json", "pretty", "Pretty-print a JSON string with 2-space indentati
 }, function(a)
   local v, err = json_decode_impl(a.text)
   if err then return nil, err end
+  -- Array detection: a table is an array iff every pair is consumed by the
+  -- 1..n sequence. The old loop iterated `1..#v` and could never see a nil
+  -- slot, so EVERY object was classified as an array and pretty-printed "[]".
+  local function is_array(v)
+    local i = 1
+    for _ in pairs(v) do
+      if v[i] == nil then return false end
+      i = i + 1
+    end
+    return true
+  end
   local function pp(v, ind)
     local t = type(v)
     if t ~= "table" then return json_value(v, {}) end
-    local is_arr = true
-    for i = 1, #v do if v[i] == nil then is_arr = false break end end
-    if is_arr then
+    if is_array(v) then
       if #v == 0 then return "[]" end
       local parts = {}
       for i = 1, #v do parts[i] = pp(v[i], ind + 1) end

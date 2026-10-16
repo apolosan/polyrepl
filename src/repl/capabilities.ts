@@ -10,9 +10,9 @@ export const CAPS_INDEX_MAX_BYTES = 420;
 
 /** Fleet snapshot used when the live registry is not available yet (kept in sync by tests). */
 export const KNOWN_PACKS: string[] = [
-  "ast_engine", "data", "dates", "df", "duck", "feeds", "fs", "json", "lcg", "learn", "libhub", "llm",
-  "log", "mcp", "path", "pdf", "pi", "psutil", "resource_limit", "retry", "schedule", "sh", "shell",
-  "state", "stats", "text", "time", "traceback_format", "validate", "webextract",
+  "ast_engine", "crypto", "data", "dates", "df", "duck", "feeds", "fs", "json", "jev", "lcg", "learn", "libhub",
+  "libs", "llm", "log", "mcp", "minify", "path", "pdf", "pi", "psutil", "resource_limit", "retry", "schedule",
+  "sh", "shell", "skills", "state", "stats", "text", "time", "traceback_format", "validate", "webextract",
 ];
 
 /** Task → capability mapping (H9/H14): the wording agents actually use, not the pack names. */

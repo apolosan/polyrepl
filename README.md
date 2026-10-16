@@ -101,6 +101,14 @@ All six runtimes exchange JSON-shaped values through the raw UTF-8 map `.agent/s
 
 Invariants: disjoint keys are always preserved; a key dropped locally (`unset` in the shell) is removed from the canonical map by the shell bridge (other writers keep merge-only semantics); the [DUMP] section reports the canonical merge (`shared=<path> keys=N` or `shared=ERROR <reason>`) and merge failures are journaled (`shell_shared_state_merge_failed`).
 
+## Cross-REPL helper parity
+
+All six runtimes expose the same canonical helper catalog (`src/repl/helper-catalog.ts`, RF-HELPER-PARITY-01..08): `fs.read_file`, `fs.write_file`, `fs.ls`, `json.encode`, `json.decode`, `json.pretty`, `path.join`, `path.basename`, `path.dirname`, `sh.run`, `sh.has`, `crypto.sha256` and `crypto.random_uuid`. Lua/Python/JS use the `helpers.<pack>.<fn>` namespace; Julia aliases `PolyreplHelpers` as `helpers` in `Main`; SBCL defines dotted symbols plus the historical bare names; the shell bundle mirrors the Lua pack set (`fs`, `json`, `path`, `sh`, `state`, `time`, `sys`, `proc`, `bench`, `crypto`).
+
+The native symbol per backend and the per-helper guarantees are recorded in **`docs/HELPERS_PARITY.md`**; `tests/unit/repl/helper-parity.test.ts` fails by name when any backend is missing a catalogued helper. Python packs whose optional third-party dependency is absent stay registered and degrade with a clear `RuntimeError` (`RF-HELPER-AVAIL`) instead of vanishing from `helpers.*`.
+
+Every backend also exposes runtime discovery: `helpers.catalog` / `helpers.list [pack]` / `helpers.search <keyword>` / `helpers.help <name>` (Lua, Python, JS and Julia return values; SBCL and the POSIX shell print text). In SHREPL the discovery functions introspect the loaded `*.sh` packs at runtime — no host round trip.
+
 ## The `/polyrepl` meta-command
 
 | Subcommand | Effect |

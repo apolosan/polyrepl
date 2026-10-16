@@ -92,7 +92,13 @@ function readHelpersCatalog(): string {
         }
       }
     }
-    cachedHelpersCatalog = lines.length > 0 ? lines.slice(0, 40).join("\n") : "(no shell helpers registered)";
+    // The shell bundle exposes ~58 helpers; a 40-line cap silently hid the
+    // state/sys/time packs from the one-shot [HELPERS] gate.
+    const base = lines.length > 0 ? lines.slice(0, 120).join("\n") : "(no shell helpers registered)";
+    // RF-SH-006: teach the one-shot discovery hint for the runtime surface.
+    cachedHelpersCatalog =
+      base +
+      "\n# runtime discovery: helpers.catalog | helpers.list [pack] | helpers.search <kw> | helpers.help <name>";
   } catch {
     cachedHelpersCatalog = "(shell helpers catalog unavailable)";
   }

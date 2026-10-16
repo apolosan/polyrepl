@@ -65,7 +65,11 @@
     function (a) {
       const rawLimit = helpers.unwrap(a.limit, "limit");
       const listed = helpers.proc.list({ limit: typeof rawLimit === "number" ? rawLimit : 200 });
-      if (!Array.isArray(listed)) return listed;
+      // proc.list returns a raw array on success but a `[null, error]` tuple when the
+      // process table is unreadable (e.g. `ps` is not installed). Do not let the
+      // tuple fall through to `.map` — that turned a clean error into a TypeError.
+      if (Array.isArray(listed) && listed.length === 2 && listed[0] === null) return listed;
+      if (!Array.isArray(listed)) return [null, "psutil.list_processes: unexpected process table: " + String(listed)];
       return listed.map(function (entry) {
         const out = { pid: entry.pid, command: entry.command };
         try {

@@ -16,6 +16,14 @@ end
 local function assign_pos(spec, pos)
   local out = {}
   local params = spec.params or {}
+  -- Single table/array-typed param + multiple positional args: spread them as
+  -- the parameter value, mirroring the JS dispatcher. Fixes `path.join("a","b")`
+  -- (the canonical catalog signature) which previously assigned only the first
+  -- string and failed the "must be table" validation.
+  if #params == 1 and #pos > 1 and (params[1].type == "table" or params[1].type == "array") then
+    out[params[1].name] = pos
+    return out
+  end
   local idx = 1
   local pnames = {}
   for _, pp in ipairs(params) do pnames[pp.name] = true end

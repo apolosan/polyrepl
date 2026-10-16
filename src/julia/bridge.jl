@@ -15,6 +15,11 @@ const __POLYREPL_DROPPED = Ref(false)
 const helpers_path = joinpath(@__DIR__, "helpers.jl")
 if isfile(helpers_path)
     include(helpers_path)
+    # Canonical namespace parity: `helpers.fs.read_file(...)`, `helpers.json.encode(...)`,
+    # `helpers.path.join(...)`, `helpers.sh.run(...)` and `helpers.crypto.sha256(...)`
+    # resolve in the Julia REPL exactly like in Lua/Python/JavaScript. The full
+    # `PolyreplHelpers.<fn>` surface stays available for existing callers.
+    @eval Main const helpers = Main.PolyreplHelpers
 end
 
 function __polyrepl_snapshot_path()::String
