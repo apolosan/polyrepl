@@ -77,6 +77,12 @@ const FENCE_LUA = "\x60\x60\x60lua";
 const FENCE_PYTHON = "\x60\x60\x60python";
 const FENCE_JS = "\x60\x60\x60javascript";
 const FENCE_BASH = "\x60\x60\x60bash";
+// RF-JR-91 / RF-LP-91: julia/lisp REPLs fence the [INPUT] source so Markdown
+// renderers apply the correct syntax highlight. Previously only lua/python/js/
+// bash were known — julia/lisp fell through to ```text and the input body
+// rendered as plain monospace (no language tag, no per-language colour).
+const FENCE_JULIA = "\x60\x60\x60julia";
+const FENCE_LISP = "\x60\x60\x60lisp";
 const FENCE_TEXT = "\x60\x60\x60text";
 const FENCE_CLOSE = "\x60\x60\x60";
 
@@ -279,6 +285,10 @@ function renderSection(section: EnvelopeSection): string {
       ? FENCE_JS
       : section.lang === "bash"
       ? FENCE_BASH
+      : section.lang === "julia"
+      ? FENCE_JULIA
+      : section.lang === "lisp"
+      ? FENCE_LISP
       : FENCE_TEXT;
   return `${header}\n${fence}\n${section.body}\n${FENCE_CLOSE}`;
 }

@@ -57,6 +57,12 @@ function __polyrepl_read_shared_state(path::String)::Dict{String,Any}
     try
         root = JSON.parsefile(path)
         root isa AbstractDict || return Dict{String,Any}()
+        # RF-XLANG-04: accept BOTH the canonical envelope
+        # (version/backend/created_at/data) AND the raw `{key:value}` map that
+        # shellrepl/luarepl/pyrepl/jsrepl write. Previously a Julia writer
+        # emitting the wrapper would silently overwrite the raw map and any
+        # raw-emitting REPL would then read its own data as the wrapper
+        # `data` field, dropping the rest.
         wrapped = haskey(root, "version") && haskey(root, "backend") &&
                   haskey(root, "created_at") && haskey(root, "data")
         data = wrapped ? get(root, "data", nothing) : root
@@ -111,8 +117,9 @@ function __polyrepl_save_state!()
 
     temporary = path * "." * string(getpid()) * "." * string(uuid4()) * ".tmp"
     try
-        # Shared state is a plain JSON object; this is the format read by Lua, JS and Python.
-        # Merge against the latest on-disk map so disjoint updates from another REPL survive.
+        # RF-XLANG-04: shared state must contain the UNION of all backends.
+        # We merge the latest on-disk map (whatever shape it is in) with the
+        # Julia-local state so disjoint updates from another REPL survive.
         merged = __polyrepl_read_shared_state(path)
         local_state = __polyrepl_clean_json(AGENT_STATE)
         local_state isa AbstractDict || (local_state = Dict{String,Any}())

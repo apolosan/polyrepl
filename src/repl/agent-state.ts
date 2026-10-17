@@ -102,6 +102,67 @@ export async function readCanonical(target: string): Promise<AgentStateDocument>
   return parsed as unknown as AgentStateDocument;
 }
 
+/**
+ * RF-XLANG-04: cross-format shared-state reader. The canonical exchange file
+ * `.agent/snapshots/agent_state.json` may be either a raw `{key:value}` map
+ * (what shell, lua, python, js backends emit) or a wrapped document
+ * (`{version, backend, created_at, data: {key:value}}` — what julia/sbcl emit
+ * after the cross-REPL merge). Returns a unified `AgentStateDocument` whose
+ * `data` field is the merged key map regardless of source format.
+ *
+ * Missing file → empty document (matches the long-standing bridge behavior
+ * where the first turn after a cold start initializes the state).
+ * Corrupt file → returns an empty document (fail-safe; raw readers across
+ * the other backends already swallow JSON.parse errors and fall through).
+ *
+ * NOTE: this helper does NOT enforce schema integrity (version/backend checks
+ * are skipped) because the raw-shape path is a legitimate on-disk format. If
+ * the strict schema check is required, callers should use `readCanonical`
+ * directly on a known-canonical file.
+ */
+export async function readShared(target: string): Promise<AgentStateDocument> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(target, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      return { version: AGENT_STATE_VERSION, backend: "shell", created_at: new Date(0).toISOString(), data: {} };
+    }
+    throw err;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Fail-safe: corrupt JSON must not break the turn. The shell/lua/python/js
+    // backends all skip-and-continue on parse errors; we mirror that here so
+    // Julia and SBCL bridges stay compatible with the same wire format.
+    return { version: AGENT_STATE_VERSION, backend: "shell", created_at: new Date(0).toISOString(), data: {} };
+  }
+  if (!isObject(parsed)) {
+    return { version: AGENT_STATE_VERSION, backend: "shell", created_at: new Date(0).toISOString(), data: {} };
+  }
+  // Wrapper detection: all four canonical fields present and well-typed.
+  const looksWrapped =
+    parsed.version === AGENT_STATE_VERSION &&
+    typeof parsed.backend === "string" &&
+    typeof parsed.created_at === "string" &&
+    isObject(parsed.data);
+  if (looksWrapped) {
+    return parsed as unknown as AgentStateDocument;
+  }
+  // Raw shape: top-level is the data map. Tag the document with a neutral
+  // backend so the consumer can tell it was inherited (a Julia/SBCL writer
+  // re-emitting this file will overwrite the backend tag with its own).
+  return {
+    version: AGENT_STATE_VERSION,
+    backend: "shell",
+    created_at: new Date(0).toISOString(),
+    data: parsed as Record<string, unknown>,
+  };
+}
+
 /** RF-AGENT-STATE-04: detect legacy Lua-style `AGENT_STATE={...}` dumps. */
 export function isLegacyFormat(raw: string): boolean {
   if (typeof raw !== "string" || raw.length === 0) return false;
