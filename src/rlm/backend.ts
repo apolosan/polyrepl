@@ -49,6 +49,59 @@ export interface LLMBackend {
   complete(prompt: string, opts?: CompleteOptions): Promise<string>;
 }
 
+// ---------------------------------------------------------------------------
+// RF-NMCP-008 / RNF-NMCP-006: bounded tool loop for EVERY sub-LLM call.
+//
+// The MCP layer injects hooks here (the single choke point through which all
+// generators run: reflection, context, situation, subtasks, learner, RLM
+// workers, compaction). When `tools()` returns an empty list the legacy
+// no-tools call shape is preserved byte-for-byte (audit P-09 spirit).
+// ---------------------------------------------------------------------------
+
+export interface SubLlmToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface ToolLoopHooks {
+  /** Tools declared to the model for this call (empty = no tool support). */
+  tools(): Promise<SubLlmToolSpec[]>;
+  /** Execute one tool call; the returned text becomes the tool result. */
+  execute(name: string, args: Record<string, unknown>): Promise<string>;
+  /** Hard cap of tool rounds per sub-LLM call (default 3). */
+  maxRounds?: number;
+  /** Observability hook (journal / tests). */
+  onRound?: (info: { round: number; tool: string; ok: boolean }) => void;
+}
+
+const DEFAULT_MAX_TOOL_ROUNDS = 3;
+
+export interface SubLlmToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** Extract ToolCall blocks from an AssistantMessage (RF-220-aware). */
+export function extractToolCalls(message: AssistantMessage): SubLlmToolCall[] {
+  const out: SubLlmToolCall[] = [];
+  const content = Array.isArray(message?.content) ? message.content : [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const candidate = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
+    if (candidate.type !== "toolCall") continue;
+    if (typeof candidate.id !== "string" || typeof candidate.name !== "string") continue;
+    const args = candidate.arguments;
+    out.push({
+      id: candidate.id,
+      name: candidate.name,
+      arguments: args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {},
+    });
+  }
+  return out;
+}
+
 /**
  * RF-220: marker prepended to text extracted from non-text content
  * (ThinkingContent, ToolCall, unknown blocks). Lets downstream parsers
@@ -546,22 +599,58 @@ export function createHostRegistryBackend(
   registry: HostRegistryLike,
   model: Model<string>,
   sessionId?: string,
+  toolLoop?: ToolLoopHooks,
 ): LLMBackend {
   return {
     async complete(prompt: string, opts?: CompleteOptions): Promise<string> {
+      const options = buildProviderOptions(opts?.signal, sessionId, resolveProviderSessionHeaders(model, sessionId));
+      const messages: Context["messages"] = [{ role: "user", content: prompt, timestamp: Date.now() }];
+      const specs = toolLoop ? await toolLoop.tools().catch(() => []) : [];
       const context: Context = {
         ...(opts?.system !== undefined ? { systemPrompt: opts.system } : {}),
-        messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
+        messages,
+        ...(specs.length > 0
+          ? {
+              tools: specs.map((spec) => ({
+                name: spec.name,
+                description: spec.description,
+                parameters: spec.parameters as never,
+              })),
+            }
+          : {}),
       };
-      const options = buildProviderOptions(opts?.signal, sessionId, resolveProviderSessionHeaders(model, sessionId));
-      // Erros do registry NÃO são engolidos: propagam para caller/budget/journal.
-      return extractAssistantText(
-        await registry.complete(model, context, options),
-        {
-          fallbackToThinking: opts?.fallbackToThinking,
-          fallbackToAnyContent: opts?.fallbackToAnyContent,
-        },
-      );
+      const maxRounds = toolLoop?.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
+      let last: AssistantMessage | null = null;
+      for (let round = 0; ; round += 1) {
+        // Erros do registry NÃO são engolidos: propagam para caller/budget/journal.
+        last = await registry.complete(model, context, options);
+        const calls = toolLoop && round < maxRounds ? extractToolCalls(last) : [];
+        if (calls.length === 0) break;
+        messages.push(last);
+        for (const call of calls) {
+          let text: string;
+          let ok = true;
+          try {
+            text = await toolLoop!.execute(call.name, call.arguments);
+          } catch (err) {
+            ok = false;
+            text = `ERROR: ${err instanceof Error ? err.message : String(err)}`;
+          }
+          toolLoop!.onRound?.({ round: round + 1, tool: call.name, ok });
+          messages.push({
+            role: "toolResult",
+            toolCallId: call.id,
+            toolName: call.name,
+            isError: !ok,
+            timestamp: Date.now(),
+            content: [{ type: "text", text }],
+          });
+        }
+      }
+      return extractAssistantText(last!, {
+        fallbackToThinking: opts?.fallbackToThinking,
+        fallbackToAnyContent: opts?.fallbackToAnyContent,
+      });
     },
   };
 }

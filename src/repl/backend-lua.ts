@@ -58,6 +58,53 @@ rlm_query = function(query, ctx, _opts)
 end
 `;
 
+const LUA_MCP_NAMESPACE = `-- RF-NMCP-005: native MCP surface (no helper pack). Every call yields on the
+-- host-call channel; the TS side owns configuration, lifecycle and policy.
+__polyrepl_native_mcp = {}
+__polyrepl_native_mcp._json = function()
+  local j = rawget(_G, "json")
+  if type(j) ~= "table" or type(j.encode) ~= "function" or type(j.decode) ~= "function" then return nil end
+  return j
+end
+__polyrepl_native_mcp._host = function(op, payload)
+  if os.getenv("POLYREPL_MCP") == "0" then return nil, "mcp: native MCP is disabled (POLYREPL_MCP=0)" end
+  if not coroutine.isyieldable() then return nil, "mcp: host-call channel is inactive in this turn" end
+  local raw = coroutine.yield({ kind = "mcp_" .. op, prompt = payload or "" })
+  local j = __polyrepl_native_mcp._json()
+  if not j then return nil, "mcp: json helper unavailable" end
+  local decoded, err = j.decode(raw)
+  if decoded == nil then return nil, err or "mcp: invalid JSON response" end
+  return decoded, nil
+end
+__polyrepl_native_mcp._servers = function()
+  local r, e = __polyrepl_native_mcp._host("servers", "")
+  if not r then return nil, e end
+  return r.servers, nil
+end
+__polyrepl_native_mcp._tools = function(server)
+  local j = __polyrepl_native_mcp._json(); if not j then return nil, "mcp: json helper unavailable" end
+  local r, e = __polyrepl_native_mcp._host("tools", j.encode({ server = server }))
+  if not r then return nil, e end
+  if r.error then return nil, r.error end
+  return r.tools, nil
+end
+__polyrepl_native_mcp._call = function(server, tool, args)
+  local j = __polyrepl_native_mcp._json(); if not j then return nil, "mcp: json helper unavailable" end
+  local payload = { server = server, tool = tool }
+  if type(args) == "table" and next(args) ~= nil then payload.args = args end
+  local r, e = __polyrepl_native_mcp._host("call", j.encode(payload))
+  if not r then return nil, e end
+  if r.ok == false then return nil, r.error end
+  return r, nil
+end
+-- Public aliases: the helper pack replaces servers/tools/call with delegating
+-- wrappers that call the PRIVATE implementations above (no recursion).
+__polyrepl_native_mcp.servers = __polyrepl_native_mcp._servers
+__polyrepl_native_mcp.tools = __polyrepl_native_mcp._tools
+__polyrepl_native_mcp.call = __polyrepl_native_mcp._call
+mcp = __polyrepl_native_mcp
+`;
+
 function luaQ(str: string): string {
   return '"' + str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"';
 }
@@ -85,10 +132,15 @@ export class LuaBackend implements InterpreterBackend {
   }
 
   buildGlobalsChunk(opts: GlobalsInput): string {
+    // RF-NMCP-005: the native MCP namespace is a PER-SESSION runtime global (the
+    // historical preamble stays byte-identical — RF-78). The helper pack
+    // delegates to these private implementations when the host-call channel is
+    // live; bare sessions keep the bridge implementation.
     return (
       `LUAREPL_PROJECT_ROOT = ${luaQ(opts.projectRoot)}\n` +
-      `LUAREPL_MCP_BRIDGE = ${luaQ(JSON.stringify(opts.execPath) + " " + JSON.stringify(opts.bridgePath))}` +
-      `LUAREPL_HELPERS_DIR = ${luaQ(opts.helpersDir)}`
+      `LUAREPL_HELPERS_DIR = ${luaQ(opts.helpersDir)}` +
+      "\n" +
+      LUA_MCP_NAMESPACE
     );
   }
 

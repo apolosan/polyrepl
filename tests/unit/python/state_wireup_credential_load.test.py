@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SRC_PYTHON = ROOT / "src" / "python"
 HELPERS_DIR = SRC_PYTHON / "helpers"
-CANONICAL_PACKS = ["data", "dates", "fs", "json", "lcg", "llm", "mcp", "path", "pi",
+CANONICAL_PACKS = ["data", "dates", "fs", "json", "lcg", "llm", "path", "pi",
                    "sh", "state", "stats", "text", "time", "validate"]
 KEY = "TYPESAFE_API_KEY"
 

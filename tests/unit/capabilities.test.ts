@@ -15,7 +15,7 @@ import {
 
 // The real fleet observed in the live kernel (helpers.catalog() section headers).
 const REAL_PACKS = [
-  "ast_engine", "data", "dates", "df", "duck", "feeds", "fs", "json", "lcg", "llm", "log", "mcp",
+  "ast_engine", "data", "dates", "df", "duck", "feeds", "fs", "json", "lcg", "llm", "log",
   "path", "pdf", "pi", "psutil", "resource_limit", "retry", "schedule", "sh", "shell", "state",
   "stats", "text", "time", "traceback_format", "validate", "webextract",
 ];
@@ -64,7 +64,7 @@ describe("resolveHelpersPayload (RF-501)", () => {
 });
 
 describe("suggestHelperForError (RF-506)", () => {
-  const REG = ["fs.read_file", "fs.write_file", "sh.run", "state.set", "mcp.call"];
+  const REG = ["fs.read_file", "fs.write_file", "sh.run", "state.set"];
   const realPackError =
     "AttributeError: helpers has no pack 'ls' \u2014 available: ast_engine, data, dates, df, duck, fs, sh, state";
 

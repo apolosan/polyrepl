@@ -4,6 +4,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { openSync, closeSync, fsyncSync, writeSync, writeFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, mkdirSync, rmdirSync, chmodSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // ---------- Audit P-02: env strip (RF-SH-029) ----------
 export const SAFE_ENV_KEYS = ["PATH", "HOME", "LANG", "TERM", "EDITOR", "PWD", "SHLVL", "_"];
@@ -67,9 +68,14 @@ export function shellUnsafeConfirmed(env) {
 
 // ---------- RF-SH-026: shell failure classification (JEV DEGRADED signal) ----------
 const SHELL_FAILURE_PATTERNS = [
-  { re: /(?:^|\n)[^\n]*?([^\s:]+): command not found\b/m, label: "command not found" },
-  { re: /(?:^|\n)[^\n]*?: (No such file or directory|Permission denied)\b/m, label: "filesystem/path failure" },
-  { re: /(?:^|\n)[^\n]*syntax error near unexpected token/m, label: "syntax error" },
+  // RF-SH-026: command not found — bash prints this in the active locale (en-US:
+  // "command not found", pt-BR: "comando não encontrado") so we accept either.
+  { re: /(?:^|\n)[^\n]*?([^\s:]+): (?:command not found|comando n[ãa]o encontrado)\b/m, label: "command not found" },
+  // filesystem/path failure: en-US "No such file or directory" / "Permission denied";
+  // pt-BR "Arquivo ou diretório não encontrado" / "Permissão negada".
+  { re: /(?:^|\n)[^\n]*?: (?:No such file or directory|Permission denied|Arquivo ou diretório n[ãa]o encontrado|Permiss[ãa]o negada)\b/m, label: "filesystem/path failure" },
+  // syntax error: en-US "syntax error near unexpected token"; pt-BR "erro de sintaxe próximo".
+  { re: /(?:^|\n)[^\n]*(?:syntax error near unexpected token|erro de sintaxe pr[óo]ximo)/m, label: "syntax error" },
 ];
 
 /**
@@ -471,8 +477,9 @@ export function buildStateDumpScript(pathExpr) {
     "{ declare -p AGENT_STATE 2>/dev/null || true;" +
     " shopt -p 2>/dev/null || true;" +
     " set +o 2>/dev/null || true;" +
-    " declare -f 2>/dev/null || true;" +
+    " printf 'cd %q 2>/dev/null || true\\n' \"$PWD\"; " +
     " alias -p 2>/dev/null || true;" +
+    " declare -f 2>/dev/null || true;" +
     " printf 'cd %q 2>/dev/null || true\\n' \"$PWD\"; }" +
     " > \"" + pathExpr + ".tmp\" 2>/dev/null" +
     " && mv -f \"" + pathExpr + ".tmp\" \"" + pathExpr + "\" 2>/dev/null || true";
@@ -520,15 +527,18 @@ export function spawnShellSync(code, opts) {
   // Defense in depth: even when caller passes additional secrets via opts,
   // buildSanitizedEnv strips anything matching SECRET_REGEX (audit P-02).
   const statePath = opts.statePath || (opts.stateDir ? join(opts.stateDir, ".agent_state.sh") : null);
+  // BASH_ENV sources statePath in non-interactive bash; this avoids both
+  // .bash_profile and .bashrc (so SDKMAN/conda init doesn't add 1+s) while
+  // still restoring AGENT_STATE/shopt/aliases/cwd across turns.
   const env = buildSanitizedEnv({
     ...baseEnv,
     ...((opts && opts.env) || {}),
     ...((opts && opts.extraEnv) || {}),
     ...((opts && opts.secrets) || {}),
   });
-  const args = ["--noprofile"];
-  if (statePath && existsSync(statePath)) args.push("--rcfile", statePath);
-  args.push("-i", "-c", buildOneShotScript(code, statePath));
+  if (statePath && existsSync(statePath)) env.BASH_ENV = statePath;
+  const args = ["--noprofile", "--norc"];
+  args.push("-c", buildOneShotScript(code, statePath));
   const r = spawnSync("bash", args, {
     env,
     encoding: "utf8",
@@ -639,8 +649,18 @@ export class ShellSession {
       this._onClosed(child);
     });
     this._writePidFile();
+    // RF-NMCP-017: native MCP surface for bash — functions over the one-shot CLI
+    // (same JSON protocol as the host-call channel). dist/mcp/cli.js in the
+    // published layout; src/mcp/cli.ts when running from source (tests/dev).
+    const mcpCli = [new URL("../mcp/cli.js", import.meta.url), new URL("../mcp/cli.ts", import.meta.url)]
+      .map((u) => fileURLToPath(u))
+      .find((p) => existsSync(p)) ?? fileURLToPath(new URL("../mcp/cli.js", import.meta.url));
     const pre = [
       "set +H 2>/dev/null || true",
+      "POLYREPL_MCP_CLI=" + JSON.stringify(mcpCli),
+      "mcp_servers() { bun \"$POLYREPL_MCP_CLI\" servers 2>/dev/null; }",
+      "mcp_tools() { bun \"$POLYREPL_MCP_CLI\" tools \"$1\" 2>/dev/null; }",
+      "mcp_call() { local __polyrepl_args=\"${3}\"; [ -z \"$__polyrepl_args\" ] && __polyrepl_args='{}'; bun \"$POLYREPL_MCP_CLI\" call \"$1\" \"$2\" \"$__polyrepl_args\" 2>/dev/null; }",
       "shopt -s expand_aliases 2>/dev/null || true",
       "declare -A AGENT_STATE 2>/dev/null || true",
       "__polyrepl_persist() { local __p=\"$1\"; " + buildStateDumpScript("$__p") + "; }",

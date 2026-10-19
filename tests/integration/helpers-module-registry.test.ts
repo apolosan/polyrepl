@@ -36,7 +36,7 @@ describe("helper module registry (RF-47)", () => {
 
   it("RF-47: every category pack is require-able and identical to its global", async () => {
     const r = await run(
-      `local names = {'fs','sh','json','text','web','mcp','state','time','path','vcs','proc'}\n` +
+      `local names = {'fs','sh','json','text','web','state','time','path','vcs','proc'}\n` +
       `local out = {}\n` +
       `for _, n in ipairs(names) do\n` +
       `  local ok, mod = pcall(require, n)\n` +
@@ -44,7 +44,7 @@ describe("helper module registry (RF-47)", () => {
       `end\n` +
       `return table.concat(out, ',')`,
     );
-    expect(r.ok && r.returns).toEqual(["true,true,true,true,true,true,true,true,true,true,true"]);
+    expect(r.ok && r.returns).toEqual(["true,true,true,true,true,true,true,true,true,true"]);
   });
 
   it("RF-47: repeated require returns the cached instance (no duplicate state)", async () => {

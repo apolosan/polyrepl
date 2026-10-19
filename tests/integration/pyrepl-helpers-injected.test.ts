@@ -2,7 +2,7 @@
  * tests/integration/pyrepl-helpers-injected.test.ts
  *
  * RF-211 (helpers-injected): after the Python kernel boots, the helper packs
- * (fs, state, sh, json, text, mcp, path, time) MUST be available as DIRECT
+ * (fs, state, sh, json, text, path, time) MUST be available as DIRECT
  * GLOBALS in the user namespace — matching the Lua side's UX (where fs,
  * state, ... are top-level globals injected by helpers.lua).
  *
@@ -15,7 +15,7 @@
  *
  * Contract:
  *   - After kernel boot (session.start()), the first execute_request cell
- *     can reference `fs`, `state`, `sh`, `json`, `text`, `mcp`, `path`,
+ *     can reference `fs`, `state`, `sh`, `json`, `text`, `path`,
  *     `time` as bare names without import.
  *   - `fs.read_file(...)`, `state.set/get(...)`, `sh.run(...)` all work as
  *     direct globals.
@@ -56,13 +56,13 @@ describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", ()
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("RF-211.1: helper packs (fs, state, sh, json, text, mcp, path, time) are direct globals after boot", async () => {
+  it("RF-211.1: helper packs (fs, state, sh, json, text, path, time) are direct globals after boot", async () => {
     // First user cell: NO explicit imports. The names must resolve to the
     // injected modules (which expose .read_file, .set, .run, etc.).
     const r = await session!.execute(
       [
         "report = {}",
-        "for n in ['fs', 'state', 'sh', 'json', 'text', 'mcp', 'path', 'time']:",
+        "for n in ['fs', 'state', 'sh', 'json', 'text', 'path', 'time']:",
         "    report[n] = type(globals().get(n)).__name__",
         "print('RF211_TYPES:' + str(report))",
       ].join("\n"),
@@ -73,7 +73,7 @@ describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", ()
     expect(m, "no RF211_TYPES marker in output: " + r.output).toBeTruthy();
     const types = JSON.parse(m![1]!.replace(/'/g, '"'));
     // Each helper pack is a module — its __name__ is the module name, not "NoneType".
-    for (const n of ["fs", "state", "sh", "json", "text", "mcp", "path", "time"]) {
+    for (const n of ["fs", "state", "sh", "json", "text", "path", "time"]) {
       expect(types[n]!, `helper ${n} should be a module`).toBe("module");
     }
   });

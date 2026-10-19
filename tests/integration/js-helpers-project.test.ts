@@ -63,28 +63,6 @@ describe("RF-JSH-13: learn, skills and libs packs", () => {
     expect(err).toBeNull();
   });
 
-  it("RF-JSH-13.4: skills.list/describe expose the visible bundle", async () => {
-    const r = await turn("const l = helpers.skills.list(); const d = helpers.skills.describe(l[0].id); JSON.stringify([l.length > 0, typeof l[0].id, Array.isArray(d.files), typeof d.meta])");
-    expect(r.kind).toBe("OK");
-    const [hasSkills, idKind, filesIsArr, metaKind] = r.value as [boolean, string, boolean, string];
-    expect(hasSkills).toBe(true);
-    expect(idKind).toBe("string");
-    expect(filesIsArr).toBe(true);
-    expect(metaKind).toBe("object");
-  });
-
-  it("RF-JSH-13.5: skills.export then skills.import round-trips the bundle", async () => {
-    const code = "const dir = helpers.sys.tmpdir() + String.fromCharCode(47) + \"jsrepl-skills-\" + Date.now(); const out = helpers.skills.export({ path: dir }); const back = helpers.skills.import({ path: dir }); JSON.stringify([out[0], out[1], typeof back[0], back[1], back[0].skills > 0])";
-    const r = await turn(code);
-    expect(r.kind).toBe("OK");
-    const [exported, exportErr, backKind, importErr, count] = r.value as [string, null, string, null, boolean];
-    expect(typeof exported).toBe("string");
-    expect(exportErr).toBeNull();
-    expect(backKind).toBe("object");
-    expect(importErr).toBeNull();
-    expect(count).toBe(true);
-  });
-
   it("RF-JSH-13.6: libs.catalog lists the library report and libs.route scores a task", async () => {
     const r = await turn("const c = helpers.libs.catalog({ max_chars: 200 }); const route = helpers.libs.route({ task: \"dataframe tabular analysis\", limit: 3 }); JSON.stringify([c.count > 0, route.length > 0, typeof route[0].title, route[0].score > 0])");
     expect(r.kind).toBe("OK");
@@ -92,16 +70,4 @@ describe("RF-JSH-13: learn, skills and libs packs", () => {
   });
 });
 
-describe("RF-JSH-14: mcp pack", () => {
-  it("RF-JSH-14.1: mcp.config/servers describe the configured MCP surface", async () => {
-    const r = await turn("const c = helpers.mcp.config(); const s = helpers.mcp.servers(); JSON.stringify([Array.isArray(s), typeof c.count, c.count === s.length])");
-    expect(r.kind).toBe("OK");
-    expect(r.value).toEqual([true, "number", true]);
-  });
-
-  it("RF-JSH-14.2: mcp.call on an unknown server returns a tuple instead of throwing", async () => {
-    const r = await turn("const out = await helpers.mcp.call({ server: \"definitely-absent-server\", tool: String.fromCharCode(120) }); JSON.stringify([out[0], typeof out[1], /unknown server/.test(String(out[1]))])");
-    expect(r.kind).toBe("OK");
-    expect(r.value).toEqual([null, "string", true]);
-  });
-});
+// RF-JSH-14 (mcp pack) removed: MCP is native-only since ADR-0024.

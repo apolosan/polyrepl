@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 export interface JournalEvent {
-  event: "turn";
+  /** Canonical turn event; the log also carries learner/MCP/telemetry events. */
+  event: string;
   status: "ok" | "err" | "timeout";
   durationMs: number;
   scriptBytes: number;

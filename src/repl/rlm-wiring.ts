@@ -14,6 +14,7 @@
 import { createHostRegistryBackend } from "../rlm/backend.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { appendEvent } from "./journal.js";
+import { buildSubLlmToolHooks } from "../mcp/runtime.js";
 
 /** Minimal ctx shape the helper reads. Loosely typed to keep the seam stable. */
 export interface RlmCtx {
@@ -69,6 +70,9 @@ export function buildSessionRlm(
       ctx.modelRegistry as Parameters<typeof createHostRegistryBackend>[0],
       ctx.model as Parameters<typeof createHostRegistryBackend>[1],
       readSessionId(ctx),
+      // RF-NMCP-008: every sub-LLM call gets the native MCP tool loop (or the
+      // legacy no-tools shape when the layer is disabled).
+      buildSubLlmToolHooks(projectRoot),
     ),
     budget: {},
     onEvent: (e) =>

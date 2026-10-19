@@ -1,6 +1,6 @@
 -- helpers.lua — loader for the segmented helper library (RF-33..RF-43)
 -- Category files live in helpers/ beside this file (src/lua/helpers, dist/lua/helpers).
--- Pure Lua stdlib; load order: framework -> sh -> fs -> json -> text -> web -> mcp ->
+-- Pure Lua stdlib; load order: framework -> sh -> fs -> json -> text -> web ->
 -- state -> time -> path -> vcs -> proc (dependencies first).
 
 local function dir_of()
@@ -13,7 +13,7 @@ local function dir_of()
 end
 
 local dir = dir_of()
-local order = { "framework", "sh", "fs", "json", "text", "web", "mcp", "state", "time", "path", "vcs", "proc", "crypto", "random", "math", "rlm_pack", "sys", "bench", "assertion" }
+local order = { "framework", "sh", "fs", "json", "text", "web", "state", "time", "path", "vcs", "proc", "crypto", "random", "math", "rlm_pack", "sys", "bench", "assertion" }
 for _, name in ipairs(order) do
   local f = io.open(dir .. name .. ".lua", "r")
   assert(f, "helpers: cannot open " .. dir .. name .. ".lua")

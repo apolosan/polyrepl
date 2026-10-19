@@ -28,6 +28,8 @@ export interface EnvelopeInput {
   output: string;
   /** RF-66: optional one-shot helper catalog text rendered between [ENV] and [STATE]. */
   helpers?: string;
+  /** RF-NMCP-010: optional one-shot [MCP] body (native MCP servers/call convention). */
+  mcp?: string;
   /** Optional execution reflection (P4E-style [REFLECTION] section). */
   reflection?: string;
   /** RF-74: rolling session context — context_general only, plain user-facing language. */
@@ -54,7 +56,7 @@ export interface EnvelopeInput {
 }
 export interface EnvelopeSection {
   /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "HELPERS" | "SITUATION" | "SUBTASKS" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
+  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "SUBTASKS" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
@@ -99,7 +101,7 @@ const FENCE_CLOSE = "\x60\x60\x60";
  * works regardless of which UI locale the envelope was rendered under.
  */
 export const ENVELOPE_CANONICAL_LABELS = [
-  "ENV", "HELPERS", "SUBTASKS", "LEARNING", "STATE", "INPUT", "OUTPUT",
+  "ENV", "MCP", "HELPERS", "SUBTASKS", "LEARNING", "STATE", "INPUT", "OUTPUT",
   "REFLECTION", "CONTEXT", "DUMP", "END",
 ] as const;
 
@@ -214,6 +216,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   const sections: EnvelopeSection[] = [
     { label: "ENV", body: envBody, lang: "text" },
   ];
+  // RF-NMCP-010: one-shot [MCP] section right after [ENV]; absent when the
+  // gate is closed so the legacy envelope stays byte-identical (audit P-09).
+  if (input.mcp !== undefined) {
+    sections.push({ label: "MCP", body: input.mcp || "(mcp surface unavailable)", lang: "text" });
+  }
   if (input.helpers !== undefined) {
     sections.push({
       label: "HELPERS",

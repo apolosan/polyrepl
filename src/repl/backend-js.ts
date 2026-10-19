@@ -137,10 +137,7 @@ export class JsBackend implements InterpreterBackend {
   /** One physical chunk defining per-project runtime globals. */
   buildGlobalsChunk(opts: GlobalsInput): string {
     return (
-      `globalThis.LUAREPL_PROJECT_ROOT = ${jsQ(opts.projectRoot)};
-` +
-      `globalThis.LUAREPL_MCP_BRIDGE = ${jsQ(JSON.stringify(opts.execPath) + " " + JSON.stringify(opts.bridgePath))};
-` +
+      `globalThis.LUAREPL_PROJECT_ROOT = ${jsQ(opts.projectRoot)};\n` +
       `globalThis.LUAREPL_HELPERS_DIR = ${jsQ(opts.helpersDir)};`
     );
   }

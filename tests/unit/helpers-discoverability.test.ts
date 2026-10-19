@@ -9,7 +9,7 @@ import { luareplTool } from "../../src/tools/luarepl.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(here, "../..");
 const helpersDir = path.join(projectRoot, "src", "lua", "helpers");
-const CATEGORIES = ["framework", "sh", "fs", "json", "text", "web", "mcp", "state", "time", "path", "vcs", "proc"];
+const CATEGORIES = ["framework", "sh", "fs", "json", "text", "web", "state", "time", "path", "vcs", "proc"];
 
 describe("helpers discoverability (RF-41, RF-44)", () => {
   it("RF-41: the luarepl tool description announces the helper library", () => {
@@ -19,12 +19,12 @@ describe("helpers discoverability (RF-41, RF-44)", () => {
   it("RF-41: promptGuidelines instruct helper-first usage with concrete helper examples", () => {
     const joined = luareplTool.promptGuidelines?.join("\n") ?? "";
     expect(joined).toMatch(/helpers\./);
-    expect(joined).toMatch(/fs\.|web\.|mcp\./);
+    expect(joined).toMatch(/fs\.|web\.|state\./);
   });
 
   it("RF-41: docs/HELPERS.md exists and enumerates every built-in pack", () => {
     const doc = fs.readFileSync(path.join(projectRoot, "docs", "HELPERS.md"), "utf8");
-    for (const pack of ["fs", "sh", "json", "web", "mcp", "text", "state", "time", "path", "vcs", "proc"]) {
+    for (const pack of ["fs", "sh", "json", "web", "text", "state", "time", "path", "vcs", "proc"]) {
       expect(doc).toContain(`\`${pack}\``);
     }
   });

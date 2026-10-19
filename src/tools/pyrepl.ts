@@ -23,6 +23,7 @@ const extensionRootPath = resolveExtensionRoot();
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
 import { formatLibsSegment, readLibsManifest } from "../repl/libs-segment.js";
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
@@ -75,6 +76,8 @@ import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../r
 import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent, appendLearningEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
+import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { LuaReplSession } from "../repl/session.js";
 import { PythonBackend } from "../repl/backend-python.js";
 import { buildToolText, type TruncationShape } from "./format.js";
@@ -206,13 +209,30 @@ const t0 = Date.now();
       capabilityPayload = bulk;
     }
     helpersCatalog = capabilityPayload;
-    const result = await session.execute(params.code, { timeoutMs, signal });
+    // RF-94 + RF-NMCP-005/006: build the sub-LLM and the native MCP host-call
+    // surface BEFORE the turn so Python scripts can call llm_query/rlm_query and
+    // mcp.* mid-turn (RF-88 CMD resume path).
+    const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
+    const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
+    const result = rlm || isMcpEnabled()
+      ? await session.execWithHostCalls(
+          params.code,
+          async (req) => {
+            if (isMcpHostKind(req.kind)) return mcpHost(req);
+            if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
+              throw new Error(`Unknown HOST_CALL: ${req.kind}`);
+            }
+            if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
+            return rlm.llmQuery(req.prompt, { signal });
+          },
+          { timeoutMs, signal },
+        )
+      : await session.execute(params.code, { timeoutMs, signal });
     const durationMs = Date.now() - t0;
     const journalPath = journalPathFor(projectRoot);
     // RF-94: wire the sub-LLM (RLM) when the host provides modelRegistry + model.
     // Mirrors the luarepl wiring. Returns null when the gate is closed (graceful
     // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
-    const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
     const llmQueryForTurn = rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined;
     // RF-72..RF-76: [CONTEXT] pipeline
     let prevCtx: PreviousContext | null = null;
@@ -462,6 +482,7 @@ const learningSections = learningSectionsFor({
   projectRoot,
 });
 const envelope = buildEnvelope({
+  mcp: mcpSectionForTurn(projectRoot),
       env,
       stateKeys,
       agentVersion: session.agentVersion,

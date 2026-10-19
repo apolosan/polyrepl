@@ -24,7 +24,6 @@ except Exception:
     pass
 # Pack modules are registered as direct attributes of `helpers` and injected
 # into ip.user_ns (RF-211) when running inside an IPython/Jupyter kernel.
-# behaviors: helpers.skills.list/export/import_ - polyrepl-skills/ (POLYREPL_SKILLS_DIR)
 """
 
 

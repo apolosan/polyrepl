@@ -10,7 +10,7 @@ const PYTHON = process.env.PYREPL_PYTHON ?? "python3";
 const SRC_PYTHON = path.resolve(process.cwd(), "src/python");
 const HELPERS_DIR = path.resolve(process.cwd(), "src/python/helpers");
 
-const ALL_PACKS = ["data", "dates", "fs", "json", "lcg", "llm", "mcp", "path", "pi", "sh", "state", "stats", "text", "time", "validate"];
+const ALL_PACKS = ["data", "dates", "fs", "json", "lcg", "llm", "path", "pi", "sh", "state", "stats", "text", "time", "validate"];
 
 function runPy(body: string): { status: number | null; stdout: string; stderr: string } {
   const script = [

@@ -22,6 +22,27 @@ if isfile(helpers_path)
     @eval Main const helpers = Main.PolyreplHelpers
 end
 
+# RF-NMCP-017: native MCP surface for Julia — one-shot CLI, same JSON protocol
+# as the host-call channel (Julia cannot continue a running turn).
+const __POLYREPL_MCP_CLI = begin
+    candidates = [joinpath(@__DIR__, "..", "mcp", "cli.js"), joinpath(@__DIR__, "..", "mcp", "cli.ts")]
+    found = filter(isfile, candidates)
+    isempty(found) ? candidates[1] : found[1]
+end
+
+function __polyrepl_mcp_run(argv::Vector{String})::String
+    try
+        return read(`bun $__POLYREPL_MCP_CLI $argv`, String)
+    catch err
+        return string("{\"ok\":false,\"error\":\"", replace(string(err), "\"" => "'"), "\",\"error_class\":\"rpc\"}")
+    end
+end
+
+mcp_servers()::String = __polyrepl_mcp_run(["servers"])
+mcp_tools(server::AbstractString)::String = __polyrepl_mcp_run(["tools", server])
+mcp_call(server::AbstractString, tool::AbstractString, args::AbstractString="{}")::String =
+    __polyrepl_mcp_run(["call", server, tool, args])
+
 function __polyrepl_snapshot_path()::String
     return get(ENV, "POLYREPL_AGENT_STATE_PATH", "")
 end

@@ -227,5 +227,5 @@ helpers.def("json", "pretty", "Pretty-print a JSON string with 2-space indentati
 end)
 
 
--- impl aliases shared with mcp/state/web
+-- impl aliases shared with state/web
 _G.HELPERS_IMPL = { json_encode = json_encode_impl, json_decode = json_decode_impl }

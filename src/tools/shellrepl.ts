@@ -34,6 +34,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { ShellBackend } from "../repl/backend-shell.js";
@@ -212,6 +213,7 @@ export const shellreplTool = {
       });
     } catch (e) {
       const envelope = buildEnvelope({
+        mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
         stateKeys: [],
         agentVersion: 0,
@@ -246,7 +248,14 @@ export const shellreplTool = {
       : undefined;
     const rawOutput = result.ok
       ? (result.output ?? "")
-      : `${result.output ?? ""}${result.output && !result.output.endsWith("\n") ? "\n" : ""}${result.error ?? "shell turn failed"}`;
+      : [
+          result.output ?? "",
+          result.stderr ?? "",
+          result.error ?? "",
+          "shell turn failed",
+        ]
+          .filter((line) => line.length > 0)
+          .join("\n");
     const dumpSection = dumpMeta && dumpMeta.bytes > 0
       ? {
           ok: true as const,
@@ -306,6 +315,7 @@ export const shellreplTool = {
     lastStateKeys.set(projectRoot, stateKeys);
 
     const envelope = buildEnvelope({
+      mcp: mcpSectionForTurn(projectRoot),
       env: {
         lang: "shell",
         bash: discovery.version || "?",

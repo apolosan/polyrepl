@@ -82,7 +82,17 @@ export class ShellBackend implements InterpreterBackend {
   }
 
   buildGlobalsChunk(opts: GlobalsInput): string {
-    return "# SHELL globals projectRoot=" + opts.projectRoot + " bridgePath=" + opts.bridgePath + "\n";
+    // RF-NMCP-017: shell cannot continue a running script, so the native MCP
+    // surface is a set of functions over the one-shot CLI (same JSON protocol
+    // as the host-call channel). Functions persist for the whole session.
+    const cli = path.resolve(path.dirname(opts.bridgePath), "..", "mcp", "cli.js");
+    return [
+      "# SHELL globals projectRoot=" + opts.projectRoot + " bridgePath=" + opts.bridgePath,
+      "POLYREPL_MCP_CLI=" + JSON.stringify(cli),
+      "mcp_servers() { bun \"$POLYREPL_MCP_CLI\" servers 2>/dev/null; }",
+      "mcp_tools() { bun \"$POLYREPL_MCP_CLI\" tools \"$1\" 2>/dev/null; }",
+      "mcp_call() { local __polyrepl_args=\"${3}\"; [ -z \"$__polyrepl_args\" ] && __polyrepl_args='{}'; bun \"$POLYREPL_MCP_CLI\" call \"$1\" \"$2\" \"$__polyrepl_args\" 2>/dev/null; }",
+    ].join("\n");
   }
 
   helpersLoadChunk(helpersSource: string): string {

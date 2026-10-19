@@ -200,7 +200,7 @@ export class LuaReplSession {
       const globalsChunk = this.backend.buildGlobalsChunk({
         projectRoot: this.projectRoot,
         execPath: process.execPath,
-        bridgePath: path.join(luaDir, "mcp-bridge.mjs"),
+        bridgePath: "",
         helpersDir,
         pythonSrcDir: pyDir,
       });
@@ -225,7 +225,7 @@ export class LuaReplSession {
       // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
       // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
       const helpersSrc = fs.readFileSync(path.join(luaDir, "helpers.lua"), "utf8");
-      const bridgePath = path.join(luaDir, "mcp-bridge.mjs");
+      const bridgePath = "";
       const globalsChunk = this.backend.buildGlobalsChunk({
         projectRoot: this.projectRoot,
         execPath: process.execPath,
@@ -442,8 +442,14 @@ export class LuaReplSession {
     let accumulated = "";
     let arg: string = script;
     let isResume = false;
+    // RF-NMCP-005: the JS bridge answers host calls under the TURN nonce (its
+    // RF-JSH-17 contract), so every resume stage reuses the first nonce. Lua and
+    // Python emit under the resume nonce and keep a fresh one per stage.
+    let jsResumeNonce: string | null = null;
     for (;;) {
-      const nonce = randomNonce();
+      const nonce: string =
+        isResume && this.backend.language === "js" && jsResumeNonce !== null ? jsResumeNonce : randomNonce();
+      if (this.backend.language === "js" && jsResumeNonce === null) jsResumeNonce = nonce;
       const chunk = isResume
         ? this.backend.buildHostResumeChunk(arg, nonce)
         : this.backend.buildHostCallTurnChunk(arg, nonce);
@@ -654,9 +660,18 @@ export class LuaReplSession {
             settled = true;
             if (sentinel.kind === "req") {
               const parts = sentinel.payload.split("\x01");
+              // RF-NMCP-005: a host call interrupts the turn. For Python the user
+              // output produced before the call lives in MSG frames; render and
+              // clear them here (the OK path does the same) so no output is lost.
+              let reqOutput = output;
+              if (isPy) {
+                const rendered = renderedPyOutput();
+                this.pyBridgeLines = [];
+                reqOutput = rendered.output + output;
+              }
               resolve({
                 ok: true,
-                output,
+                output: reqOutput,
                 returns: [],
                 hostReq: { kind: parts[0] ?? "", prompt: parts.slice(1).join("\x01") },
               });

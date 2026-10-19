@@ -17,6 +17,7 @@ import {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
+import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
 import { createJevPythonChannel } from "../repl/jev_python_channel.js";
@@ -65,6 +66,8 @@ import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
+import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
 // RF-96: alias to the single package version (POLYREPL_VERSION in src/version.ts).
@@ -183,13 +186,17 @@ export const luareplTool = {
     // RF-94: extracted to buildSessionRlm() (src/repl/rlm-wiring.ts) so the
     // gate + construction is unit-testable; both tools share the helper.
     const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
-    const result = rlm
+    // RF-NMCP-005/006: the same host-call channel serves the native MCP surface.
+    const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
+    const result = rlm || isMcpEnabled()
       ? await session.execWithHostCalls(
           params.code,
           async (req) => {
+            if (isMcpHostKind(req.kind)) return mcpHost(req);
             if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
               throw new Error(`Unknown HOST_CALL: ${req.kind}`);
             }
+            if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
             return rlm.llmQuery(req.prompt, { signal });
           },
           { timeoutMs, signal },
@@ -435,6 +442,7 @@ export const luareplTool = {
       projectRoot,
     });
     const envelope = buildEnvelope({
+      mcp: mcpSectionForTurn(projectRoot),
       env: session.backend.language === "python" && session.pyBoot
         ? { lang: "python", py: session.pyBoot.py, ipykernel: session.pyBoot.ipykernel, jc: session.pyBoot.jc, zmq: session.pyBoot.zmq, rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`, polyrepl: LUAREPL_VERSION }
         : { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },

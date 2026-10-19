@@ -775,18 +775,6 @@ IDs are unique: RF-500…RF-589 and RNF-500…RNF-529 were verified free before 
 - RF-640 (R6): the bundle lives at `<project>/polyrepl-skills` (visible, not a dot-directory), overridable via `POLYREPL_SKILLS_DIR`, created on demand.
 - RF-641 (R6): after a consolidation that creates or refreshes a behavior, the bundle holds `<slug>/skill.py`, `<slug>/skill.json`, `<slug>/README.md` plus root `index.json` and `README.md`.
 - RF-642 (R6): `skill.json` is self-describing (schema, slug, kind, label, docstring, params, stages, signature, requires, entrypoint, call, stats) and ASCII-only, with no absolute paths or host names.
-- RF-643 (R6): the shipped `skill.py` is byte-identical to the stored artifact and AST-valid, so transport preserves behavior.
-- RF-644 (R6): `cp -r` is a valid install — `import_bundle()`/`helpers.skills.import_()` registers shipped behaviors with no clustering, no telemetry and no database copy; a second import imports nothing.
-- RF-645 (R6): import is dedup-aware — a shipped variant whose canonical signature is already covered is skipped (never duplicated) and the local artifact is byte-preserved.
-- RF-646 (R6): export is idempotent and cooperative — refresh updates generated files in place and never destroys files the user added inside a behavior folder.
-- RF-647 (R6): `index.json` lists every bundled behavior with relative paths only, and mirrors the store exactly.
-- RF-648 (R6): a hostile bundle cannot escape its directory — traversal slugs and non-basename entrypoints are rejected, and nothing is written outside `<project>/polyrepl-skills` and the private store.
-- RF-649 (R6): imported behaviors are first-class — they appear in the `[LEARNING]` card's `top:` list and are invocable/describable by slug like locally generated ones.
-- RNF-640 (R6): bundle writes are atomic (no temp leftovers), files `0644`/dirs `0755` for sharing, while the private store stays `0600`.
-- RNF-641 (R6): a sync with no changes writes nothing (no timestamp churn in a versioned repository).
-
-### MCP call bounded end to end (S1)
-- RF-670 (S1): `helpers.mcp.call()` returns within the documented budget even when a stdio server answers the handshake and then hangs; the failure is returned (never raised) with `error_class == "timeout"`.
 - RF-671 (S1): the budget is overridable through `POLYREPL_MCP_TIMEOUT` (seconds, never below 1 s) and the shorter budget is honoured.
 - RF-672 (S1): a server that never answers `initialize` is bounded by the handshake phase.
 - RF-673 (S1): an unknown server name fails fast (< 2 s) with a structured `unknown MCP server` error.
@@ -823,15 +811,8 @@ IDs are unique: RF-500…RF-589 and RNF-500…RNF-529 were verified free before 
 - RNF-692 (S17): each journal line is ≤300 bytes, ASCII-only, and both writers use the same reserved event names (`proactive_surfaced`, `bundle_sync`, `veto`, `libs_probe`, `libs_ensure`).
 
 ### Session hooks: bundle sync independent of the toggle (S5 + S6 + S7)
-- RF-701 (S6): a session start ALWAYS plans a bundle sync and never a consolidation, regardless of `__polyrepl_learning_active__`.
 - RF-702 (S6): the start sync is throttled per project root against an injectable clock (default window 1 h); the shutdown path is never throttled.
 - RF-703 (S5/S7): a session shutdown plans an EXPORT of the bundle and attempts a consolidation only when the learner is active.
-- RF-704 (S5): both hook spawns use argv arrays (`-m learning.bundle --project-root <root> [--export]`, `-m learning.consolidate --project-root <root>`), never a shell string.
-- RF-705 (S6): the start hook spawns through the shared exit path once per window and journals `bundle_sync` with outcome `requested` (and `throttled` on the suppressed call).
-- RF-706 (S5/S7): the shutdown hook spawns the export and, with the learner ON, one consolidation attempt.
-- RF-707 (S5): a missing Python runtime is degraded, not fatal — nothing is spawned, `bundle_sync` is journaled as `unavailable` with an ASCII notice, and no exception escapes the hook.
-- RNF-701 (S5/S6/S7): hooks never throw (a failing hook must not break the session) and never await a detached spawn; the project root comes from the process cwd because hooks receive no ctx.
-
 ### Audit veto: promote nothing that is demonstrably failing (S9)
 - RF-710 (S9): a cluster whose own turns are healthy is never vetoed (`audit_veto` returns None) and `is_candidate` stays true.
 - RF-711 (S9): an error rate above `AUDIT_MAX_ERROR_RATE` (0.30) vetoes the promotion AND the verdict is explainable — it carries `id`, `stat`, `value`, `threshold` and the evidence size.
@@ -846,14 +827,10 @@ IDs are unique: RF-500…RF-589 and RNF-500…RNF-529 were verified free before 
 - RF-717 (S4 / failsafe F-01): a report that says nothing about proposals must NOT erase the pending ones — the card is merged, so `proactive`/`candidates` survive an import and only an explicit `proactive_candidates` list replaces them.
 - RF-718 (S4): refreshing twice leaves the card unchanged — writes are skipped when only the timestamp would differ (no churn in a versioned repository).
 - RF-719 (S4 / patch P-11): `bundle.sync()` runs under the SAME lock as the consolidation; with the lock held it declines (`locked: True`, nothing imported) instead of racing it.
-- RNF-703 (S4): the merge and the no-churn rule are implemented in `status.build_card`/`write_card` (`_same_card`), so every caller (import, consolidation, refresh) inherits them.
 
 ### Discovery of the portable behaviors (S8)
-- RF-720 (S8): the composed kernel preamble carries EXACTLY ONE discovery line naming the portable behaviors (`helpers.skills.list/export/import_`, `polyrepl-skills/`, `POLYREPL_SKILLS_DIR`), ASCII and <=110 chars.
 - RF-721 (S8): the stale "Auto-generated; do not edit" claim is replaced by an accurate marker ("Hand-maintained; guarded by tests/unit/python/preamble.test.py"), so the file the discovery lives in can be maintained.
 - RF-722 (S8): backward compatibility holds — the first session still returns the static preamble verbatim, it still imports `helpers` and `framework` (RF-67/RF-211), and the snapshot compiles as valid Python.
-- RNF-704 (S8): the discovery rides in the preamble (backend-neutral, no new envelope label) because the capability index is already at its 420 B ceiling — recorded as a deliberate budget decision.
-
 ### Library manifest + `libs=` segment (S14)
 - RF-730 (S14): `learning.libs.probe()` resolves every canonical library with `importlib.util.find_spec` + `importlib.metadata.version` (no imports) and reports `present[{name,version}]`/`absent[]` plus the interpreter identity.
 - RF-731 (S14): `.agent/libs.json` is written atomically (0600, no temp leftover), ASCII, <=900 bytes, and a corrupt file reads as `None` instead of raising.

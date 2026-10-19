@@ -39,7 +39,7 @@ describe("backend-js (RF-763)", () => {
     expect(line).toContain("polyrepl=0.15.1");
   });
 
-  it("RF-763: buildGlobalsChunk sets projectRoot, mcpBridge, helpersDir on globalThis", () => {
+  it("RF-763: buildGlobalsChunk sets projectRoot and helpersDir on globalThis (no MCP bridge)", () => {
     const b = new JsBackend();
     const out = b.buildGlobalsChunk({
       projectRoot: "/home/test/project",
@@ -49,7 +49,7 @@ describe("backend-js (RF-763)", () => {
     });
     expect(out).toContain("LUAREPL_PROJECT_ROOT");
     expect(out).toContain("/home/test/project");
-    expect(out).toContain("LUAREPL_MCP_BRIDGE");
+    expect(out).not.toContain("LUAREPL_MCP_BRIDGE"); // native-only since ADR-0024
     expect(out).toContain("LUAREPL_HELPERS_DIR");
   });
 

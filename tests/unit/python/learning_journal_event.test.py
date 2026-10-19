@@ -10,7 +10,7 @@ _PY = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", 
 if _PY not in sys.path:
     sys.path.insert(0, _PY)
 
-from learning import bundle as B, consolidate as CO, config as C, journal as J  # noqa: E402
+from learning import consolidate as CO, config as C, journal as J  # noqa: E402
 
 
 def read_lines(root):
@@ -53,22 +53,11 @@ class TestLearningJournal(unittest.TestCase):
         self.assertNotIn("\n", rows[1].get("note", ""))
         self.assertNotIn("\t", rows[1].get("note", ""))
 
-    # RF-700: the pipelines actually emit their event (a sync and a surface mark are observable).
-    def test_RF_700_bundle_sync_and_surface_mark_emit_events(self):
-        cfg = {"mcpServers": {}}
-        os.makedirs(os.path.join(self.root, ".pi"), exist_ok=True)
-        json.dump(cfg, open(os.path.join(self.root, ".pi", "mcp.json"), "w"))
-        B.sync(self.root)
-        CO.surface(self.root, "df|read")
-        events = [r["event"] for r in read_lines(self.root)]
-        self.assertIn("bundle_sync", events)
-        self.assertIn("proactive_surfaced", events)
 
     # RF-700 (failure mode): an unwritable journal returns False and never raises into the pipeline.
     def test_RF_700_unwritable_journal_never_raises(self):
         os.makedirs(os.path.join(self.root, ".agent", "events.log"), exist_ok=True)  # directory, not a file
         self.assertFalse(J.append_event(self.root, "veto", outcome="suppressed"))
-        self.assertFalse(B.sync(self.root) is None and False) if False else None
 
 
 if __name__ == "__main__":

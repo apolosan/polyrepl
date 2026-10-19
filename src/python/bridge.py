@@ -53,6 +53,7 @@ class Bridge:
         self.cmd_queue = queue.Queue()
         self.km = None; self.client = None
         self.reply_sock = None; self.reply_port = None
+        self.current_nonce = ""
         self._read_thread = None
 
     def spawn_kernel(self):
@@ -126,27 +127,37 @@ class Bridge:
         self.reply_port = int(endpoint.rsplit(":", 1)[1])
 
     def route_message(self, msg, nonce, state):
+        # RF-NMCP-005: a mid-turn host call switches the active nonce to the
+        # resume command's nonce; every frame emitted from then on (REQ/MSG/OK)
+        # must carry it, or the host waiting on the resume never matches.
+        nonce = self.current_nonce
         msg_type = msg.get("msg_type", "")
         content = msg.get("content", {})
         if msg_type == "stream":
             text = content.get("text", "")
             L("route_message stream: bytes=" + str(len(text)) + " text_preview=" + text[:80].replace("\n","\\n"))
             kept_lines = []
+            frames = []
             for line in text.splitlines(keepends=True):
                 line_no_nl = line.rstrip("\n")
                 marker = marker_of(line_no_nl)
                 if marker:
-                    kind, payload, _ = marker
-                    if kind == "RET": emit("<<PYREPL:%s:RET:%s>>" % (nonce, payload))
-                    elif kind == "REQ": emit("<<PYREPL:%s:REQ:%s>>" % (nonce, payload))
+                    kind, payload, hexpayload = marker
+                    if kind == "RET": frames.append("<<PYREPL:%s:RET:%s>>" % (nonce, payload))
+                    elif kind == "REQ": frames.append("<<PYREPL:%s:REQ:%s>>" % (nonce, hexpayload))
                     elif kind == "OK":
-                        emit("<<PYREPL:%s:OK>>" % nonce); state["saw_terminal"] = True
+                        frames.append("<<PYREPL:%s:OK>>" % nonce); state["saw_terminal"] = True
                     elif kind == "ERR":
-                        emit("<<PYREPL:%s:ERR:%s>>" % (nonce, payload)); state["saw_terminal"] = True
+                        frames.append("<<PYREPL:%s:ERR:%s>>" % (nonce, payload)); state["saw_terminal"] = True
                 else: kept_lines.append(line)
+            # RF-NMCP-005: user output FIRST, protocol frames after. Emitting the
+            # REQ before the MSG made the host resolve the stage without the
+            # output that was produced just before the host call.
             if kept_lines:
                 kept = "".join(kept_lines)
                 emit("<<PYREPL:%s:MSG:%s>>" % (nonce, hx(json.dumps({"msg_type": "stream", "content": {"name": content.get("name"), "text": kept}}))))
+            for frame in frames:
+                emit(frame)
             return
         if msg_type in ("execute_result", "display_data", "error"):
             L("route_message " + msg_type)
@@ -156,6 +167,7 @@ class Bridge:
         L("route_message UNHANDLED msg_type=" + msg_type)
 
     def run_turn(self, nonce, code):
+        self.current_nonce = nonce
         L("run_turn BEGIN nonce=" + nonce + " code_len=" + str(len(code)))
         state = {"saw_terminal": False}
         msg_id = self.client.execute(code)
@@ -184,7 +196,7 @@ class Bridge:
             self.route_message(msg, nonce, state)
             if msg.get("msg_type") == "status" and msg.get("content", {}).get("execution_state") == "idle":
                 L("run_turn status:idle saw_terminal=" + str(state["saw_terminal"]))
-                if not state["saw_terminal"]: emit("<<PYREPL:%s:OK>>" % nonce)
+                if not state["saw_terminal"]: emit("<<PYREPL:%s:OK>>" % self.current_nonce)
                 return True
 
     def dispatch_async(self, line, current_nonce=None):
@@ -207,6 +219,9 @@ class Bridge:
             except Exception:
                 emit("<<PYREPL:NOTICE:" + hx("kernel restart FAILED") + ">>")
         elif op == "resume" and self.reply_sock is not None:
+            # RF-NMCP-005: adopt the resume nonce BEFORE answering so the next
+            # REQ/OK frame is emitted under the nonce the host is waiting on.
+            self.current_nonce = payload.get("nonce", self.current_nonce) or self.current_nonce
             value = payload.get("value", "")
             try: self.reply_sock.send(value.encode("utf-8"))
             except Exception: pass

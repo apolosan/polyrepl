@@ -52,7 +52,6 @@ SAMPLE_CATALOG = [
     {"name": "shell.run", "doc": "Run a shell command and capture stdout / exit code."},
     {"name": "webextract.text", "doc": "Extract the main textual content from a URL."},
     {"name": "pdf.text", "doc": "Extract text from a PDF document page-by-page."},
-    {"name": "mcp.call", "doc": "Call a tool on a configured MCP server."},
     {"name": "rlm.llm_query", "doc": "Query the configured sub-LLM with a prompt."},
 ]
 
@@ -86,7 +85,7 @@ class PlannerRankerPropertyTest(unittest.TestCase):
 
     def test_short_tokens_are_ignored(self):
         # Token length 3 ("api") is below _MIN_TOKEN=4 and must NOT count.
-        # The catalog has "mcp.call" with doc mentioning "tool"; token "api" is too short.
+        # The catalog has "rlm.llm_query" with doc mentioning "query"; token "api" is too short.
         # We test that the ranker doesn't include helpers purely on short-token overlap.
         ranked = rank_candidates("api", SAMPLE_CATALOG)
         self.assertEqual(ranked, [])
@@ -220,7 +219,6 @@ class PlannerTop3CoverageTest(unittest.TestCase):
         ("query the sub-llm with this prompt", ["rlm.llm_query"]),
         ("read csv data and filter rows where score is high", ["data.read_csv", "data.where"]),
         ("get the first rows of the table", ["data.head"]),
-        ("call the configured mcp tool to fetch results", ["mcp.call"]),
         ("parse multiple date strings from a log file", ["dates.parse"]),
         ("write the csv header followed by data rows", ["data.write_csv"]),
         ("list files in the project directory", ["fs.ls"]),

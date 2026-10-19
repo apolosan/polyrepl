@@ -4,7 +4,7 @@ Compressed API:
   pi.project_config()     → parsed .pi/settings.json (project-local)
   pi.global_config()      → parsed ~/.pi/agent/settings.json
   pi.list_packages()      → names from packages[]
-  pi.mcp_servers()        → forward to helpers.mcp.servers()
+  (MCP is NATIVE since ADR-0024 — use mcp.servers() / mcp.call(); no helper pack.)
   pi.active_tools(pi)     → mirror of ExtensionAPI.getActiveTools()
   pi.session_info(pi)    → minimal snapshot of session state (cwd, model, agentVersion)
 """

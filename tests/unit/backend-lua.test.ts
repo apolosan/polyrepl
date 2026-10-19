@@ -94,12 +94,10 @@ describe("LuaBackend (RF-78)", () => {
       helpersDir: "/home/u/p/src/lua/helpers/",
     });
     expect(g).toContain('LUAREPL_PROJECT_ROOT = "/home/u/p"');
-    // The bridge command is JSON.stringify(exec) + " " + JSON.stringify(bridge)
-    // and THEN luaQ-escaped — the surrounding JSON quotes are part of the value
-    // (historical byte-parity; no newline between the globals assignments).
-    const expectedBridge = 'LUAREPL_MCP_BRIDGE = ' +
-      JSON.stringify(JSON.stringify("/usr/bin/node") + " " + JSON.stringify("/home/u/p/src/lua/mcp-bridge.mjs"));
-    expect(g).toContain(expectedBridge);
     expect(g).toContain('LUAREPL_HELPERS_DIR = "/home/u/p/src/lua/helpers/"');
+    // RF-NMCP-005 (native-only): the legacy MCP bridge global is GONE; the
+    // globals chunk now carries the native namespace instead.
+    expect(g).not.toContain("LUAREPL_MCP_BRIDGE");
+    expect(g).toContain("__polyrepl_native_mcp");
   });
 });

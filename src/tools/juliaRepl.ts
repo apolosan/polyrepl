@@ -31,6 +31,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
@@ -144,6 +145,7 @@ export const juliaReplTool = {
       // shows the correct ## [JULIAREPL] header (instead of falling back to
       // raw text and being misclassified as LUAREPL).
       const envelope = buildEnvelope({
+        mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "julia", node: "?", rep: "julia", polyrepl: getPolyreplVersion() },
         stateKeys: [],
         agentVersion: 0,
@@ -195,6 +197,7 @@ export const juliaReplTool = {
     lastStateKeys.set(projectRoot, stateKeys);
 
     const envelope = buildEnvelope({
+      mcp: mcpSectionForTurn(projectRoot),
       env: { lang: "julia", node: "?", rep: "julia", polyrepl: getPolyreplVersion() },
       stateKeys,
       agentVersion: 0,

@@ -164,7 +164,6 @@ for _pack, _names, _attrs in (
     ("dates",    ("now", "today", "parse", "format", "diff", "shift", "unix_to_iso", "iso_to_unix", "parse_relaxed", "relativedelta"), None),
     ("llm",      ("estimate_tokens", "chunk", "pack", "truncate", "head_tail_summary", "find_import_block"), None),
     ("pi",       ("project_config", "global_config", "list_packages", "session_info", "apply_env_overrides"), None),
-    ("mcp",      ("servers", "tools", "call"),                                          None),
     ("sh",       ("run", "run_batch", "has"),                                           None),
     # RF-FIX-LIB-08: file is `json_pack.py` (renamed to avoid shadowing
     # stdlib `json`); the public pack name is still "json" so user code

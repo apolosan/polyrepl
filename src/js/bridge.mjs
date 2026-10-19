@@ -412,6 +412,10 @@ async function executeTurn(code) {
 const pendingLines = [];
 let lineWaiter = null;
 let stdinBuffer = "";
+// RF-NMCP-005: the nonce of the LAST frame received from the host. Host calls
+// must echo it so the waiting host matches the REQ; the final turn frame is
+// emitted under the same nonce (which becomes the resume nonce mid-turn).
+let lastTurnNonce = "00000000";
 
 function nextLine() {
   if (pendingLines.length > 0) return Promise.resolve(pendingLines.shift());
@@ -420,6 +424,7 @@ function nextLine() {
 
 function deliverLine(line) {
   const frame = /^<<JSREPL:([0-9a-f]+):(OK|ERR|REQ):([0-9a-f]*)>>$/.exec(line.trim());
+  if (frame && frame[2] !== "REQ") lastTurnNonce = frame[1];
   if (frame && frame[2] !== "REQ" && pendingHostCalls.length > 0) {
     const pending = pendingHostCalls.shift();
     const payload = Buffer.from(frame[3] || "", "hex").toString("utf8");
@@ -484,7 +489,7 @@ const pendingHostCalls = [];
 function hostCall(kind, prompt, opts) {
   const timeoutMs = opts && typeof opts.timeout_ms === "number" ? opts.timeout_ms : HOST_CALL_TIMEOUT_MS;
   return new Promise(function (resolve, reject) {
-    const entry = { nonce: randomNonce(), timer: null, settle: null };
+    const entry = { nonce: lastTurnNonce, timer: null, settle: null };
     entry.settle = function (err, value) {
       clearTimeout(entry.timer);
       if (err) reject(err); else resolve(value);
@@ -504,6 +509,23 @@ globalThis.rlm_query = function (query, ctx, opts) {
   const body = String(query) + String.fromCharCode(10, 10) + "<context>" + String.fromCharCode(10) +
     String(ctx === undefined || ctx === null ? "" : ctx) + String.fromCharCode(10) + "</context>";
   return hostCall("llm_query", body, opts);
+};
+
+// RF-NMCP-005: native MCP surface (no helper pack) — same host-call channel.
+function mcpHostCall(kind, payload) {
+  if (process.env.POLYREPL_MCP === "0") {
+    return Promise.reject(new Error("native MCP is disabled (POLYREPL_MCP=0)"));
+  }
+  return hostCall(kind, payload);
+}
+globalThis.mcp = {
+  servers: function () { return mcpHostCall("mcp_servers", "").then((raw) => JSON.parse(raw)); },
+  tools: function (server) {
+    return mcpHostCall("mcp_tools", JSON.stringify({ server: server })).then((raw) => JSON.parse(raw));
+  },
+  call: function (server, tool, args) {
+    return mcpHostCall("mcp_call", JSON.stringify({ server: server, tool: tool, args: args || {} })).then((raw) => JSON.parse(raw));
+  },
 };
 
 loadHelpers();

@@ -18,7 +18,6 @@ import {
   registerPolyreplCommand,
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
-import { runLearningHook } from "./repl/session-hooks.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
 import { liveContextTool } from "./clm/live-context-tool.js";
 import { installClmExtension } from "./clm/wiring.js";
@@ -45,6 +44,7 @@ import {
   setHelpersSectionVisible as setPolyreplHelpersVisible,
 } from "./tools/polyrepl.js";
 import { ensureDefaultRepl } from "./tools/repl-toggle.js";
+import { rearmMcpSection, shutdownMcpManagers } from "./mcp/runtime.js";
 
 
 // ============================================================================
@@ -127,15 +127,9 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     ensureDefaultRepl(pi);
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
     setPolyreplHelpersVisible(true);
-  // S6: install what was shipped into `polyrepl-skills/` — portability does NOT depend on the
-  // learning toggle (a `cp -r` must work even with `/polyrepl learning off`). Detached, throttled,
-  // and never awaited; a failure is journaled instead of breaking the session.
-  try {
-    runLearningHook("start", { learningActive: recallLearningActive(process.cwd()) });
-  } catch {
-    /* hooks must never break the session */
-  }
-    // RF-W6: rehydrate the in-memory CLM snapshot from the latest persisted
+    // RF-NMCP-010: re-arm the one-shot [MCP] section for the new session.
+    rearmMcpSection();
+  // RF-W6: rehydrate the in-memory CLM snapshot from the latest persisted
     // 'live-context-state' session entry. Fail-soft: any error leaves the
     // session with an empty buffer/snapshot, ready for a fresh first turn.
     if (isClmEnabled()) {
@@ -152,8 +146,14 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
         }
       } catch (e) {
         console.warn("polyrepl: failed to rehydrate CLM snapshot on session_start", e);
+
       }
     }
+  });
+
+  pi.on("session_shutdown", async () => {
+    // RF-NMCP-004/010: stop every native MCP connection when the session ends.
+    await shutdownMcpManagers();
   });
 
   // RF-W3: every 'context' event from pi triggers a render of the messages into
@@ -220,15 +220,6 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
       }
     });
   }
-  // S5/S7: before the session closes, ship what it learned (export) and, only when the learner is
-  // active, make one final consolidation attempt. Both are detached and bounded by the runtime budget.
-  pi.on("session_shutdown", async () => {
-    try {
-      runLearningHook("shutdown", { learningActive: recallLearningActive(process.cwd()) });
-    } catch {
-      /* hooks must never break the session */
-    }
-  });
 
   // Idempotent reinforcement: defaults can re-activate built-ins AFTER session_start;
   // before EVERY agent turn we guarantee the product state. RF-TOGGLE-IMMEDIATE:
@@ -256,6 +247,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // one-shot [HELPERS] section so the catalog is offered again.
   pi.on("session_compact", async () => {
     setPolyreplHelpersVisible(true);
+    rearmMcpSection();
   });
 
   // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off

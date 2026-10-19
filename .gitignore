@@ -16,10 +16,7 @@ tests/REQUIREMENTS.md
 
 __pycache__/
 *.pyc
-polyrepl-skills/
-
-# Generalized behaviors are DISTRIBUTABLE artifacts: `polyrepl-skills/` is intentionally
-# tracked (copy it between instances to share them). Only the private runtime store is ignored.
+polyrepl-skills/    # intentionally ignored — runtime regenerates any artifacts under `.agent/learning/`
 
 # Version the CI workflow even though private hidden runtime directories are ignored.
 !.github/

@@ -17,6 +17,7 @@ import {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
@@ -49,6 +50,8 @@ import { createJevPythonChannel } from "../repl/jev_python_channel.js";
 import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
+import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { LuaReplSession } from "../repl/session.js";
 import { JsBackend } from "../repl/backend-js.js";
@@ -174,13 +177,17 @@ export const jsreplTool = {
       // M1 / RF-13 + RF-JSH-17: route the turn through the host-call bridge when RLM is
       // available so JS code can await llm_query/rlm_query mid-turn (Lua/Python parity).
       const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
-      const result = rlm
+      // RF-NMCP-005/006: the same host-call channel serves the native MCP surface.
+      const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
+      const result = rlm || isMcpEnabled()
         ? await session.execWithHostCalls(
             paramsObj.code,
             async (req) => {
+              if (isMcpHostKind(req.kind)) return mcpHost(req);
               if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
                 throw new Error(`Unknown HOST_CALL: ${req.kind}`);
               }
+              if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
               return rlm.llmQuery(req.prompt, { signal });
             },
             { timeoutMs, signal },
@@ -322,6 +329,7 @@ export const jsreplTool = {
       ));
 
       const envelope = buildEnvelope({
+        mcp: mcpSectionForTurn(projectRoot),
         env,
         stateKeys,
         agentVersion: session.agentVersion,

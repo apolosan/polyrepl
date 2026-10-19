@@ -99,7 +99,7 @@ describe("RF-203: python helpers usable as an attribute namespace from the FIRST
 
   it("RF-203.2: every canonical pack is an attribute of the namespace (no registry-only packs)", () => {
     const packs = ["fs", "sh", "json", "path", "time", "text", "state", "data",
-      "stats", "validate", "dates", "llm", "pi", "mcp", "lcg"];
+      "stats", "validate", "dates", "llm", "pi", "lcg"];
     const script = [
       "import sys",
       `sys.path.insert(0, ${JSON.stringify(HELPERS_DIR)})`,

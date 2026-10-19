@@ -1,4 +1,10 @@
-"""RF-571: `helpers.skills` facade over src/python/learning/skills (R5)."""
+"""RF-571: `helpers.skills` facade over src/python/learning/skills (R5).
+
+Bundle subsystem (export/import_/sync, RF-640..RF-648) removed 2026-10-17:
+the visible, shippable polyrepl-skills/ directory is no longer part of the
+product. The remaining surface covers synthesize/list/describe/run/promote/demote,
+which read directly from the private runtime store (.agent/learning/skills/).
+"""
 import os as _os
 import sys as _sys
 
@@ -55,24 +61,3 @@ def _root(project_root: str = None) -> str:
     import os
 
     return os.path.abspath(project_root or os.environ.get("PYREPL_PROJECT_ROOT") or os.getcwd())
-
-
-def export(project_root: str = None) -> dict:
-    """RF-641: refresh the visible, shippable bundle (`polyrepl-skills/`) from the store."""
-    from learning import bundle as _bundle
-
-    return _bundle.export_bundle(_root(project_root))
-
-
-def import_(project_root: str = None) -> dict:
-    """RF-644: register every behavior shipped into `polyrepl-skills/` (no clustering)."""
-    from learning import bundle as _bundle
-
-    return _bundle.import_bundle(_root(project_root))
-
-
-def sync(project_root: str = None) -> dict:
-    """RF-644/RF-641: import what was shipped in, then export what is known locally."""
-    from learning import bundle as _bundle
-
-    return _bundle.sync(_root(project_root))

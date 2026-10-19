@@ -32,7 +32,7 @@ local function assign_pos(spec, pos)
     if p ~= nil and idx <= #params then
       if type(p) == "table" then
         -- FIRST table arg is positional (table-typed params: json value, path
-        -- parts, mcp args, state event); later tables are OPTIONS when their
+        -- parts, state event); later tables are OPTIONS when their
         -- keys match declared param names, else positional.
         local first = true
         for j = 1, i - 1 do if pos[j] ~= nil then first = false break end end

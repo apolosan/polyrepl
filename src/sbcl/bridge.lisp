@@ -11,6 +11,25 @@
 (define-symbol-macro AGENT_STATE *agent-state*)
 (defparameter +state-dropped+ :polyrepl-state-value-not-json-safe)
 
+; RF-NMCP-017: native MCP surface for Common Lisp — one-shot CLI, same JSON
+; protocol as the host-call channel (Lisp cannot continue a running turn).
+(defparameter *mcp-cli*
+  (let ((candidates (list (merge-pathnames "../mcp/cli.js" *load-truename*)
+                          (merge-pathnames "../mcp/cli.ts" *load-truename*))))
+    (or (find-if #'probe-file candidates) (first candidates))))
+
+(defun %mcp-run (args)
+  (handler-case
+      (with-output-to-string (out)
+        (uiop:run-program (cons "bun" (cons (namestring *mcp-cli*) args))
+                          :output out :error-output nil :ignore-error-status t))
+    (error (e)
+      (format nil "{\"ok\":false,\"error\":\"~A\",\"error_class\":\"rpc\"}" e))))
+
+(defun mcp-servers () (%mcp-run '("servers")))
+(defun mcp-tools (server) (%mcp-run (list "tools" server)))
+(defun mcp-call (server tool &optional (args "{}")) (%mcp-run (list "call" server tool args)))
+
 (defun base64-decode-string (input)
   (let ((alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
         (buffer 0) (bits 0) (bytes '()))

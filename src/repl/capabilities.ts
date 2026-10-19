@@ -11,7 +11,7 @@ export const CAPS_INDEX_MAX_BYTES = 420;
 /** Fleet snapshot used when the live registry is not available yet (kept in sync by tests). */
 export const KNOWN_PACKS: string[] = [
   "ast_engine", "crypto", "data", "dates", "df", "duck", "feeds", "fs", "json", "jev", "lcg", "learn", "libhub",
-  "libs", "llm", "log", "mcp", "minify", "path", "pdf", "pi", "psutil", "resource_limit", "retry", "schedule",
+  "libs", "llm", "log", "minify", "path", "pdf", "pi", "psutil", "resource_limit", "retry", "schedule",
   "sh", "shell", "skills", "state", "stats", "text", "time", "traceback_format", "validate", "webextract",
 ];
 
@@ -27,7 +27,7 @@ const TASK_MAP: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /** Flagship functions, only appended when the byte budget allows (best effort). */
-const FLAGSHIP = ["fs.read_file", "fs.write_file", "sh.run", "mcp.call", "state.get", "text.peek"];
+const FLAGSHIP = ["fs.read_file", "fs.write_file", "sh.run", "state.get", "text.peek"];
 
 const VERBS = new Set([
   "read", "write", "run", "fetch", "get", "post", "load", "dump", "parse", "list", "search",
