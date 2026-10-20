@@ -30,6 +30,7 @@ import {
   type McpErrorClass,
   type McpTransport,
 } from "./transport.js";
+import { consumeMcpTurnCall } from "./turn-budget.js";
 
 export interface McpCallResult {
   ok: boolean;
@@ -242,6 +243,16 @@ export class McpManager {
   }
 
   async call(server: string, tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
+    // RF-NMCP-020: ONE MCP tool execution per polyrepl invocation. The guard is
+    // the FIRST thing every execution path hits, so discovery stays free and a
+    // refused call never touches a server, the breaker or the call counter.
+    const budget = consumeMcpTurnCall();
+    if (!budget.ok) {
+      const errorClass: McpErrorClass =
+        budget.reason === "exhausted" ? "turn_budget_exhausted" : "budget_unavailable";
+      this.journal({ event: "mcp_call", server, tool, ok: false, error_class: errorClass, denied: true });
+      return { ok: false, text: budget.message, error: budget.message, error_class: errorClass };
+    }
     const cfg = this.config().servers.find((s) => s.name === server);
     if (!cfg) {
       const known = this.config().servers.map((s) => s.name).sort().join(", ");

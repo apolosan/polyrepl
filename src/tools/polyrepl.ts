@@ -56,6 +56,7 @@ import { juliaReplTool } from "./juliaRepl.js";
 import { sbclReplTool } from "./sbclRepl.js";
 import { shellreplTool } from "./shellrepl.js";
 import { getPolyreplVersion } from "../version.js";
+import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
 import { t } from "../i18n/index.js";
@@ -528,15 +529,25 @@ export const polyreplTool = {
     }
 
     // Forward to the underlying tool; AbortSignal passes through.
+    // RF-NMCP-020: one polyrepl invocation = one MCP tool execution. The
+    // budget opens INSIDE the serialized section (never while queued) and is
+    // closed in a finally block, so a failed/timed-out turn cannot leak it.
     const delegateResult = (await serializeSession(
       projectRoot,
-      () => (delegate.execute as any)(
-        _toolCallId,
-        { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
-        signal,
-        _onUpdate,
-        ctx as any,
-      ),
+      async () => {
+        const turn = beginMcpTurn({ projectRoot });
+        try {
+          return await (delegate.execute as any)(
+            _toolCallId,
+            { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
+            signal,
+            _onUpdate,
+            ctx as any,
+          );
+        } finally {
+          endMcpTurn(turn);
+        }
+      },
       { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
     )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
     // Thread the chosen language into result.details so renderResult can

@@ -602,9 +602,13 @@ export class LuaReplSession {
           });
         }
       };
+      // RF-09 fix (TDZ): `onData` is assigned further below; an already-aborted
+      // signal reaches cleanup() BEFORE that assignment, so the reference must
+      // exist (and be optional) instead of hitting a temporal dead zone.
+      let onData: ((buf: Buffer) => void) | null = null;
       const cleanup = (): void => {
         clearTimeout(timer);
-        stdout.off("data", onData);
+        if (onData) stdout.off("data", onData);
         child.off("exit", onExit);
         signal?.removeEventListener("abort", onAbort);
       };
@@ -627,7 +631,7 @@ export class LuaReplSession {
         }
         signal.addEventListener("abort", onAbort, { once: true });
       }
-      const onData = (buf: Buffer): void => {
+      onData = (buf: Buffer): void => {
         if (settled) return;
         this.leftover += buf.toString("utf8");
         for (;;) {

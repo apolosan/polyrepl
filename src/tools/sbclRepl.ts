@@ -206,6 +206,16 @@ export const sbclReplTool = {
       // per session (shared gate re-armed on session_start / session_compact).
       helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
+      // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
+      subtasks: pipeline.subtasks
+        ? {
+            tasks: pipeline.subtasks.state.subtasks,
+            contextAnchored: pipeline.subtasks.contextAnchored,
+            summaries: pipeline.subtasks.summaries,
+            queued: pipeline.subtasks.queued,
+            ...(pipeline.subtasks.notice ? { notice: pipeline.subtasks.notice } : {}),
+          }
+        : undefined,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
       context: pipeline.contextSection,

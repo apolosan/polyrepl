@@ -72,7 +72,7 @@ import {
   type Subtask,
   type SubtaskState,
 } from "../repl/subtasks.js";
-import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
+import { createSyntheticSubagentRunner, dispatchSubtasks } from "../rlm/orchestrator.js";
 import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent, appendLearningEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -317,14 +317,7 @@ const t0 = Date.now();
       subtasksState = subtasksResult.state;
       subtasksContextAnchored = subtasksResult.contextAnchored ?? false;
       subtasksNotice = subtasksResult.notice;
-      const syntheticRunner: SubagentRunner = {
-        async runSubagent(sub, _sharedStatePath): Promise<SubagentResult> {
-          return {
-            summary: `[${sub.kind}/${sub.mode}] ${sub.title}`,
-            completedAt: new Date().toISOString(),
-          };
-        },
-      };
+      const syntheticRunner = createSyntheticSubagentRunner();
       const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
       // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: see luarepl.ts note.
       const dispatchOptions = applyJevDispatchOptions(

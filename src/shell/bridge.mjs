@@ -7,7 +7,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ---------- Audit P-02: env strip (RF-SH-029) ----------
-export const SAFE_ENV_KEYS = ["PATH", "HOME", "LANG", "TERM", "EDITOR", "PWD", "SHLVL", "_"];
+export const SAFE_ENV_KEYS = ["PATH", "HOME", "LANG", "TERM", "EDITOR", "PWD", "SHLVL", "_", "POLYREPL_MCP"];
 export const SECRET_REGEX = /(?:TOKEN|KEY|PASSWORD|SECRET|PRIVATE|CREDENTIAL|APIKEY|ACCESS)/i;
 
 /**
@@ -591,6 +591,10 @@ export class ShellSession {
     // NOT re-injected, so a large shared map is not re-sent every turn.
     this.knownShellKeys = new Set();
     this.helpersDirs = Array.isArray(opts.helpersDirs) ? opts.helpersDirs.slice() : [];
+    // RF-NMCP-020: the host-side turn budget (id + ledger dir) is injected into
+    // every turn so the out-of-process `mcp_call` CLI can enforce the single
+    // MCP execution. Absent provider = legacy unlimited behaviour.
+    this.mcpTurnProvider = typeof opts.mcpTurnProvider === "function" ? opts.mcpTurnProvider : null;
     this.defaultTimeoutMs = opts.defaultTimeoutMs || 10000;
     // Memory guard: a runaway producer (e.g. `yes`) must not grow the Node
     // heap without bound. The full stream is still consumed so the sentinels
@@ -660,7 +664,7 @@ export class ShellSession {
       "POLYREPL_MCP_CLI=" + JSON.stringify(mcpCli),
       "mcp_servers() { bun \"$POLYREPL_MCP_CLI\" servers 2>/dev/null; }",
       "mcp_tools() { bun \"$POLYREPL_MCP_CLI\" tools \"$1\" 2>/dev/null; }",
-      "mcp_call() { local __polyrepl_args=\"${3}\"; [ -z \"$__polyrepl_args\" ] && __polyrepl_args='{}'; bun \"$POLYREPL_MCP_CLI\" call \"$1\" \"$2\" \"$__polyrepl_args\" 2>/dev/null; }",
+      "mcp_call() { local __polyrepl_args=\"${3}\"; [ -z \"$__polyrepl_args\" ] && __polyrepl_args='{}'; POLYREPL_MCP_TURN_ID=\"${POLYREPL_MCP_TURN_ID:-}\" POLYREPL_MCP_TURN_DIR=\"${POLYREPL_MCP_TURN_DIR:-}\" bun \"$POLYREPL_MCP_CLI\" call \"$1\" \"$2\" \"$__polyrepl_args\" 2>/dev/null; }",
       "shopt -s expand_aliases 2>/dev/null || true",
       "declare -A AGENT_STATE 2>/dev/null || true",
       "__polyrepl_persist() { local __p=\"$1\"; " + buildStateDumpScript("$__p") + "; }",
@@ -738,12 +742,20 @@ export class ShellSession {
       }
       ts.timer = setTimeout(() => this._handleTimeout(ts), timeoutMs);
       const persist = this.statePath ? '__polyrepl_persist "' + this.statePath + '"' : ":";
+      // RF-NMCP-020: publish THIS turn's budget to the shell before the user
+      // code runs; `mcp_call` forwards it to the one-shot CLI process.
+      const mcpTurn = this.mcpTurnProvider ? this.mcpTurnProvider() : null;
+      const mcpTurnLines = [
+        "POLYREPL_MCP_TURN_ID=" + shellQuote(mcpTurn ? mcpTurn.id : ""),
+        "POLYREPL_MCP_TURN_DIR=" + shellQuote(mcpTurn ? mcpTurn.dir : ""),
+      ];
       // RF-XLANG-02: inject shared keys the live shell is missing. Injected
       // lines run before the START sentinel, so they never enter the turn output.
       const injectLines = sharedBridge ? this._sharedStateInjectionLines() : [];
       const lines = [
         ...injectLines,
         persist,
+        ...mcpTurnLines,
         "printf 'POLYREPL_MARK_" + nonce + "_START\\n'",
         "{",
         trimmed,

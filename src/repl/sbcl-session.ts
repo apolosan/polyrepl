@@ -5,11 +5,17 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { currentMcpTurn, type McpTurnBudget } from "../mcp/turn-budget.js";
 
 const BRIDGE_PATH = resolve(fileURLToPath(import.meta.url), "../../sbcl/bridge.lisp");
 const HELPERS_PATH = resolve(dirname(BRIDGE_PATH), "helpers.lisp");
 
 export interface SbclExecuteResult { ok: boolean; value: string; error?: string; }
+
+/** RF-NMCP-020: per-turn MCP budget published to the `mcp-call` CLI shim. */
+export interface SbclSessionOptions {
+  mcpTurnProvider?: () => McpTurnBudget | null;
+}
 
 let cleanupRegistered = false;
 function registerGlobalCleanup(): void {
@@ -28,7 +34,7 @@ export class SbclReplSession {
   public readonly projectRoot: string;
   private readonly statePath: string | null;
 
-  constructor(projectRoot = process.cwd()) {
+  constructor(projectRoot = process.cwd(), private readonly opts: SbclSessionOptions = {}) {
     const candidate = resolve(projectRoot || process.cwd());
     const rootExists = existsSync(candidate) && statSync(candidate).isDirectory();
     this.projectRoot = rootExists ? candidate : process.cwd();
@@ -110,7 +116,7 @@ export class SbclReplSession {
     const child = this.child;
     if (!child?.stdin?.writable) return { ok: false, value: "", error: "session not writable" };
     const nonce = randomBytes(8).toString("hex");
-    const frame = nonce + " b64:" + Buffer.from(code, "utf8").toString("base64") + "\n";
+    const frame = nonce + " b64:" + Buffer.from(this.withMcpTurn(code), "utf8").toString("base64") + "\n";
     return new Promise<SbclExecuteResult>((resolvePromise) => {
       let settled = false;
       const finish = (result: SbclExecuteResult): void => {
@@ -146,6 +152,20 @@ export class SbclReplSession {
     });
   }
 
+  /**
+   * RF-NMCP-020: `mcp-call` shells out to the one-shot CLI, so the per-turn
+   * budget travels via the process environment (`sb-posix:setenv`, inherited by
+   * `uiop:run-program`). A leading form keeps the user code's last value intact
+   * and resets stale values when a non-polyrepl caller uses the session.
+   */
+  private withMcpTurn(code: string): string {
+    const turn = this.opts.mcpTurnProvider?.() ?? null;
+    const q = (value: string): string => '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+    const id = q(turn?.id ?? "");
+    const dir = q(turn?.dir ?? "");
+    return `(progn (sb-posix:setenv "POLYREPL_MCP_TURN_ID" ${id} 1) (sb-posix:setenv "POLYREPL_MCP_TURN_DIR" ${dir} 1) nil)\n${code}`;
+  }
+
   kill(): void {
     const child = this.child;
     this.child = null;
@@ -160,7 +180,7 @@ export function getSbclSession(projectRoot = ""): SbclReplSession {
   registerGlobalCleanup();
   let session = sessions.get(projectRoot);
   if (!session || !session["child"]) {
-    session = new SbclReplSession(projectRoot);
+    session = new SbclReplSession(projectRoot, { mcpTurnProvider: () => currentMcpTurn() });
     sessions.set(projectRoot, session);
   }
   return session;

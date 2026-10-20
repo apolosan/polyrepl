@@ -47,6 +47,12 @@ import {
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
 import { createJevPythonChannel } from "../repl/jev_python_channel.js";
+import { generateSubtasks, type Subtask, type SubtaskState } from "../repl/subtasks.js";
+import {
+  createSyntheticSubagentRunner,
+  dispatchSubtasks,
+} from "../rlm/orchestrator.js";
+import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -260,6 +266,36 @@ export const jsreplTool = {
       const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
       const { keys: stateKeys, dump } = await persistSnapshotSafe(session, timeoutMs);
 
+      // RF-160..RF-167: [SUBTASKS] decomposition + dispatch — same contract as
+      // Lua/Python, hard cap of 3 tasks (1 trunk + up to 2 subagents).
+      let subtasksState: SubtaskState | null = null;
+      let subtasksContextAnchored = false;
+      let subtasksNotice: string | undefined;
+      let dispatchSummaries: string[] = [];
+      let queuedTasks: Subtask[] = [];
+      try {
+        const decomposition = await generateSubtasks(
+          { input: paramsObj.code, language: "js", previousContext: prevCtx?.general },
+          llmQueryForTurn,
+        );
+        subtasksState = decomposition.state;
+        subtasksContextAnchored = decomposition.contextAnchored ?? false;
+        subtasksNotice = decomposition.notice;
+        const dispatch = await dispatchSubtasks(
+          decomposition.state.subtasks,
+          `${projectRoot}/.agent/snapshots/agent_state.json`,
+          createSyntheticSubagentRunner(),
+          applyJevDispatchOptions({ signal }, { kernel: createJevPythonChannel() }),
+        );
+        dispatchSummaries = dispatch.subagentResults.map(
+          (r) => r.result.summary ?? r.result.error ?? "(no summary)",
+        );
+        queuedTasks = dispatch.queued;
+      } catch (err) {
+        // RNF-27: the pipeline never breaks the turn.
+        subtasksNotice = `(subtasks unavailable — ${err instanceof Error ? err.message : String(err)})`;
+      }
+
       // RF-2003/RF-2008: situation capture + recommendations refresh (learner ON only).
       if (learningActive) {
         const situationResult = await generateSituation(
@@ -337,6 +373,16 @@ export const jsreplTool = {
         output: turnOutput,
         helpers: helpersCatalog,
         learning: learningSections.learning,
+        // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
+        subtasks: subtasksState
+          ? {
+              tasks: subtasksState.subtasks,
+              contextAnchored: subtasksContextAnchored,
+              summaries: dispatchSummaries,
+              queued: queuedTasks,
+              ...(subtasksNotice ? { notice: subtasksNotice } : {}),
+            }
+          : undefined,
         situation: learningSections.situation,
         recommendedActions: learningSections.recommendedActions,
         context: contextSection,

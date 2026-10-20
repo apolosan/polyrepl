@@ -85,7 +85,8 @@ export function buildSubLlmToolHooks(projectRoot: string): ToolLoopHooks | undef
         specs.push({
           name: "mcp_call",
           description:
-            "Call any tool on a configured MCP server by name (use for servers not listed directly)." +
+            "Call any tool on a configured MCP server by name (use for servers not listed directly). " +
+            "RF-NMCP-020: at most ONE MCP tool execution per polyrepl invocation — a second call is refused with turn_budget_exhausted." +
             (parts.length > 0 ? ` Known tools — ${parts.join("; ")}` : ""),
           parameters: {
             type: "object",

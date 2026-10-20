@@ -5,11 +5,17 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { currentMcpTurn, type McpTurnBudget } from "../mcp/turn-budget.js";
 
 const BRIDGE_PATH = resolve(fileURLToPath(import.meta.url), "../../julia/bridge.jl");
 const PROJECT_PATH = dirname(BRIDGE_PATH);
 
 export interface JuliaExecuteResult { ok: boolean; value: string; error?: string; }
+
+/** RF-NMCP-020: per-turn MCP budget published to the `mcp_call` CLI shim. */
+export interface JuliaSessionOptions {
+  mcpTurnProvider?: () => McpTurnBudget | null;
+}
 
 let cleanupRegistered = false;
 function registerGlobalCleanup(): void {
@@ -28,7 +34,7 @@ export class JuliaReplSession {
   public readonly projectRoot: string;
   private readonly statePath: string | null;
 
-  constructor(projectRoot = process.cwd()) {
+  constructor(projectRoot = process.cwd(), private readonly opts: JuliaSessionOptions = {}) {
     const candidate = resolve(projectRoot || process.cwd());
     const rootExists = existsSync(candidate) && statSync(candidate).isDirectory();
     this.projectRoot = rootExists ? candidate : process.cwd();
@@ -112,7 +118,7 @@ export class JuliaReplSession {
     const child = this.child;
     if (!child?.stdin?.writable) return { ok: false, value: "", error: "session not writable" };
     const nonce = randomBytes(8).toString("hex");
-    const frame = nonce + " b64:" + Buffer.from(code, "utf8").toString("base64") + "\n";
+    const frame = nonce + " b64:" + Buffer.from(this.withMcpTurn(code), "utf8").toString("base64") + "\n";
     return new Promise<JuliaExecuteResult>((resolvePromise) => {
       let settled = false;
       const finish = (result: JuliaExecuteResult): void => {
@@ -148,6 +154,20 @@ export class JuliaReplSession {
     });
   }
 
+  /**
+   * RF-NMCP-020: the Julia bridge runs `mcp_call` through the one-shot CLI in a
+   * child process; the per-turn budget travels via ENV. The prefix is a
+   * self-contained block (scope-free) so the user's last-expression value and
+   * stdout are byte-identical to the unwrapped code; an empty turn must reset
+   * stale values from a previous polyrepl execution.
+   */
+  private withMcpTurn(code: string): string {
+    const turn = this.opts.mcpTurnProvider?.() ?? null;
+    const id = JSON.stringify(turn?.id ?? "");
+    const dir = JSON.stringify(turn?.dir ?? "");
+    return `begin\nENV["POLYREPL_MCP_TURN_ID"] = ${id}\nENV["POLYREPL_MCP_TURN_DIR"] = ${dir}\nnothing\nend\n${code}`;
+  }
+
   kill(): void {
     const child = this.child;
     this.child = null;
@@ -162,7 +182,7 @@ export function getJuliaSession(projectRoot = ""): JuliaReplSession {
   registerGlobalCleanup();
   let session = sessions.get(projectRoot);
   if (!session || !session["child"]) {
-    session = new JuliaReplSession(projectRoot);
+    session = new JuliaReplSession(projectRoot, { mcpTurnProvider: () => currentMcpTurn() });
     sessions.set(projectRoot, session);
   }
   return session;

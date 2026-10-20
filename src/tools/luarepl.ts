@@ -61,7 +61,7 @@ import {
   type Subtask,
   type SubtaskState,
 } from "../repl/subtasks.js";
-import { dispatchSubtasks, type SubagentRunner, type SubagentResult } from "../rlm/orchestrator.js";
+import { createSyntheticSubagentRunner, dispatchSubtasks } from "../rlm/orchestrator.js";
 import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
@@ -296,15 +296,7 @@ export const luareplTool = {
       // produces a synthetic summary derived from the task title + mode; a
       // future iteration may replace this with real per-task execution
       // (e.g., spawning a child REPL session sharing AGENT_STATE).
-      const syntheticRunner: SubagentRunner = {
-        async runSubagent(sub, _sharedStatePath): Promise<SubagentResult> {
-          // Synthetic summary — honest degradation (RNF-27) for the MVP.
-          return {
-            summary: `[${sub.kind}/${sub.mode}] ${sub.title}`,
-            completedAt: new Date().toISOString(),
-          };
-        },
-      };
+      const syntheticRunner = createSyntheticSubagentRunner();
       const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
       // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: when
       // POLYREPL_JEV_FANOUT and POLYREPL_JEV_RERANK are unset, applyJevDispatchOptions

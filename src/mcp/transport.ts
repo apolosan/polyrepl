@@ -24,7 +24,10 @@ export type McpErrorClass =
   | "circuit_open"
   | "approval_required"
   | "unknown_tool"
-  | "malformed";
+  | "malformed"
+  // RF-NMCP-020: one MCP tool execution per polyrepl invocation.
+  | "turn_budget_exhausted"
+  | "budget_unavailable";
 
 export class McpTransportError extends Error {
   readonly error_class: McpErrorClass;

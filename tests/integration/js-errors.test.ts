@@ -17,8 +17,14 @@ let proc: ChildProcessWithoutNullStreams;
 const responses: Resp[] = [];
 beforeAll(async () => {
   proc = spawn("node", [BRIDGE], { stdio: ["pipe", "pipe", "pipe"] });
+  let lineBuf = "";
   proc.stdout.on("data", (chunk: Buffer) => {
-    for (const line of chunk.toString("utf8").split("\n")) {
+    lineBuf += chunk.toString("utf8");
+    for (;;) {
+      const nl = lineBuf.indexOf("\n");
+      if (nl < 0) break;
+      const line = lineBuf.slice(0, nl);
+      lineBuf = lineBuf.slice(nl + 1);
       if (!line.trim()) continue;
       const r = parseResp(line);
       if (r) responses.push(r);

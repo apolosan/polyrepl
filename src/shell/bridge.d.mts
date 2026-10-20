@@ -120,6 +120,8 @@ export interface ShellSessionOptions {
   defaultTimeoutMs?: number;
   maxOutputBytes?: number;
   env?: Record<string, unknown>;
+  /** RF-NMCP-020: per-turn MCP budget published to the `mcp_call` CLI shim. */
+  mcpTurnProvider?: () => { id: string; dir: string } | null;
 }
 
 export declare class ShellSession {

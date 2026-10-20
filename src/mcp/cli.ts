@@ -32,6 +32,13 @@ async function main(argv: string[]): Promise<void> {
     process.exit(op === undefined ? 2 : 0);
   }
 
+  // RF-NMCP-013: the kill switch must reach the out-of-process shims too. Fail
+  // fast with the SAME structured payload as any other CLI error (exit 0) so a
+  // shell/Julia/Lisp script never aborts mid-way (RF-NMCP-019d).
+  if (process.env.POLYREPL_MCP === "0") {
+    fail("disabled", "native MCP is disabled (POLYREPL_MCP=0)");
+  }
+
   const manager = new McpManager({ projectRoot: process.cwd(), autoSweep: false });
   try {
     if (op === "servers") {

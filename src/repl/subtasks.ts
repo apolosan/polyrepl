@@ -34,8 +34,13 @@ export const SUBTASKS_CAP = 4000;
 const CONTEXT_EVIDENCE_CAP = 2000;
 /** Per-title length cap (UI brevity). */
 const SUBTASK_TITLE_CAP = 80;
-/** Maximum number of subtasks returned in a single shot (deterministic bound). */
-const SUBTASK_MAX_COUNT = 16;
+/**
+ * RF-167: maximum number of subtasks per polyrepl invocation.
+ * 1 trunk (executed by the main agent) + up to 2 non-trunk tasks dispatched to
+ * subagents. With the decomposition sub-LLM that is 3 RLM calls per turn, so a
+ * polyrepl call never invokes more than 4 LLMs in total (3 sub-LLMs + main).
+ */
+export const SUBTASK_MAX_COUNT = 3;
 
 export type SubtaskKind = "trunk" | "branch" | "individual";
 export type SubtaskMode = "parallel" | "sequential";
@@ -49,11 +54,23 @@ export interface Subtask {
   mode: SubtaskMode;
 }
 
+/** RF-167: every polyrepl backend has a decomposition profile. */
+export type SubtaskLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
+
+const LANGUAGE_PROFILE: Record<SubtaskLanguage, { label: string; fence: string }> = {
+  lua: { label: "Lua script", fence: "```lua" },
+  python: { label: "Python script", fence: "```python" },
+  js: { label: "JavaScript script", fence: "```js" },
+  julia: { label: "Julia script", fence: "```julia" },
+  lisp: { label: "Common Lisp script", fence: "```lisp" },
+  shell: { label: "POSIX shell script", fence: "```bash" },
+};
+
 export interface SubtaskRequest {
   /** The user-supplied [INPUT] script (capped before sending to sub-LLM). */
   input: string;
-  /** RF-94: language hint for the prompt fence + INPUT label. */
-  language: "lua" | "python";
+  /** RF-94/RF-167: language hint for the prompt fence + INPUT label. */
+  language: SubtaskLanguage;
   /**
    * RF-166: rolling session [CONTEXT] (context_general) — anchors the
    * decomposition to the running narrative so branches EXTEND the context
@@ -128,11 +145,12 @@ function isMode(v: unknown): v is SubtaskMode {
  */
 export function buildSubtasksPrompt(
   input: string,
-  language: "lua" | "python",
+  language: SubtaskLanguage,
   opts: { previousContext?: string } = {},
 ): string {
-  const scriptLabel = language === "python" ? "Python script" : "Lua script";
-  const fenceOpen = "```" + language;
+  const profile = LANGUAGE_PROFILE[language] ?? LANGUAGE_PROFILE.lua;
+  const scriptLabel = profile.label;
+  const fenceOpen = profile.fence;
   const prev = opts.previousContext ?? "";
   const trimmedPrev = prev.trim();
   const hasPrev = trimmedPrev.length > 0;
@@ -186,7 +204,8 @@ export function buildSubtasksPrompt(
     "",
     "OUTPUT CONTRACT",
     "- Return ONLY the JSON array — NO preamble, NO closing remarks, NO markdown fence.",
-    "- At most " + SUBTASK_MAX_COUNT + " subtasks total.",
+    "- At most " + SUBTASK_MAX_COUNT + " subtasks total (1 trunk + up to 2 non-trunk):",
+    "  one polyrepl invocation must never fan out beyond 3 sub-LLM tasks.",
     "- Every title <= 80 chars, trimmed, concrete (action verb + object when possible).",
     "- One trunk is mandatory; zero or multiple trunks is INVALID (will be rejected).",
     "",

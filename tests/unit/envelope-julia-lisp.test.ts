@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { buildEnvelope, buildCollapsedPreview } from "../../src/repl/envelope.js";
 
 const JULIA_BASE = {
-  env: { lang: "julia" as const, node: "1.10.0", rep: "julia", polyrepl: "0.21.2" },
+  env: { lang: "julia" as const, node: "1.10.0", rep: "julia", polyrepl: "0.22.0" },
   stateKeys: ["counter"],
   agentVersion: 1,
   input: "println(\"hello, julia\")\n2 + 2",
@@ -18,7 +18,7 @@ const JULIA_BASE = {
 };
 
 const LISP_BASE = {
-  env: { lang: "lisp" as const, node: "2.4.0", rep: "sbcl", polyrepl: "0.21.2" },
+  env: { lang: "lisp" as const, node: "2.4.0", rep: "sbcl", polyrepl: "0.22.0" },
   stateKeys: ["counter"],
   agentVersion: 1,
   input: "(write-line \"hello, lisp\")\n(+ 1 2)",

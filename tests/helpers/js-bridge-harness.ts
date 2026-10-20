@@ -15,6 +15,8 @@ export class JsBridge {
   private responses: JsTurnResult[] = [];
   private rawLines: string[] = [];
   private n = 0;
+  /** Cross-chunk line buffer: the boot frame is ~38 KB and pipes split it. */
+  private lineBuffer = "";
   readonly requests: JsHostRequest[] = [];
   private reply: ((req: JsHostRequest) => string) | null = null;
 
@@ -24,7 +26,12 @@ export class JsBridge {
       env: env ? { ...process.env, ...env } : process.env,
     });
     this.proc.stdout.on("data", (chunk: Buffer) => {
-      for (const line of chunk.toString("utf8").split("\n")) {
+      this.lineBuffer += chunk.toString("utf8");
+      for (;;) {
+        const nl = this.lineBuffer.indexOf("\n");
+        if (nl < 0) break;
+        const line = this.lineBuffer.slice(0, nl);
+        this.lineBuffer = this.lineBuffer.slice(nl + 1);
         if (!line.trim()) continue;
         this.rawLines.push(line);
         const m = /^<<JSREPL:([0-9a-f]+):(OK|ERR|REQ):([0-9a-f]*)>>$/.exec(line.trim());

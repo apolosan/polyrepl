@@ -204,6 +204,22 @@ function splitParallel(
  * The function NEVER throws — every subagent failure is captured into its
  * result record so the main turn continues (RNF-27).
  */
+/**
+ * RF-162/RF-167: deterministic synthetic runner used by every backend when no
+ * per-task executor is wired. It NEVER invokes an LLM, so dispatch cannot
+ * exceed the turn's LLM budget (RNF-27: honest degradation).
+ */
+export function createSyntheticSubagentRunner(): SubagentRunner {
+  return {
+    async runSubagent(sub, _sharedStatePath): Promise<SubagentResult> {
+      return {
+        summary: `[${sub.kind}/${sub.mode}] ${sub.title}`,
+        completedAt: new Date().toISOString(),
+      };
+    },
+  };
+}
+
 export async function dispatchSubtasks(
   subtasks: readonly Subtask[],
   sharedStatePath: string,

@@ -35,6 +35,7 @@ import {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
+import { currentMcpTurn } from "../mcp/turn-budget.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { ShellBackend } from "../repl/backend-shell.js";
@@ -123,6 +124,9 @@ async function getSession(projectRoot: string): Promise<ShellSession> {
     statePath,
     helpersDirs: [shellHelpersDir()],
     defaultTimeoutMs: 10_000,
+    // RF-NMCP-020: the shell runs `mcp_call` in a separate process, so the
+    // single-call budget is carried by env vars injected per turn.
+    mcpTurnProvider: () => currentMcpTurn(),
   });
   sessions.set(projectRoot, session);
   return session;
@@ -331,6 +335,16 @@ export const shellreplTool = {
       // per session (shared gate re-armed on session_start / session_compact).
       helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
+      // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
+      subtasks: pipeline.subtasks
+        ? {
+            tasks: pipeline.subtasks.state.subtasks,
+            contextAnchored: pipeline.subtasks.contextAnchored,
+            summaries: pipeline.subtasks.summaries,
+            queued: pipeline.subtasks.queued,
+            ...(pipeline.subtasks.notice ? { notice: pipeline.subtasks.notice } : {}),
+          }
+        : undefined,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
       context: pipeline.contextSection,
