@@ -57,8 +57,9 @@ describe("RF-typesafeai-any-repl: source wiring of the Jev kernels", () => {
       expect(arg).toContain("createJevPythonChannel");
       expect(arg.trim()).not.toBe("undefined");
     }
-    // dispatch kernel + reflection gate/escalate kernel + score provider.
-    expect(callArguments(source, "createJevPythonChannel").length).toBeGreaterThanOrEqual(3);
+    // reflection gate/escalate kernel + score provider (the dispatch kernel was
+    // removed together with the [SUBTASKS] feature on 2026-10-20).
+    expect(callArguments(source, "createJevPythonChannel").length).toBeGreaterThanOrEqual(2);
   });
 
   it("W2: jsrepl.ts builds every Jev kernel from the Python channel (not the node session)", () => {

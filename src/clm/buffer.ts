@@ -11,10 +11,6 @@ export type ClmEditOp =
 
 export type PushResult = { ok: true } | { ok: false; reason: string };
 // Helper for narrowing
-export function failReason(r: PushResult): string {
-  return r.ok ? '' : r.reason;
-}
-
 export class ClmEditBuffer {
   private ops: ClmEditOp[] = [];
   push(op: ClmEditOp): PushResult {

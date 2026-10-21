@@ -86,7 +86,6 @@ export const enUs: Record<string, string> = {
   "mcp.section.state.auth": "needs-auth",
   "mcp.section.state.direct": "direct",
   "env.section.HELPERS": "HELPERS",
-  "env.section.SUBTASKS": "SUBTASKS",
   "env.section.LEARNING": "LEARNING",
   "env.section.STATE": "STATE",
   "env.section.INPUT": "INPUT",
@@ -168,14 +167,6 @@ export const enUs: Record<string, string> = {
   "usage.language": "usage: /polyrepl language [<id>]",
 
 // === feat_full_i18n_coverage_plan — Cycle 1 keys ===
-// Synthetic runner
-"runner.kind.trunk": "trunk",
-"runner.kind.branch": "branch",
-"runner.kind.individual": "individual",
-"runner.mode.parallel": "parallel",
-"runner.mode.sequential": "sequential",
-// Synthetic runner summary format prefix
-"runner.summary.prefix": "[",
 
 // NOTICE_NO_LLM messages
 "notice.noLlm.reflection": "[no-llm] reflection unavailable — synthetic",
@@ -185,10 +176,8 @@ export const enUs: Record<string, string> = {
   "notice.unsafe.armed": "[SHREPL] unsafe confirmation armed for the NEXT shell turn (one-shot) — destructive commands are allowed once, then the gate closes again.",
 "notice.learning.invalid": "usage: /polyrepl learning on|off",
 "notice.noLlm.context": "[no-llm] context unavailable — synthetic",
-"notice.noLlm.subtasks": "[no-llm] subtasks unavailable — synthetic",
 
-// Error notice inline labels (when subtasks/analysis/context unavailable)
-"notice.subtasks.unavailable": "(subtasks unavailable",
+// Error notice inline labels (when analysis/context unavailable)
 "notice.analysis.unavailable": "(analysis unavailable",
 "notice.context.unavailable": "(context unavailable",
 
@@ -207,15 +196,6 @@ export const enUs: Record<string, string> = {
 "action.ms": "ms",
 "action.bytes": "bytes",
 
-// [SUBTASKS] plan header (RF-IO-16)
-"subtasks.plan.header": "plan (",
-
-// Synthetic subagent summary labels (RF-IO-17)
-"subagent.summary.trunk": "[SUBTRUNK]",
-"subagent.summary.branch": "[SUBBRANCH]",
-"subagent.summary.individual": "[SUBINDIVIDUAL]",
-"subagent.summary.parallel": "parallel",
-"subagent.summary.sequential": "sequential",
 
 // [DUMP] body lines (RF-IO-18)
 "dump.body.header": "[DUMP]",

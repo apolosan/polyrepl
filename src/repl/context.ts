@@ -410,7 +410,6 @@ export function buildContextPrompt(
     : evidence.input;
   const ok = evidence.ok ? "ok" : `error: ${evidence.error ?? "unknown"}`;
   const lines: string[] = [];
-  lines.push(`[SUBTASK] context summarization`);
   lines.push(`[INPUT] ${inp}`);
   lines.push(`[OUTPUT] ${out}`);
   lines.push(`[STATUS] ${ok}`);

@@ -128,8 +128,6 @@ export const TOP_K_MAX = 7;
 export const MIN_SAMPLES_DEFAULT = 20;
 export const MIN_SAMPLES_MIN = 5;
 export const MIN_SAMPLES_MAX = 500;
-export const BODIES_ENABLED_DEFAULT = false;
-
 function clampInt(value: unknown, lo: number, hi: number, fallback: number): number {
   const n = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
   if (!Number.isFinite(n)) return fallback;

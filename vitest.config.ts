@@ -9,7 +9,7 @@ export default defineConfig({
     slowTestThreshold: 30_000,
     slowTestTimeout: 120_000,
     hookTimeout: 120_000,
-    env: { PYREPL_LIBHUB_AUTOINSTALL: "0" },
+    env: { PYREPL_LIBHUB_AUTOINSTALL: "0", PYTHONDONTWRITEBYTECODE: "1" },
     fileParallelism: false,
     setupFiles: ["./tests/setup/reset-i18n.ts"],
   },

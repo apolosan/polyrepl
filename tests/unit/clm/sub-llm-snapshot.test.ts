@@ -1,5 +1,5 @@
 // tests/unit/clm/sub-llm-snapshot.test.ts
-// Item 5: sub-LLMs (context/subtasks/reflection) accept an optional MirrorSnapshot
+// Item 5: sub-LLMs (context/reflection) accept an optional MirrorSnapshot
 // and surface it in the prompt. Backward-compatible: absent snapshot = old prompt.
 import { describe, expect, it } from "vitest";
 import { buildContextPrompt } from "../../../src/repl/context.js";

@@ -668,10 +668,6 @@ export function autoProvisionToolchains(opts: { onNotice?: (message: string) => 
 }
 
 /** Test isolation: forget the in-flight promise. */
-export function resetToolchainBootstrapForTests(): void {
-  bootstrapping = null;
-}
-
 /** `/polyrepl binaries install|status` implementation. */
 export async function handleBinariesSubcommand(
   sub: string[],

@@ -1,3 +1,31 @@
+## [0.23.0] - 2026-10-21
+
+### Removed
+- **Dead code (sanitization pass, 2026-10-20).** `src/repl/luajit-integration.ts` + `src/repl/luajit-probe.ts` had zero production importers (only their own test) — deleted with `tests/unit/repl/luajit-probe.test.ts`. Twenty-two exported values with no reference anywhere in `src/` or `tests/` were deleted (`registerSbclRepl`, `registerJuliaRepl`, `annotateSnapshot`, `getRecentObservations`, `manualCompact`, `formatBytes`, `failReason`, `maybeCitationCheck` + its duplicate `CitationResult`/`CitationCtx` aliases in `redact.ts`, `resolveShellBin`, `quoteJsString`, `buildContextRecoverSnippet`, `parseContextRecoverOutput`, `buildPythonContextRecoverSnippet`, `SHELLREPL_EXTENSION_ROOT`, `BODIES_ENABLED_DEFAULT`, `resetUserPrefsForTests`, `resetToolchainBootstrapForTests`, `resetConsumeResolverForTests`, `resetNormalizeResolverForTests`, `resetHybridResolverForTests`, `_setClmBufferForTests`, `getClmBufferForSession`). Six orphan i18n keys from the synthetic subagent runner (`runner.kind.*`, `runner.mode.*`, `runner.summary.prefix`) dropped from both catalogs.
+- **Bytecode in the published package.** `scripts/copy-assets.mjs` copied `src/python/**` verbatim, so 260 `.pyc` files (four `__pycache__` trees) shipped inside `dist/` (`package.json#files`). The copy now filters `__pycache__`/`*.pyc`, and the existing residue was purged from `src/` and `dist/`.
+- **Stale `[SUBTASKS]` documentation.** `docs/POLYREPL_FEATURE_LIST.md` now marks the envelope row and §15 as REMOVED 2026-10-20.
+- **`pyrepl.ts` misindented learner-CLI block** (cosmetic; no behaviour change).
+- **`[SUBTASKS]` / `[SUBTAREFAS]` envelope section and its whole pipeline (user instruction 2026-10-20).** The section, the sub-LLM decomposition, the subagent dispatcher and the speculative fan-out / rerank hooks that existed only to serve them are gone: `src/repl/subtasks.ts`, `src/rlm/orchestrator.ts`, `src/rlm/jev_pre_router.ts`, `src/rlm/jev_rerank.ts`, `src/repl/jev_runtime_hooks.ts`, `src/python/helpers/jev_ranker.py`. Every REPL turn now issues **one fewer narrative sub-LLM call** (was 3-4, now 2-3) and no subagent fan-out; `POLYREPL_JEV_FANOUT` / `POLYREPL_JEV_RERANK` no longer have any effect. The envelope keeps its canonical order `ENV, MCP, HELPERS, SITUATION, LEARNING, STATE, INPUT, OUTPUT, REFLECTION, CONTEXT, DUMP, END`; a legacy envelope that still contains `## [SUBTASKS]` parses fine (unknown section, never breaks the others). Walks all six backends (Lua/Python/JS/Julia/Lisp/shell), the shared `runLearnerPipeline`, both i18n catalogs and the collapsed preview. Plan: `docs/REMOVAL_SUBTASKS.md`. Battery: `tests/unit/subtasks-removal.test.ts` (37). Existing tests that pinned the removed feature were deleted/edited under Restriction 15 exception (d) — registered in `.agent/tests_modified.json`.
+
+### Added
+- **MCP over a Unix socket for Julia / Common Lisp (RF-CONF-08..12, Option A).** The two backends no longer spawn `bun dist/mcp/cli.js` per MCP call: they talk to a per-project **broker** over AF_UNIX with NDJSON frames, and fall back to the CLI only when the socket is absent, refused, or disabled. New modules: `src/mcp/frame-codec.ts` (pure NDJSON codec, 1 MiB cap, partial-read safe), `src/mcp/socket-path.ts` (`sun_path`-safe hashed path + never-unlink-a-non-socket guard), `src/mcp/socket-server.ts` (Guard/Adapter over `McpManager`: token, frame size, lifecycle, 0600/0700, `unref`), `src/mcp/broker.ts` (process entry, 2 min idle exit, SIGTERM cleanup), `src/mcp/broker-spawn.ts` (lazy one-per-root bootstrap + kill switch).
+  - Measured on this host: warm `mcp_call` **2.2 ms** median (1.9-3.9) over the socket vs **343.5 ms** median (333-362) through the one-shot CLI — **~156x**. `mcp_servers` (no server handshake): 0.05 ms vs 40.0 ms.
+  - Budget parity: the turn travels in the frame and is consumed once by `McpManager.call`; a second call in the same turn answers `turn_budget_exhausted` (verified end-to-end against the real sequential-thinking server).
+  - Bridges: Julia uses stdlib `Sockets` (no dependency), SBCL uses `sb-bsd-sockets` and one stream per connection; both keep the CLI as documented fallback. Pooled sessions republish `POLYREPL_MCP_SOCK`/`_TOKEN` every turn.
+  - Shell: kept on the CLI by measurement (`socat -t` costs >= 1 s per call, CLI is 40 ms) but no longer swallows failures — a missing `bun` or empty output returns `{ok:false,error_class:"spawn"}`.
+  - Kill switch: `POLYREPL_MCP_SOCKET=0`. Batteries: `mcp-frame-codec` (12), `mcp-socket-path` (6), `mcp-socket-server` (13), `mcp-broker-spawn` (6), `mcp-channel-wiring` (12).
+
+### Changed
+- **Six-backend conformance (RF-CONF-01..07, user instruction 2026-10-21).** The six REPLs now render the SAME envelope and run the SAME workflow, with only the documented per-language peculiarities differing:
+  - `[DUMP]` is rendered by **all six** (it was absent in JS by RF-POLY-02-JS — now superseded — and in Lua/Python, which computed the dump and dropped it). Amends `RF-POLY-02-JS`; `tests/integration/jsrepl-output-hygiene.test.ts` + `jsrepl-context.test.ts` updated accordingly.
+  - `AGENT_VERSION` is live in shell/Julia/Lisp (it was hardcoded `1`/`0`/`0`); `[ENV]` reports the real host `node=<version>` in Julia/Lisp (was `"?"`).
+  - JavaScript short-circuits a pre-aborted signal like the other five (`[CANCELLED] jsrepl turn aborted before start`).
+  - One shared guideline builder (`src/tools/conformance.ts#backendGuidelines`) feeds all six tools, so helpers/MCP/state/timeout guidance cannot reach one backend and miss the others; Julia/Lisp/shell gained the guideline set they never had.
+  - An infrastructure failure is journaled as `session_error` (backend + message) by shell/Julia/Lisp, which previously left no trace in `.agent/events.log`.
+  - `ENVELOPE_CANONICAL_LABELS` now lists all 13 rendered sections in render order (`SITUATION` and `RECOMMENDED_ACTIONS` were missing), so the localized reverse-map resolves `[SITUAÇÃO]`/`[AÇÕES_RECOMENDADAS]`.
+  - Dead code: the unreachable Python ENV arm in `luarepl.ts` was removed.
+  - Battery: `tests/unit/repl-conformance.test.ts` (38). Matrix + documented peculiarities: `tests/REQUIREMENTS.md` §"Six-backend conformance matrix".
+
 ## [0.22.0] - 2026-10-20
 
 ### Added
@@ -126,7 +154,6 @@
 - `bunx --no-install vitest run tests/unit/clm/` → 274 passed (33 files, 22s)
 - `bunx --no-install tsc --noEmit` → 0 errors
 - `bun run build` → 0 errors, 0 warnings, 44 packs generated
-
 
 ### Added
 - **Typed `AgentStateDocument` utility (RF-AGENT-STATE-01..08).** `src/repl/agent-state.ts` provides versioned documents, legacy detection/migration, atomic writes and type-tagged wrappers, covered by 8 tests in `tests/unit/repl/agent-state-canonical.test.ts`. This utility is distinct from the active interpreter exchange file: runtime sessions share JSON-shaped values in `.agent/snapshots/agent_state.json` as a raw UTF-8 JSON map. The distinction and remaining boundaries are documented in `docs/GENERAL_FIX_PLAN.md` and `tests/REQUIREMENTS.md`.

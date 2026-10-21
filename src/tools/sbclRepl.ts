@@ -43,6 +43,9 @@ import {
 import { runLearnerPipeline, recordLearnerTurn } from "../repl/learner-pipeline.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
+import { backendGuidelines } from "./conformance.js";
+import { appendEvent, journalPathFor } from "../repl/journal.js";
+import { ensureMcpBroker } from "../mcp/broker-spawn.js";
 
 const extensionRootPath = resolveExtensionRoot();
 /**
@@ -104,14 +107,19 @@ function readHelpersCatalog(): string {
   return cachedHelpersCatalog;
 }
 
+
+/** RF-CONF-02: live AGENT_VERSION per projectRoot (same semantics as LuaReplSession.agentVersion). */
+const agentVersions = new Map<string, number>();
+function currentAgentVersion(root: string): number { return agentVersions.get(root) ?? 1; }
+function bumpAgentVersion(root: string): void { agentVersions.set(root, currentAgentVersion(root) + 1); }
+
 export const sbclReplTool = {
   name: "sbclRepl",
   label: "SBCL REPL",
   description: "Execute Common Lisp code in a persistent SBCL REPL.",
   promptSnippet: "Run Common Lisp code in a persistent SBCL REPL.",
-  promptGuidelines: [
-    "Use sbclRepl when the user asks for Common Lisp code. Do NOT use for Lua, Python, Julia, or JavaScript.",
-  ],
+  // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
+  promptGuidelines: backendGuidelines("lisp"),
   parameters: Type.Object({
     code: Type.String({ description: "Common Lisp source code to execute" }),
     timeout_ms: Type.Optional(Type.Integer({ minimum: 100, maximum: 1_800_000, description: "Execution timeout in milliseconds (default 30000)." })),
@@ -132,6 +140,8 @@ export const sbclReplTool = {
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
+    // RF-CONF-12: publish the MCP socket contract before the session spawns (env inheritance).
+    ensureMcpBroker(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 30000, 100), 1_800_000);
     const { getSbclSession } = await import("../repl/sbcl-session.js");
     const session = getSbclSession(projectRoot);
@@ -143,13 +153,22 @@ export const sbclReplTool = {
       // Even on infrastructure failures, render an envelope so the renderer
       // shows the correct ## [LISPREPL] header (instead of falling back to
       // raw text and being misclassified as LUAREPL).
+      // RF-CONF-07: an infrastructure failure MUST reach the journal (AGENTS.md §12 diagnosis path).
+      try {
+        appendEvent(journalPathFor(projectRoot), {
+          event: "session_error",
+          backend: "lisp",
+          error: e instanceof Error ? e.message : String(e),
+        });
+      } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
         mcp: mcpSectionForTurn(projectRoot),
-        env: { lang: "lisp", node: "?", rep: "sbcl", polyrepl: getPolyreplVersion() },
+        env: { lang: "lisp", node: process.version.replace(/^v/, ""), rep: "sbcl", polyrepl: getPolyreplVersion() },
         stateKeys: [],
-        agentVersion: 0,
+        agentVersion: currentAgentVersion(projectRoot),
         input: params.code,
         output: `SBCL session error: ${e instanceof Error ? e.message : String(e)}. Is sbcl on PATH?`,
+        dump: { ok: false as const, reason: "session error" },
       });
       return {
         content: [{ type: "text" as const, text: envelope }],
@@ -164,11 +183,13 @@ export const sbclReplTool = {
     const stateKeys = readAgentStateKeys(snapshotPath);
     const prevStateKeys = lastStateKeys.get(projectRoot);
     const dumpMeta = readSnapshotMeta(snapshotPath);
+    // RF-CONF-01: [DUMP] is rendered on every turn, success or failure.
+    if (r.ok) bumpAgentVersion(projectRoot);
     const dumpSection = r.ok
       ? (dumpMeta && dumpMeta.bytes > 0
           ? { ok: true as const, path: snapshotPath, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
           : { ok: false as const, reason: "snapshot not present" })
-      : undefined;
+      : { ok: false as const, reason: r.error ?? "turn failed before snapshot" };
 
     // RF-LP-93: learner + JEV pipeline (context, situation, recommendations,
     // learning, reflection). Degrades gracefully without a sub-LLM/JEV.
@@ -197,30 +218,20 @@ export const sbclReplTool = {
 
     const envelope = buildEnvelope({
       mcp: mcpSectionForTurn(projectRoot),
-      env: { lang: "lisp", node: "?", rep: "sbcl", polyrepl: getPolyreplVersion() },
+      env: { lang: "lisp", node: process.version.replace(/^v/, ""), rep: "sbcl", polyrepl: getPolyreplVersion() },
       stateKeys,
-      agentVersion: 0,
+      agentVersion: currentAgentVersion(projectRoot),
       input: params.code,
       output: pipeline.turnOutput,
       // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
       // per session (shared gate re-armed on session_start / session_compact).
       helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
-      // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
-      subtasks: pipeline.subtasks
-        ? {
-            tasks: pipeline.subtasks.state.subtasks,
-            contextAnchored: pipeline.subtasks.contextAnchored,
-            summaries: pipeline.subtasks.summaries,
-            queued: pipeline.subtasks.queued,
-            ...(pipeline.subtasks.notice ? { notice: pipeline.subtasks.notice } : {}),
-          }
-        : undefined,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
       context: pipeline.contextSection,
       reflection: pipeline.reflection,
-      ...(dumpSection ? { dump: dumpSection } : {}),
+      dump: dumpSection,
     });
 
     recordLearnerTurn({
@@ -294,7 +305,3 @@ export const sbclReplTool = {
     );
   },
 };
-
-export function registerSbclRepl(pi: ExtensionAPI): void {
-  pi.registerTool(sbclReplTool as unknown as Parameters<typeof pi.registerTool>[0]);
-}

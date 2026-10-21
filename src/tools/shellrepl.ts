@@ -41,6 +41,7 @@ import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { ShellBackend } from "../repl/backend-shell.js";
 import { getPolyreplVersion } from "../version.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { backendGuidelines } from "./conformance.js";
 import { consumeUnsafeConfirm } from "../repl/unsafe-confirm.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
@@ -147,6 +148,12 @@ interface ShellTurnDetails {
   sharedState?: { path: string; keys: number; removed?: number } | { path: string; error: string };
 }
 
+
+/** RF-CONF-02: live AGENT_VERSION per projectRoot (same semantics as LuaReplSession.agentVersion). */
+const agentVersions = new Map<string, number>();
+function currentAgentVersion(root: string): number { return agentVersions.get(root) ?? 1; }
+function bumpAgentVersion(root: string): void { agentVersions.set(root, currentAgentVersion(root) + 1); }
+
 export const shellreplTool = {
   name: "shellrepl",
   label: "Shell REPL",
@@ -157,6 +164,8 @@ export const shellreplTool = {
     "Parent env is sanitized (no TOKEN/KEY/PASSWORD leak); every turn is wrapped in a monotonic sentinel nonce. " +
     "Destructive commands (rm -rf, dd to raw devices, mkfs, find -delete, shutil.rmtree, awk system()) require unsafe_confirm=true for the turn. " +
     "Prefer the consolidated `polyrepl` tool with the persisted shell hint; this entry exists for direct LLM invocation.",
+  // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
+  promptGuidelines: backendGuidelines("shell"),
   language: "shell" as const,
   parameters: Type.Object({
     code: Type.String({ description: "POSIX shell snippet to execute on the SHELL backend." }),
@@ -216,13 +225,22 @@ export const shellreplTool = {
         ...(allowUnsafe ? { allowUnsafe: true } : {}),
       });
     } catch (e) {
+      // RF-CONF-07: an infrastructure failure MUST reach the journal (AGENTS.md §12 diagnosis path).
+      try {
+        appendEvent(journalPathFor(projectRoot), {
+          event: "session_error",
+          backend: "shell",
+          error: e instanceof Error ? e.message : String(e),
+        });
+      } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
         mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
         stateKeys: [],
-        agentVersion: 0,
+        agentVersion: currentAgentVersion(projectRoot),
         input: params.code,
         output: `Shell session error: ${e instanceof Error ? e.message : String(e)}`,
+        dump: { ok: false as const, reason: "session error" },
       });
       return {
         content: [{ type: "text" as const, text: envelope }],
@@ -260,6 +278,7 @@ export const shellreplTool = {
         ]
           .filter((line) => line.length > 0)
           .join("\n");
+    if (result.ok) bumpAgentVersion(projectRoot);
     const dumpSection = dumpMeta && dumpMeta.bytes > 0
       ? {
           ok: true as const,
@@ -328,23 +347,13 @@ export const shellreplTool = {
         polyrepl: getPolyreplVersion(),
       },
       stateKeys,
-      agentVersion: 1,
+      agentVersion: currentAgentVersion(projectRoot),
       input: params.code,
       output: pipeline.turnOutput,
       // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
       // per session (shared gate re-armed on session_start / session_compact).
       helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
-      // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
-      subtasks: pipeline.subtasks
-        ? {
-            tasks: pipeline.subtasks.state.subtasks,
-            contextAnchored: pipeline.subtasks.contextAnchored,
-            summaries: pipeline.subtasks.summaries,
-            queued: pipeline.subtasks.queued,
-            ...(pipeline.subtasks.notice ? { notice: pipeline.subtasks.notice } : {}),
-          }
-        : undefined,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
       context: pipeline.contextSection,
@@ -447,4 +456,3 @@ export const shellreplTool = {
 };
 
 // Reference extension root so parity tests can spot when the tool was loaded.
-export const SHELLREPL_EXTENSION_ROOT = resolveExtensionRoot();

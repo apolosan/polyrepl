@@ -47,15 +47,9 @@ import {
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
 import { createJevPythonChannel } from "../repl/jev_python_channel.js";
-import { generateSubtasks, type Subtask, type SubtaskState } from "../repl/subtasks.js";
-import {
-  createSyntheticSubagentRunner,
-  dispatchSubtasks,
-} from "../rlm/orchestrator.js";
-import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
-import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
@@ -64,6 +58,7 @@ import { JsBackend } from "../repl/backend-js.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
 
 const extensionRootPath = resolveExtensionRoot();
@@ -149,6 +144,8 @@ export const jsreplTool = {
   name: "jsrepl",
   label: "JavaScript REPL",
   description: JSREPL_DESCRIPTION,
+  // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
+  promptGuidelines: backendGuidelines("js"),
   parameters: params,
 
   async execute(
@@ -159,6 +156,8 @@ export const jsreplTool = {
     ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown }; ui?: unknown },
   ): Promise<AgentToolResult<unknown>> {
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-CONF-04: pre-aborted signal -> fail fast, no bridge boot (parity with the other five).
+    if (signal?.aborted) throw new Error("[CANCELLED] jsrepl turn aborted before start");
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     // RF-typesafeai-credential-ts (JS surface): best-effort load of the
@@ -211,7 +210,8 @@ export const jsreplTool = {
 
       // Mirrors the pyrepl wiring. Returns null when the gate is closed (graceful
       // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
-      const llmQueryForTurn = rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined;
+      // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
+      const llmQueryForTurn = narrativeQueryFor(rlm, signal);
 
       const learningActive = recallLearningActive(projectRoot);
       // RF-2015 (JS surface): the learner CLI is a PYTHON module; the JS session's
@@ -265,36 +265,6 @@ export const jsreplTool = {
       });
       const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
       const { keys: stateKeys, dump } = await persistSnapshotSafe(session, timeoutMs);
-
-      // RF-160..RF-167: [SUBTASKS] decomposition + dispatch — same contract as
-      // Lua/Python, hard cap of 3 tasks (1 trunk + up to 2 subagents).
-      let subtasksState: SubtaskState | null = null;
-      let subtasksContextAnchored = false;
-      let subtasksNotice: string | undefined;
-      let dispatchSummaries: string[] = [];
-      let queuedTasks: Subtask[] = [];
-      try {
-        const decomposition = await generateSubtasks(
-          { input: paramsObj.code, language: "js", previousContext: prevCtx?.general },
-          llmQueryForTurn,
-        );
-        subtasksState = decomposition.state;
-        subtasksContextAnchored = decomposition.contextAnchored ?? false;
-        subtasksNotice = decomposition.notice;
-        const dispatch = await dispatchSubtasks(
-          decomposition.state.subtasks,
-          `${projectRoot}/.agent/snapshots/agent_state.json`,
-          createSyntheticSubagentRunner(),
-          applyJevDispatchOptions({ signal }, { kernel: createJevPythonChannel() }),
-        );
-        dispatchSummaries = dispatch.subagentResults.map(
-          (r) => r.result.summary ?? r.result.error ?? "(no summary)",
-        );
-        queuedTasks = dispatch.queued;
-      } catch (err) {
-        // RNF-27: the pipeline never breaks the turn.
-        subtasksNotice = `(subtasks unavailable — ${err instanceof Error ? err.message : String(err)})`;
-      }
 
       // RF-2003/RF-2008: situation capture + recommendations refresh (learner ON only).
       if (learningActive) {
@@ -373,22 +343,13 @@ export const jsreplTool = {
         output: turnOutput,
         helpers: helpersCatalog,
         learning: learningSections.learning,
-        // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
-        subtasks: subtasksState
-          ? {
-              tasks: subtasksState.subtasks,
-              contextAnchored: subtasksContextAnchored,
-              summaries: dispatchSummaries,
-              queued: queuedTasks,
-              ...(subtasksNotice ? { notice: subtasksNotice } : {}),
-            }
-          : undefined,
         situation: learningSections.situation,
         recommendedActions: learningSections.recommendedActions,
         context: contextSection,
         reflection,
-        // RF-POLY-02 (JS surface): the envelope carries NO [DUMP] section. The dump
-        // outcome stays observable through the journal event below.
+        // RF-CONF-01 (amends RF-POLY-02-JS): the [DUMP] section is part of the shared
+        // envelope contract. The journal keeps `dumpOk` as before — the section is additive.
+        dump,
       });
       lastStateKeys.set(projectRoot, stateKeys);
 
@@ -495,6 +456,12 @@ export const jsreplTool = {
     } catch (e) {
       // Session/boot failure (no Node, bridge crash, restore failure) — reported,
       // never thrown, so the model always gets an actionable message.
+      // RF-CONF-07: and journaled, exactly like the other five backends.
+      appendEvent(journalPath, {
+        event: "session_error",
+        backend: "js",
+        error: e instanceof Error ? e.message : String(e),
+      });
       return {
         content: [{ type: "text" as const, text: `JSREPL: turn failed: ${(e as Error).message}` }],
         details: { polyreplLanguage: "js" as const, ok: false, status: "error", error: true },

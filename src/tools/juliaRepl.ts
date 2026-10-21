@@ -43,6 +43,9 @@ import {
 import { runLearnerPipeline, recordLearnerTurn } from "../repl/learner-pipeline.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { getPolyreplVersion } from "../version.js";
+import { backendGuidelines } from "./conformance.js";
+import { appendEvent, journalPathFor } from "../repl/journal.js";
+import { ensureMcpBroker } from "../mcp/broker-spawn.js";
 
 const extensionRootPath = resolveExtensionRoot();
 /**
@@ -105,14 +108,19 @@ function readHelpersCatalog(): string {
   return cachedHelpersCatalog;
 }
 
+
+/** RF-CONF-02: live AGENT_VERSION per projectRoot (same semantics as LuaReplSession.agentVersion). */
+const agentVersions = new Map<string, number>();
+function currentAgentVersion(root: string): number { return agentVersions.get(root) ?? 1; }
+function bumpAgentVersion(root: string): void { agentVersions.set(root, currentAgentVersion(root) + 1); }
+
 export const juliaReplTool = {
   name: "juliaRepl",
   label: "Julia REPL",
   description: "Execute Julia code in a persistent Julia REPL.",
   promptSnippet: "Run Julia code in a persistent REPL.",
-  promptGuidelines: [
-    "Use juliaRepl when the user asks for Julia code. Do NOT use for Lua, Python, or JavaScript.",
-  ],
+  // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
+  promptGuidelines: backendGuidelines("julia"),
   parameters: Type.Object({
     code: Type.String({ description: "Julia source code to execute" }),
     timeout_ms: Type.Optional(Type.Integer({ minimum: 100, maximum: 1_800_000, description: "Execution timeout in milliseconds (default 60000)." })),
@@ -133,6 +141,8 @@ export const juliaReplTool = {
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
+    // RF-CONF-12: publish the MCP socket contract before the session spawns (env inheritance).
+    ensureMcpBroker(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 60000, 100), 1_800_000);
     const { getJuliaSession } = await import("../repl/julia-session.js");
     const session = getJuliaSession(projectRoot);
@@ -144,13 +154,22 @@ export const juliaReplTool = {
       // Even on infrastructure failures, render an envelope so the renderer
       // shows the correct ## [JULIAREPL] header (instead of falling back to
       // raw text and being misclassified as LUAREPL).
+      // RF-CONF-07: an infrastructure failure MUST reach the journal (AGENTS.md §12 diagnosis path).
+      try {
+        appendEvent(journalPathFor(projectRoot), {
+          event: "session_error",
+          backend: "julia",
+          error: e instanceof Error ? e.message : String(e),
+        });
+      } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
         mcp: mcpSectionForTurn(projectRoot),
-        env: { lang: "julia", node: "?", rep: "julia", polyrepl: getPolyreplVersion() },
+        env: { lang: "julia", node: process.version.replace(/^v/, ""), rep: "julia", polyrepl: getPolyreplVersion() },
         stateKeys: [],
-        agentVersion: 0,
+        agentVersion: currentAgentVersion(projectRoot),
         input: params.code,
         output: `Julia session error: ${e instanceof Error ? e.message : String(e)}. Is julia on PATH?`,
+        dump: { ok: false as const, reason: "session error" },
       });
       return {
         content: [{ type: "text" as const, text: envelope }],
@@ -165,11 +184,13 @@ export const juliaReplTool = {
     const stateKeys = readAgentStateKeys(snapshotPath);
     const prevStateKeys = lastStateKeys.get(projectRoot);
     const dumpMeta = readSnapshotMeta(snapshotPath);
+    // RF-CONF-01: [DUMP] is rendered on every turn, success or failure.
+    if (r.ok) bumpAgentVersion(projectRoot);
     const dumpSection = r.ok
       ? (dumpMeta && dumpMeta.bytes > 0
           ? { ok: true as const, path: snapshotPath, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
           : { ok: false as const, reason: "snapshot not present" })
-      : undefined;
+      : { ok: false as const, reason: r.error ?? "turn failed before snapshot" };
 
     // RF-JR-93: learner + JEV pipeline (context, situation, recommendations,
     // learning, reflection). Degrades gracefully without a sub-LLM/JEV.
@@ -198,30 +219,20 @@ export const juliaReplTool = {
 
     const envelope = buildEnvelope({
       mcp: mcpSectionForTurn(projectRoot),
-      env: { lang: "julia", node: "?", rep: "julia", polyrepl: getPolyreplVersion() },
+      env: { lang: "julia", node: process.version.replace(/^v/, ""), rep: "julia", polyrepl: getPolyreplVersion() },
       stateKeys,
-      agentVersion: 0,
+      agentVersion: currentAgentVersion(projectRoot),
       input: params.code,
       output: pipeline.turnOutput,
       // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
       // per session (shared gate re-armed on session_start / session_compact).
       helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
-      // RF-167: [SUBTASKS] is produced by every backend (cap 3 per turn).
-      subtasks: pipeline.subtasks
-        ? {
-            tasks: pipeline.subtasks.state.subtasks,
-            contextAnchored: pipeline.subtasks.contextAnchored,
-            summaries: pipeline.subtasks.summaries,
-            queued: pipeline.subtasks.queued,
-            ...(pipeline.subtasks.notice ? { notice: pipeline.subtasks.notice } : {}),
-          }
-        : undefined,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
       context: pipeline.contextSection,
       reflection: pipeline.reflection,
-      ...(dumpSection ? { dump: dumpSection } : {}),
+      dump: dumpSection,
     });
 
     recordLearnerTurn({
@@ -295,7 +306,3 @@ export const juliaReplTool = {
     );
   },
 };
-
-export function registerJuliaRepl(pi: ExtensionAPI): void {
-  pi.registerTool(juliaReplTool as unknown as Parameters<typeof pi.registerTool>[0]);
-}

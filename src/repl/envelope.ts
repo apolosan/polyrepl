@@ -34,13 +34,6 @@ export interface EnvelopeInput {
   reflection?: string;
   /** RF-74: rolling session context — context_general only, plain user-facing language. */
   context?: string;
-  /**
-   * RF-160/RF-164/RF-166: optional [SUBTASKS] section payload. When supplied
-   * AND the `tasks` array is non-empty, the builder renders a [SUBTASKS]
-   * section between [ENV] (or [HELPERS] when present) and [STATE], carrying
-   * the structured decomposition plan and (optionally) the dispatch summaries.
-   */
-  subtasks?: EnvelopeSubtasks;
   /** RF-616: body of the [LEARNING] section; absent when the learner has no card yet. */
   learning?: string;
   dump?: 
@@ -56,23 +49,11 @@ export interface EnvelopeInput {
 }
 export interface EnvelopeSection {
   /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "SUBTASKS" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
+  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
   lang?: string;
-}
-export interface EnvelopeSubtasks {
-  /** RF-160/RF-161: structured Subtask list (canonical order via orderSubtasks). */
-  tasks: Array<{ title: string; kind: "trunk" | "branch" | "individual"; mode: "parallel" | "sequential" }>;
-  /** RF-166: true when the decomposition was anchored to a previous [CONTEXT]. */
-  contextAnchored?: boolean;
-  /** RF-165: optional one-line summaries from each non-trunk subagent. */
-  summaries?: string[];
-  /** RF-162: tasks that were queued (>3 total). */
-  queued?: Array<{ title: string; kind: "trunk" | "branch" | "individual"; mode: "parallel" | "sequential" }>;
-  /** Optional explicit degradation notice (RNF-27). */
-  notice?: string;
 }
 
 const FENCE_LUA = "\x60\x60\x60lua";
@@ -101,8 +82,8 @@ const FENCE_CLOSE = "\x60\x60\x60";
  * works regardless of which UI locale the envelope was rendered under.
  */
 export const ENVELOPE_CANONICAL_LABELS = [
-  "ENV", "MCP", "HELPERS", "SUBTASKS", "LEARNING", "STATE", "INPUT", "OUTPUT",
-  "REFLECTION", "CONTEXT", "DUMP", "END",
+  "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "INPUT",
+  "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "DUMP", "END",
 ] as const;
 
 /**
@@ -228,19 +209,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       lang: "text",
     });
   }
-  // RF-2003: [SITUATION] between [HELPERS] and [SUBTASKS], only when captured.
+  // RF-2003: [SITUATION] between [HELPERS] and [STATE], only when captured.
   if (input.situation !== undefined && input.situation !== "") {
     sections.push({ label: "SITUATION", body: input.situation, lang: "text" });
   }
-  // RF-164: [SUBTASKS] between [HELPERS] and [STATE], only when there is at least one task.
-  if (input.subtasks && input.subtasks.tasks.length > 0) {
-    sections.push({
-      label: "SUBTASKS",
-      body: buildSubtasksBody(input.subtasks),
-      lang: "text",
-    });
-  }
-  // RF-616: [LEARNING] between [SUBTASKS] and [STATE] — the learner's status is read BEFORE the
+  // RF-616: [LEARNING] between [SITUATION] and [STATE] — the learner's status is read BEFORE the
   // model plans the turn, and it is additive: without a card the canonical order is unchanged.
   if (input.learning !== undefined) {
     sections.push({ label: "LEARNING", body: input.learning, lang: "text" });
@@ -298,64 +271,6 @@ function renderSection(section: EnvelopeSection): string {
       ? FENCE_LISP
       : FENCE_TEXT;
   return `${header}\n${fence}\n${section.body}\n${FENCE_CLOSE}`;
-}
-/**
- * RF-164: build the [SUBTASKS] section body. Renders each task as
- * "<title>  [<kind>/<mode>]" and adds contextual markers (context-anchored,
- * queue overflow count, optional summaries, optional notice).
- */
-export function buildSubtasksBody(s: EnvelopeSubtasks): string {
-  const lines: string[] = [];
-  // RNF-28: enforce canonical ordering (trunk first, branches before individuals,
-  // parallel before sequential within each kind) regardless of input order.
-  const ordered = orderTasksForEnvelope(s.tasks);
-  // Plan header
-  lines.push(`plan (${ordered.length} task${ordered.length === 1 ? "" : "s"}${s.contextAnchored ? ", context-anchored" : ""}):`);
-  // Each task on its own line
-  for (const t of ordered) {
-    lines.push(`  - ${t.title}  [${t.kind}/${t.mode}]`);
-  }
-  // Optional summaries (RF-165) — aligned to dispatch order
-  if (s.summaries && s.summaries.length > 0) {
-    lines.push("");
-    lines.push("subagent dispatch:");
-    for (const sum of s.summaries) {
-      lines.push(`  - ${sum}`);
-    }
-  }
-  // Queue overflow (RF-162)
-  if (s.queued && s.queued.length > 0) {
-    lines.push("");
-    lines.push(`queued: ${s.queued.length} task${s.queued.length === 1 ? "" : "s"} (await next free subagent)`);
-  }
-  // Degradation notice (RNF-27)
-  if (s.notice) {
-    lines.push("");
-    lines.push(s.notice);
-  }
-  return lines.join("\n");
-}
-
-/**
- * RNF-28 (envelope variant): canonical ordering for [SUBTASKS] rendering.
- * Same rules as the orchestrator's orderSubtasks: trunk first; branches
- * before individuals; within a kind, parallel-mode ahead of sequential-mode;
- * stable ASCII tiebreak on title for full determinism.
- */
-function orderTasksForEnvelope(
-  tasks: ReadonlyArray<{ title: string; kind: "trunk" | "branch" | "individual"; mode: "parallel" | "sequential" }>,
-): Array<{ title: string; kind: "trunk" | "branch" | "individual"; mode: "parallel" | "sequential" }> {
-  const rankKind = (k: "trunk" | "branch" | "individual"): number =>
-    k === "trunk" ? 0 : k === "branch" ? 1 : 2;
-  const rankMode = (m: "parallel" | "sequential"): number =>
-    m === "parallel" ? 0 : 1;
-  return [...tasks].sort((a, b) => {
-    const rk = rankKind(a.kind) - rankKind(b.kind);
-    if (rk !== 0) return rk;
-    const rm = rankMode(a.mode) - rankMode(b.mode);
-    if (rm !== 0) return rm;
-    return a.title < b.title ? -1 : a.title > b.title ? 1 : 0;
-  });
 }
 
 /**
@@ -447,20 +362,10 @@ export function buildCollapsedPreview(
       : language === "shell"
       ? "## [SHREPL]"
       : "## [LUAREPL]";
-  // RF-164: SUBTASKS count surfaced in the collapsed preview when the section is present.
-  // RF-330-b: section.label is the bare canonical English form (no brackets).
-  const subtaskSection = sections.find((s) => s.label === "SUBTASKS");
-  // body is an array of lines (per parseEnvelopeSections); join to match the body string.
-  const subtaskBody = Array.isArray(subtaskSection?.body)
-    ? subtaskSection!.body.join("\n")
-    : (subtaskSection?.body ?? "");
-  const subtaskMatch = subtaskBody.match(/plan \((\d+) tasks?\b/);
-  const subtaskCount = subtaskMatch ? subtaskMatch[1] : null;
-  const subtaskSummary = subtaskCount ? ` · SUBTASKS: ${subtaskCount} task${subtaskCount === "1" ? "" : "s"}` : "";
   return [
     header,
     envLine,
-    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · CONTEXT: ${contextLines} ln${subtaskSummary}`,
+    `STATE: ${stateSummary} · INPUT: ${inputLines} ln · OUTPUT: ${outputLines} ln · REFLECTION: ${reflectionLines} ln · CONTEXT: ${contextLines} ln`,
     "_ctrl+o to expand — full envelope preserved in model context_",
   ].join("\n");
 }

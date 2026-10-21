@@ -161,18 +161,3 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
  * Convenience: apply size trailer to all blocks in a snapshot that exceed
  * the limits. Returns a new snapshot (does not mutate).
  */
-export function annotateSnapshot(snap: ContextDocumentSnapshot): ContextDocumentSnapshot {
-  return {
-    ...snap,
-    blocks: snap.blocks.map((b) => annotateBlockIfOversize(b) as typeof b),
-  };
-}
-
-export function getRecentObservations(turnId: string): string[] {
-  return getObservations(turnId);
-}
-
-export function manualCompact(snap: ContextDocumentSnapshot, clmEnabled: boolean) {
-  return runManualCompact(snap, { clmEnabled });
-}
-

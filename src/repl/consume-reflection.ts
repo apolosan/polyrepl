@@ -164,10 +164,6 @@ function getConsumeResolver(locale?: LocaleId): (marker: string) => SubsectionKe
 }
 
 /** Reset the consume-resolver cache (test isolation). */
-export function resetConsumeResolverForTests(): void {
-  _consumeResolverCache.clear();
-}
-
 export function consumeReflection(
   prose: ReflectionProse,
   locale?: LocaleId,

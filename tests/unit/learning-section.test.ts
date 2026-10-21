@@ -130,23 +130,22 @@ describe("[LEARNING] section", () => {
   });
 
   // RF-616: additive by construction — without a card the RF-06 canonical order is untouched
-  // (regression sentinel for the six-section contract); with a card it lands between SUBTASKS
-  // and STATE, early enough to be read before the model plans the turn.
-  it("RF-616 is silent without a card and ordered after SUBTASKS with one", () => {
+  // (regression sentinel for the six-section contract); with a card it lands before STATE,
+  // early enough to be read before the model plans the turn.
+  it("RF-616 is silent without a card and ordered before STATE with one", () => {
     const without = buildEnvelopeSections({ ...base } as never).map((s) => s.label);
     expect(without).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
     const withCard = buildEnvelopeSections({ ...base, learning: formatLearningBody(CARD) } as never).map(
       (s) => s.label,
     );
-    // No subtasks in this fixture, so the card-backed section sits directly after [ENV].
+    // No optional section in this fixture, so the card-backed section sits directly after [ENV].
     expect(withCard).toEqual(["ENV", "LEARNING", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
     const withAll = buildEnvelopeSections({
       ...base,
       helpers: "catalog",
-      subtasks: { tasks: [{ label: "t", mode: "sequential" }] },
       learning: formatLearningBody(CARD),
     } as never).map((s) => s.label);
-    expect(withAll.indexOf("LEARNING")).toBe(withAll.indexOf("SUBTASKS") + 1);
+    expect(withAll.indexOf("LEARNING")).toBe(withAll.indexOf("HELPERS") + 1);
     expect(withAll.indexOf("LEARNING")).toBeLessThan(withAll.indexOf("STATE"));
   });
 
@@ -162,8 +161,10 @@ describe("[LEARNING] section", () => {
     expect(grab(pt)).toBe("APRENDIZADO");
     expect(pt).not.toContain('"env.section.LEARNING": "LEARNING"');
     expect(ENVELOPE_CANONICAL_LABELS).toContain("LEARNING");
+    // RF-616: [LEARNING] sits between [HELPERS] and [STATE] in the canonical order.
+    // RF-CONF-06: [SITUATION] sits between [HELPERS] and [LEARNING] in the canonical list.
     expect(ENVELOPE_CANONICAL_LABELS.indexOf("LEARNING")).toBe(
-      ENVELOPE_CANONICAL_LABELS.indexOf("SUBTASKS") + 1,
+      ENVELOPE_CANONICAL_LABELS.indexOf("SITUATION") + 1,
     );
   });
 

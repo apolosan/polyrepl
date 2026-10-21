@@ -27,6 +27,24 @@ export interface CompleteOptions {
    */
   locale?: "en-us" | "pt-br";
   /**
+   * RF-NMCP-024: when false, the MCP tool surface is NOT declared for this
+   * call (`context.tools` stays undefined — legacy no-tools call shape),
+   * `toolLoop.tools()` is never invoked (no declaredTools() I/O) and no tool
+   * round is executed — even when a toolLoop is attached to the backend.
+   * The three narrative generators ([CONTEXT], [SITUATION],
+   * [REFLECTION]) pass false; the REPL host-call path omits the flag and keeps
+   * the tool-enabled default (RF-NMCP-008). Default: true (flag absent).
+   */
+  useTools?: boolean;
+  /**
+   * RF-NMCP-025: per-call provider deadline (Deadline pattern), forwarded as
+   * `timeoutMs` in the provider request options. A provider timeout REJECTS
+   * the call, so the caller's graceful degradation (notice-only section) owns
+   * the failure — the turn never breaks. Unset = provider/host default (the
+   * host-call path is intentionally unbounded by this knob).
+   */
+  timeoutMs?: number;
+  /**
    * RF-220: when true (default), extractAssistantText falls back to
    * ThinkingContent blocks when TextContent is absent. When false, the
    * strict pre-RF-220 behavior is preserved (throw EmptyResponseError on
@@ -53,7 +71,7 @@ export interface LLMBackend {
 // RF-NMCP-008 / RNF-NMCP-006: bounded tool loop for EVERY sub-LLM call.
 //
 // The MCP layer injects hooks here (the single choke point through which all
-// generators run: reflection, context, situation, subtasks, learner, RLM
+// generators run: reflection, context, situation, learner, RLM
 // workers, compaction). When `tools()` returns an empty list the legacy
 // no-tools call shape is preserved byte-for-byte (audit P-09 spirit).
 // ---------------------------------------------------------------------------
@@ -365,8 +383,8 @@ export class EmptyResponseError extends Error {
  *      is malformed AND no string could be extracted at any priority.
  *
  * The marker prefix is mandatory because non-text content and text content
- * use different conventions: downstream parsers (subtasks JSON parser,
- * reflection axis-marker normalizer, context merge) may treat them
+ * use different conventions: downstream parsers (reflection axis-marker
+ * normalizer, context merge) may treat them
  * differently — the marker lets them opt-out via pattern matching.
  */
 export function extractAssistantText(
@@ -603,9 +621,19 @@ export function createHostRegistryBackend(
 ): LLMBackend {
   return {
     async complete(prompt: string, opts?: CompleteOptions): Promise<string> {
-      const options = buildProviderOptions(opts?.signal, sessionId, resolveProviderSessionHeaders(model, sessionId));
+      // RF-NMCP-024: the narrative opt-out is decided per CALL, not per backend,
+      // so one RLM instance serves both surfaces without doubling its budget.
+      const allowTools = opts?.useTools !== false;
+      const options = buildProviderOptions(
+        opts?.signal,
+        sessionId,
+        resolveProviderSessionHeaders(model, sessionId),
+        opts?.timeoutMs,
+      );
       const messages: Context["messages"] = [{ role: "user", content: prompt, timestamp: Date.now() }];
-      const specs = toolLoop ? await toolLoop.tools().catch(() => []) : [];
+      // RF-NMCP-024: skipping specs() keeps the 25 KB tool schema AND the
+      // declaredTools() I/O (RF-NMCP-021/022) off every narrative call.
+      const specs = toolLoop && allowTools ? await toolLoop.tools().catch(() => []) : [];
       const context: Context = {
         ...(opts?.system !== undefined ? { systemPrompt: opts.system } : {}),
         messages,
@@ -619,11 +647,13 @@ export function createHostRegistryBackend(
             }
           : {}),
       };
-      const maxRounds = toolLoop?.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
+      const maxRounds = allowTools ? toolLoop?.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS : 0;
       let last: AssistantMessage | null = null;
       for (let round = 0; ; round += 1) {
         // Erros do registry NÃO são engolidos: propagam para caller/budget/journal.
         last = await registry.complete(model, context, options);
+        // RF-NMCP-024: maxRounds 0 on the narrative path = single-shot, even if
+        // the model still emits a toolCall block.
         const calls = toolLoop && round < maxRounds ? extractToolCalls(last) : [];
         if (calls.length === 0) break;
         messages.push(last);
@@ -663,11 +693,17 @@ function buildProviderOptions(
   signal: AbortSignal | undefined,
   sessionId: string | undefined,
   headers: Record<string, string> | undefined,
+  timeoutMs?: number,
 ): Record<string, unknown> | undefined {
   const options: Record<string, unknown> = {};
   if (signal) options.signal = signal;
   if (headers) options.headers = headers;
   if (typeof sessionId === "string" && sessionId.length > 0) options.sessionId = sessionId;
+  // RF-NMCP-025: only a finite, positive deadline is sent — 0/NaN keep the
+  // legacy no-timeout call shape verbatim.
+  if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    options.timeoutMs = timeoutMs;
+  }
   return Object.keys(options).length > 0 ? options : undefined;
 }
 

@@ -72,8 +72,10 @@ describe("PASSO 7 — RLM smoke test coverage (P-10)", () => {
     expect(rlmTests.length).toBeGreaterThanOrEqual(5);
   });
 
-  it("PASSO7-P10-2: required smoke tests exist (orchestrator, chunking, llm-query, redact, memory-store)", () => {
-    const required = ["orchestrator", "chunking", "llm-query", "redact", "memory-store"];
+  // 2026-10-20: "orchestrator" was dropped — the module and its smoke test were removed with
+  // the [SUBTASKS] feature (Restriction 15 exception (d)). The remaining RLM surfaces are pinned.
+  it("PASSO7-P10-2: required smoke tests exist (chunking, llm-query, redact, memory-store)", () => {
+    const required = ["chunking", "llm-query", "redact", "memory-store"];
     for (const smoke of required) {
       expect(rlmTests, `required smoke test "${smoke}" must exist`).toContain(smoke);
     }

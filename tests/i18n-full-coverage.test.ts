@@ -96,10 +96,6 @@ describe("feat_full_i18n_coverage - Cycle 1 catalog parity (RNF-IO-03)", () => {
     expect(pt["prompt.heading.rules"]).toBe("REGRAS");
   });
 
-  it("RF-IO-16: subtasks.plan.header is localized", () => {
-    expect(en["subtasks.plan.header"]).toBe("plan (");
-    expect(pt["subtasks.plan.header"]).toBe("plano (");
-  });
 });
 
 describe("feat_full_i18n_coverage - Cycle 1 t() resolver (RNF-IO-02)", () => {

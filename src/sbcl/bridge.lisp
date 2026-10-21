@@ -2,6 +2,7 @@
 ; Persistent Common Lisp execution bridge used by sbclRepl.
 (require :asdf)
 (require :sb-posix)
+(require :sb-bsd-sockets)   ; RF-CONF-08: AF_UNIX client for the MCP broker channel
 (defpackage polyrepl-bridge (:use :cl))
 (in-package :polyrepl-bridge)
 
@@ -26,9 +27,65 @@
     (error (e)
       (format nil "{\"ok\":false,\"error\":\"~A\",\"error_class\":\"rpc\"}" e))))
 
-(defun mcp-servers () (%mcp-run '("servers")))
-(defun mcp-tools (server) (%mcp-run (list "tools" server)))
-(defun mcp-call (server tool &optional (args "{}")) (%mcp-run (list "call" server tool args)))
+; --- RF-CONF-08: Unix-socket channel -----------------------------------------
+; One connection per SBCL session, one request in flight. The frame is NDJSON produced by
+; the SAME json-encode used for AGENT_STATE, so control characters (newlines included) are
+; escaped and a frame can never span two lines.
+(defvar *mcp-sock* nil)
+(defvar *mcp-id* 0)
+
+(defun %mcp-env (name)
+  (or (sb-ext:posix-getenv name) ""))
+
+(defun mcp-frame (kind &key server tool args)
+  (let ((frame (make-hash-table :test 'equal))
+        (turn (make-hash-table :test 'equal)))
+    (incf *mcp-id*)
+    (setf (gethash "id" frame) *mcp-id*
+          (gethash "token" frame) (%mcp-env "POLYREPL_MCP_SOCK_TOKEN")
+          (gethash "kind" frame) kind)
+    (when server (setf (gethash "server" frame) server))
+    (when tool (setf (gethash "tool" frame) tool))
+    (when args
+      (setf (gethash "args" frame)
+            (handler-case (json-decode args) (error () (make-hash-table :test 'equal)))))
+    (setf (gethash "id" turn) (%mcp-env "POLYREPL_MCP_TURN_ID")
+          (gethash "dir" turn) (%mcp-env "POLYREPL_MCP_TURN_DIR")
+          (gethash "turn" frame) turn)
+    (json-encode frame)))
+
+(defun %mcp-socket-call (payload)
+  (let ((path (%mcp-env "POLYREPL_MCP_SOCK")))
+    (when (and (plusp (length path))
+               (not (string= (%mcp-env "POLYREPL_MCP_SOCKET") "0")))
+      (handler-case
+          (progn
+            (unless (and *mcp-sock* (open-stream-p *mcp-sock*))
+              (let ((socket (make-instance 'sb-bsd-sockets:local-socket :type :stream)))
+                (sb-bsd-sockets:socket-connect socket path)
+                ;; One stream per CONNECTION, reused across calls: creating it per call
+                ;; leaks half-closed streams and exhausts fds over a long session.
+                (setf *mcp-sock*
+                      (sb-bsd-sockets:socket-make-stream
+                       socket :input t :output t :element-type 'character :buffering :line))))
+            (write-line payload *mcp-sock*)
+            (finish-output *mcp-sock*)
+            (read-line *mcp-sock* nil nil))
+        (error ()
+          (ignore-errors (close *mcp-sock*))
+          (setf *mcp-sock* nil)
+          nil)))))
+
+(defun %mcp-dispatch (payload cli-args)
+  (or (%mcp-socket-call payload)        ; RF-CONF-08: socket first
+      (%mcp-run cli-args)))             ; CLI fallback (by design, not an error)
+
+(defun mcp-servers () (%mcp-dispatch (mcp-frame "mcp_servers") '("servers")))
+(defun mcp-tools (server)
+  (%mcp-dispatch (mcp-frame "mcp_tools" :server server) (list "tools" server)))
+(defun mcp-call (server tool &optional (args "{}"))
+  (%mcp-dispatch (mcp-frame "mcp_call" :server server :tool tool :args args)
+                 (list "call" server tool args)))
 
 (defun base64-decode-string (input)
   (let ((alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")

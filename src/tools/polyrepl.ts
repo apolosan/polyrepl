@@ -362,11 +362,6 @@ const userBuiltinPrefByRoot: Map<string, boolean | null> = new Map();
 const userExtensionPrefByRoot: Map<string, boolean | null> = new Map();
 
 /** RF-TOGGLE-IMMEDIATE: test isolation helper — clears both pref caches. */
-export function resetUserPrefsForTests(): void {
-  userBuiltinPrefByRoot.clear();
-  userExtensionPrefByRoot.clear();
-}
-
 /**
  * RF-TOGGLE-IMMEDIATE: persist an explicit user preference for builtins or
  * extensions. Writes to `.agent/polyrepl-state.json`, preserving other keys.

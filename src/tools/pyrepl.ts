@@ -67,20 +67,14 @@ import {
   buildPythonContextRegisterSnippet,
   deriveContextFromScript,
 } from "../repl/context-store.js";
-import {
-  generateSubtasks,
-  type Subtask,
-  type SubtaskState,
-} from "../repl/subtasks.js";
-import { createSyntheticSubagentRunner, dispatchSubtasks } from "../rlm/orchestrator.js";
-import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent, appendLearningEvent, journalPathFor } from "../repl/journal.js";
-import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { LuaReplSession } from "../repl/session.js";
 import { PythonBackend } from "../repl/backend-python.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
 
 // RF-96: alias to the single package version (POLYREPL_VERSION in src/version.ts).
@@ -139,12 +133,8 @@ export const pyreplTool = {
     "Ships a pre-built helper library (pure-Python packs: fs, sh, json, web, mcp, text, state, time, path, framework) — run helpers.list() / helpers.help('<name>') to discover. " +
     "MCP tools are invoked directly from pi — pyrepl is not required for them.",
   promptSnippet: "Execute Python code in a persistent Jupyter kernel REPL (exclusive action environment)",
-  promptGuidelines: [
-    "Use pyrepl when Python tooling is preferred — numerical/scientific/data/ML work, JSON/YAML ergonomics, rich stdlib (pathlib, dataclasses, asyncio), or when the project ecosystem is Python.",
-    "Use pyrepl state rules: keep data in the AGENT_STATE dict (persists across turns); print only what you need to see.",
-    "Use pyrepl for inspection discipline: check type()/len()/sliced previews first, never print the whole object.",
-    "Within pyrepl, PREFER helpers over raw stdlib: fs.read_file(path,{head})/fs.write_file/fs.ls, sh.run(cmd), json.encode/decode, web.fetch, mcp.call, state.get/set, text.peek — helpers return (value, err), never throw; raw open()/subprocess only when no helper matches. Discover BEFORE scripting: helpers.list(), helpers.help('<name>') (params+contract), helpers.search('<kw>').",
-  ],
+  // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
+  promptGuidelines: backendGuidelines("python"),
   parameters: Type.Object({
     code: Type.String({
       description: "Python script to execute in this turn. State between turns: dict AGENT_STATE in the kernel globals.",
@@ -214,26 +204,39 @@ const t0 = Date.now();
     // mcp.* mid-turn (RF-88 CMD resume path).
     const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
     const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
-    const result = rlm || isMcpEnabled()
-      ? await session.execWithHostCalls(
-          params.code,
-          async (req) => {
-            if (isMcpHostKind(req.kind)) return mcpHost(req);
-            if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
-              throw new Error(`Unknown HOST_CALL: ${req.kind}`);
-            }
-            if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
-            return rlm.llmQuery(req.prompt, { signal });
-          },
-          { timeoutMs, signal },
-        )
-      : await session.execute(params.code, { timeoutMs, signal });
+    let result: Awaited<ReturnType<typeof session.execute>>;
+    try {
+      result = rlm || isMcpEnabled()
+        ? await session.execWithHostCalls(
+            params.code,
+            async (req) => {
+              if (isMcpHostKind(req.kind)) return mcpHost(req);
+              if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
+                throw new Error(`Unknown HOST_CALL: ${req.kind}`);
+              }
+              if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
+              return rlm.llmQuery(req.prompt, { signal });
+            },
+            { timeoutMs, signal },
+          )
+        : await session.execute(params.code, { timeoutMs, signal });
+    } catch (err) {
+      // RF-CONF-07: infra failure reaches the journal; the throw contract (RF-07) stays.
+      appendEvent(`${projectRoot}/.agent/events.log`, {
+        event: "session_error",
+        backend: "python",
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
     const durationMs = Date.now() - t0;
     const journalPath = journalPathFor(projectRoot);
     // RF-94: wire the sub-LLM (RLM) when the host provides modelRegistry + model.
     // Mirrors the luarepl wiring. Returns null when the gate is closed (graceful
     // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
-    const llmQueryForTurn = rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined;
+    // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded;
+    // the host-call handler below keeps the tool-enabled default.
+    const llmQueryForTurn = narrativeQueryFor(rlm, signal);
     // RF-72..RF-76: [CONTEXT] pipeline
     let prevCtx: PreviousContext | null = null;
     try {
@@ -297,65 +300,6 @@ const t0 = Date.now();
         event: "context_register_failed",
         error: err instanceof Error ? err.message : String(err),
       });
-    }
-    // RF-160..RF-166: SUBTASKS decomposition pipeline + multi-agent dispatch.
-    // Mirrors the luarepl wiring. Anchored to the rolling session [CONTEXT]
-    // (context_general) so branches EXTEND the context thread and individuals
-    // are ORTHOGONAL to it. The SubagentRunner produces a synthetic summary
-    // (MVP degradation); future iterations may replace it with per-task
-    // execution that shares AGENT_STATE via the canonical JSON snapshot.
-    let subtasksState: SubtaskState | null = null;
-    let subtasksContextAnchored = false;
-    let subtasksNotice: string | undefined;
-    let dispatchSummaries: string[] = [];
-    let queuedTasks: Subtask[] = [];
-    try {
-      const subtasksResult = await generateSubtasks(
-        { input: params.code, language: "python", previousContext: prevCtx?.general },
-        llmQueryForTurn,
-      );
-      subtasksState = subtasksResult.state;
-      subtasksContextAnchored = subtasksResult.contextAnchored ?? false;
-      subtasksNotice = subtasksResult.notice;
-      const syntheticRunner = createSyntheticSubagentRunner();
-      const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
-      // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: see luarepl.ts note.
-      const dispatchOptions = applyJevDispatchOptions(
-        { signal },
-        { kernel: { execute: async (code: string, _timeoutMs?: number) => {
-        // B.3.1: pyrepl.ts is in Python session mode. session.execute() routes
-        // Python code to the PYTHON child process — this IS the PYREPL kernel
-        // for Jev's purposes. Wrap the raw TurnResult into the JSON shape Jev
-        // modules expect: { noul: <n>, ... } for gate/escalate, or the Jev-call
-        // SDK's raw response for system_one_safe. Here we normalize the result to
-        // a JSON string the Jev modules can parse (consistent with the
-        // jupyter-hmac contract they expect).
-        try {
-          const res = await session.execute(code, { timeoutMs: _timeoutMs ?? 30_000 });
-          // Jev helpers consume stdout-trimmed values; return JSON.
-          const out = (res && typeof (res as { output?: unknown }).output === "string")
-            ? (res as { output: string }).output.trim()
-            : "";
-          return out || "{}";
-        } catch (e) {
-          // Propagate as a JSON failure string so the Jev modules' catch-all
-          // wraps it as JevUnavailable at their layer.
-          return JSON.stringify({ error: String(e) });
-        }
-      } } },
-      );
-      const dispatch = await dispatchSubtasks(
-        subtasksState.subtasks,
-        sharedStatePath,
-        syntheticRunner,
-        dispatchOptions,
-      );
-      dispatchSummaries = dispatch.subagentResults.map(
-        (r) => r.result.summary ?? r.result.error ?? "(no summary)",
-      );
-      queuedTasks = dispatch.queued;
-    } catch (err) {
-      subtasksNotice = `(subtasks unavailable — ${err instanceof Error ? err.message : String(err)})`;
     }
     // Memento: dump at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
@@ -488,15 +432,8 @@ const envelope = buildEnvelope({
       context: contextSection,
   situation: learningSections.situation,
   recommendedActions: learningSections.recommendedActions,
-      subtasks: subtasksState
-        ? {
-            tasks: subtasksState.subtasks,
-            contextAnchored: subtasksContextAnchored,
-            summaries: dispatchSummaries,
-            queued: queuedTasks,
-            ...(subtasksNotice ? { notice: subtasksNotice } : {}),
-          }
-        : undefined,
+      // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
+      dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
       reflection: formatReflection(await generateReflection({
         input: params.code,
         output: buildToolText(result, null),
@@ -557,10 +494,11 @@ if (learningActive) {
       turnScore,
       undefined,
       {
-      pythonBin: session.interpreterBin || undefined,
-      argvPrefix: session.interpreterArgv.slice(1),
-      onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
-    });
+        pythonBin: session.interpreterBin || undefined,
+        argvPrefix: session.interpreterArgv.slice(1),
+        onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+      },
+    );
   } else {
     appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
   }

@@ -15,6 +15,9 @@ export interface SbclExecuteResult { ok: boolean; value: string; error?: string;
 /** RF-NMCP-020: per-turn MCP budget published to the `mcp-call` CLI shim. */
 export interface SbclSessionOptions {
   mcpTurnProvider?: () => McpTurnBudget | null;
+  /** RF-CONF-08: current broker socket (per turn, so a late-started broker still applies). */
+  mcpSocketProvider?: () => string | null;
+  mcpSocketTokenProvider?: () => string | null;
 }
 
 let cleanupRegistered = false;
@@ -163,7 +166,13 @@ export class SbclReplSession {
     const q = (value: string): string => '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
     const id = q(turn?.id ?? "");
     const dir = q(turn?.dir ?? "");
-    return `(progn (sb-posix:setenv "POLYREPL_MCP_TURN_ID" ${id} 1) (sb-posix:setenv "POLYREPL_MCP_TURN_DIR" ${dir} 1) nil)\n${code}`;
+    // RF-CONF-08: republish the channel env per turn (pooled session / late broker).
+    const sock = q(this.opts.mcpSocketProvider?.() ?? "");
+    const token = q(this.opts.mcpSocketTokenProvider?.() ?? "");
+    return (
+      `(progn (sb-posix:setenv "POLYREPL_MCP_TURN_ID" ${id} 1) (sb-posix:setenv "POLYREPL_MCP_TURN_DIR" ${dir} 1)` +
+      ` (sb-posix:setenv "POLYREPL_MCP_SOCK" ${sock} 1) (sb-posix:setenv "POLYREPL_MCP_SOCK_TOKEN" ${token} 1) nil)\n${code}`
+    );
   }
 
   kill(): void {
@@ -180,7 +189,11 @@ export function getSbclSession(projectRoot = ""): SbclReplSession {
   registerGlobalCleanup();
   let session = sessions.get(projectRoot);
   if (!session || !session["child"]) {
-    session = new SbclReplSession(projectRoot, { mcpTurnProvider: () => currentMcpTurn() });
+    session = new SbclReplSession(projectRoot, {
+      mcpTurnProvider: () => currentMcpTurn(),
+      mcpSocketProvider: () => process.env.POLYREPL_MCP_SOCK ?? null,
+      mcpSocketTokenProvider: () => process.env.POLYREPL_MCP_SOCK_TOKEN ?? null,
+    });
     sessions.set(projectRoot, session);
   }
   return session;

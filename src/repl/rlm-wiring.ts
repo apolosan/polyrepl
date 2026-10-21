@@ -82,3 +82,56 @@ export function buildSessionRlm(
       }),
   });
 }
+
+// ---------------------------------------------------------------------------
+// RF-NMCP-024 / RF-NMCP-025 — the NARRATIVE sub-LLM seam (slowness field
+// defect 2026-10-20).
+//
+// The three per-turn generators ([CONTEXT], [SITUATION], [REFLECTION])
+// [REFLECTION]) produce single-shot prose/JSON and never execute an MCP tool
+// (1 of 43 observed windows contained one), yet since commit 8fc3681 every one
+// of their calls carried the full 48-tool schema (~25 KB / ~6.5 K tokens) plus
+// a possible tool round — journal p50 went 4.2 s -> 66 s. These two helpers are
+// the ONE place that decides "narrative": tool-less (Strategy: per-call-site
+// flag) and deadline-bounded (Deadline pattern). The REPL host-call path
+// (llm_query/rlm_query/mcp.* from a script) keeps buildSessionRlm's default.
+// ---------------------------------------------------------------------------
+
+/** RF-NMCP-025: default per-narrative-call provider deadline (ms). */
+export const NARRATIVE_TIMEOUT_DEFAULT_MS = 20_000;
+/** RF-NMCP-025: clamp bounds — 100 ms floor, 10-minute ceiling. */
+export const NARRATIVE_TIMEOUT_MIN_MS = 100;
+export const NARRATIVE_TIMEOUT_MAX_MS = 600_000;
+
+/**
+ * RF-NMCP-025: resolve the narrative deadline from the environment.
+ * `POLYREPL_RLM_TIMEOUT_MS` (positive integer, clamped); junk/absent = default.
+ * Pure function (env injected) so tests never mutate process.env.
+ */
+export function narrativeTimeoutMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.POLYREPL_RLM_TIMEOUT_MS;
+  if (raw === undefined) return NARRATIVE_TIMEOUT_DEFAULT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return NARRATIVE_TIMEOUT_DEFAULT_MS;
+  const asInt = Math.trunc(parsed);
+  if (asInt < NARRATIVE_TIMEOUT_MIN_MS) return NARRATIVE_TIMEOUT_DEFAULT_MS;
+  return Math.min(asInt, NARRATIVE_TIMEOUT_MAX_MS);
+}
+
+/**
+ * RF-NMCP-024: build the query function the four narrative generators consume —
+ * `useTools: false` + the RF-NMCP-025 deadline + the turn's abort signal.
+ * Returns undefined when no sub-LLM is wired so every generator keeps its
+ * notice-only degradation path (RF-69 / RNF-27).
+ */
+export function narrativeQueryFor(
+  rlm: Rlm | null | undefined,
+  signal?: AbortSignal,
+): ((prompt: string) => Promise<string>) | undefined {
+  if (!rlm) return undefined;
+  const timeoutMs = narrativeTimeoutMs();
+  return (prompt: string) =>
+    rlm.llmQuery(prompt, { signal, useTools: false, timeoutMs });
+}

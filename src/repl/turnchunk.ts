@@ -76,19 +76,6 @@ export function buildHostResumeChunk(result: string, nonce: string): string {
 
 /** Encode an arbitrary string as a JS string literal on a single physical line.
  *  Escapes backslashes, quotes, line breaks, NUL. */
-export function quoteJsString(s: string): string {
-  return (
-    '"' +
-    s
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"')
-      .replace(/\r/g, "\\r")
-      .replace(/\n/g, "\\n")
-      .replace(/\0/g, "\\0") +
-    '"'
-  );
-}
-
 /** JSREPL turn chunk: single physical line, JSREPL-prefixed.
  * RF-794: the payload MUST be hex (bridge.mjs parseTurnLine decodes `[0-9a-f]*`);
  * a JS string literal here made every session-level turn "malformed". */

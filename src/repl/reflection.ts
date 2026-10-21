@@ -499,11 +499,6 @@ function hybridAxisResolver(uiLocale: LocaleId | undefined): (m: string) => stri
   return resolver;
 }
 /** Test helper — clear the cached hybrid resolver. */
-export function resetHybridResolverForTests(): void {
-  _hybridResolverCache = null;
-}
-
-
 /**
  * RF-160: clamp any [score:+N] / [score:-N] markers in the normalized analysis
  * text to the canonical [-10, +10] range. Defensive against sub-LLM drift.

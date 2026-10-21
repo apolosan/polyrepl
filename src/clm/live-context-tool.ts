@@ -23,10 +23,6 @@ export function _setClmSnapshotForTests(sessionId: string, snap: ContextDocument
   sessionSnapshot.set(sessionId, snap);
 }
 
-export function _setClmBufferForTests(sessionId: string, buf: ClmEditBuffer): void {
-  sessionBuffer.set(sessionId, buf);
-}
-
 function currentSessionId(ctx?: ClmSessionContext): string {
   return resolveClmSessionId(ctx);
 }
@@ -149,10 +145,6 @@ export function setClmSnapshotForSession(sessionId: string, snap: ContextDocumen
 
 /** Get the current edit buffer (creating an empty one if needed) for the
  *  session — used by the turn_end hook to drain pending edits. */
-export function getClmBufferForSession(sessionId: string): ClmEditBuffer {
-  return getBuffer(sessionId);
-}
-
 /** Count of buffered edit ops waiting to be flushed by the next turn_end. */
 export function getClmBufferSize(sessionId: string): number {
   return sessionBuffer.get(sessionId)?.size() ?? 0;

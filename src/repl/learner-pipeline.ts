@@ -21,7 +21,7 @@
 // a missing JEV channel NEVER breaks a turn (the tools still return the
 // envelope).
 
-import { buildSessionRlm } from "./rlm-wiring.js";
+import { buildSessionRlm, narrativeQueryFor } from "./rlm-wiring.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "./credential_env.js";
 import {
   generateContext,
@@ -29,12 +29,6 @@ import {
   type PreviousContext,
 } from "./context.js";
 import { generateSituation, writeSituation } from "./situation.js";
-import { generateSubtasks, type Subtask, type SubtaskState } from "./subtasks.js";
-import {
-  createSyntheticSubagentRunner,
-  dispatchSubtasks,
-} from "../rlm/orchestrator.js";
-import { applyJevDispatchOptions } from "./jev_runtime_hooks.js";
 import {
   learningSectionsFor,
   readLearningState,
@@ -94,23 +88,12 @@ export interface LearnerPipelineInput {
   writeContext: (state: AgentContextState) => Promise<void>;
 }
 
-/** RF-167: per-turn [SUBTASKS] payload (decomposition + dispatch evidence). */
-export interface SubtaskTurnState {
-  state: SubtaskState;
-  contextAnchored: boolean;
-  summaries: string[];
-  queued: Subtask[];
-  notice?: string;
-}
-
 export interface LearnerPipelineResult {
   contextSection?: string;
   contextGeneral?: string;
   situationSection?: string;
   recommendedActionsSection?: string;
   learningSections: LearningSectionDecision;
-  /** RF-167: decomposition + dispatch state rendered as the [SUBTASKS] section. */
-  subtasks?: SubtaskTurnState;
   /** Formatted [REFLECTION] body (includes the [reinforcement] score line). */
   reflection: string;
   /** Turn output formatted exactly as the envelope [OUTPUT] must show it. */
@@ -142,9 +125,8 @@ export function resetLearnerPipelineForTests(): void {
 export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<LearnerPipelineResult> {
   const journalPath = journalPathFor(input.projectRoot);
   const rlm = buildSessionRlm(input.ctx ?? {}, input.projectRoot);
-  const llmQueryForTurn = rlm
-    ? (prompt: string) => rlm.llmQuery(prompt, { signal: input.signal })
-    : undefined;
+  // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
+  const llmQueryForTurn = narrativeQueryFor(rlm, input.signal);
   const learningActive = recallLearningActive(input.projectRoot);
   const { card: learningCard } = readLearningState(input.projectRoot);
   const uiLocale = recallLocale(input.projectRoot);
@@ -192,44 +174,6 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   });
   const contextGeneral = contextResult.state?.general ?? prevCtx?.general;
   const contextSection = contextGeneral ?? contextResult.notice;
-
-  // --- [SUBTASKS] (RF-160..167): one decomposition sub-LLM call, hard cap of
-  // 3 tasks (1 trunk + up to 2 subagents). RNF-27: never breaks the turn.
-  let subtasks: SubtaskTurnState | undefined;
-  try {
-    const decomposition = await generateSubtasks(
-      { input: input.code, language: input.language, previousContext: contextGeneral },
-      llmQueryForTurn,
-    );
-    const dispatch = await dispatchSubtasks(
-      decomposition.state.subtasks,
-      `${input.projectRoot}/.agent/snapshots/agent_state.json`,
-      createSyntheticSubagentRunner(),
-      applyJevDispatchOptions({ signal: input.signal }, { kernel: createJevPythonChannel() }),
-    );
-    subtasks = {
-      state: decomposition.state,
-      contextAnchored: decomposition.contextAnchored ?? false,
-      summaries: dispatch.subagentResults.map(
-        (r) => r.result.summary ?? r.result.error ?? "(no summary)",
-      ),
-      queued: dispatch.queued,
-      ...(decomposition.notice ? { notice: decomposition.notice } : {}),
-    };
-    appendEvent(journalPath, {
-      event: "subtasks",
-      tasks: decomposition.state.subtasks.length,
-      llmUsed: decomposition.llmUsed,
-      subagents: dispatch.subagentResults.length,
-      queued: dispatch.queued.length,
-    });
-  } catch (err) {
-    // RNF-27: the [SUBTASKS] section is simply omitted; the turn continues.
-    appendEvent(journalPath, {
-      event: "subtasks_failed",
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
 
   // --- [SITUATION] + recommendations refresh (learner ON only).
   let learnerPython: { pythonBin?: string; argvPrefix?: string[] } = {};
@@ -316,7 +260,6 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     situationSection,
     recommendedActionsSection,
     learningSections,
-    ...(subtasks ? { subtasks } : {}),
     reflection,
     turnOutput,
     learningActive,

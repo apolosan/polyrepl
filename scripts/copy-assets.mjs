@@ -1,14 +1,18 @@
 // Copies non-TS assets (Lua/Python/JS/Julia/SBCL helper libraries + bridges) into dist/.
+//
+// RF-SAN-03: bytecode is NEVER an asset. `dist/` is published (package.json#files), so a stray
+// __pycache__/*.pyc would ship a stale, platform-specific interpreter cache to every consumer.
+// The filter keeps the copy a pure source mirror.
 import { cpSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SKIP = /(^|[\\/])__pycache__([\\/]|$)|\.pyc$/;
+const filter = (src) => !SKIP.test(src);
+
 mkdirSync(resolve(root, "dist"), { recursive: true });
-cpSync(resolve(root, "src", "lua"), resolve(root, "dist", "lua"), { recursive: true });
-cpSync(resolve(root, "src", "python"), resolve(root, "dist", "python"), { recursive: true });
-cpSync(resolve(root, "src", "js"), resolve(root, "dist", "js"), { recursive: true });
-cpSync(resolve(root, "src", "julia"), resolve(root, "dist", "julia"), { recursive: true });
-cpSync(resolve(root, "src", "sbcl"), resolve(root, "dist", "sbcl"), { recursive: true });
-cpSync(resolve(root, "src", "shell"), resolve(root, "dist", "shell"), { recursive: true });
+for (const pack of ["lua", "python", "js", "julia", "sbcl", "shell"]) {
+  cpSync(resolve(root, "src", pack), resolve(root, "dist", pack), { recursive: true, filter });
+}
 console.log("assets copied: src/{lua,python,js,julia,sbcl,shell} -> dist/{lua,python,js,julia,sbcl,shell}");

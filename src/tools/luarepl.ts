@@ -56,19 +56,13 @@ import {
   buildContextRegisterSnippet,
   deriveContextFromScript,
 } from "../repl/context-store.js";
-import {
-  generateSubtasks,
-  type Subtask,
-  type SubtaskState,
-} from "../repl/subtasks.js";
-import { createSyntheticSubagentRunner, dispatchSubtasks } from "../rlm/orchestrator.js";
-import { applyJevDispatchOptions } from "../repl/jev_runtime_hooks.js";
 import { appendEvent } from "../repl/journal.js";
 import { LuaReplSession } from "../repl/session.js";
-import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
 // RF-96: alias to the single package version (POLYREPL_VERSION in src/version.ts).
 // Kept as LUAREPL_VERSION for backward compatibility with the existing
@@ -127,12 +121,8 @@ export const luareplTool = {
     "Ships a pre-built helper library (pure-Lua packs: fs, sh, json, web, mcp, text, state, time, path, vcs, proc) — run helpers.list() / helpers.help('<name>') to discover. " +
     "MCP tools are invoked directly from pi — luarepl is not required for them.",
   promptSnippet: "Execute Lua code in a persistent REPL (exclusive action environment)",
-  promptGuidelines: [
-    "Use luarepl for EVERY action on the system (file read/write/edit/search/execution/build/tests/git) — it replaces granular tools.",
-    "Use luarepl state rules: keep data in Lua variables (AGENT_STATE persists across turns); print only what you need to see.",
-    "Use luarepl for inspection discipline: check metadata first (#t, type(t), sliced previews), never dump raw data.",
-    "Within luarepl, PREFER helpers over raw stdlib: fs.read_file(path,{head})/fs.write_file/fs.ls, sh.run(cmd), json.encode/decode, web.fetch, mcp.call, state.get/set, text.peek — helpers return (value, err), never throw; raw io.open/os.execute only when no helper matches. Discover BEFORE scripting: helpers.list(), helpers.help('<name>') (params+contract), helpers.search('<kw>').",
-  ],
+  // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
+  promptGuidelines: backendGuidelines("lua"),
   parameters: Type.Object({
     code: Type.String({
       description: "Lua script to execute in this turn. State between turns: global table AGENT_STATE.",
@@ -188,20 +178,32 @@ export const luareplTool = {
     const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
     // RF-NMCP-005/006: the same host-call channel serves the native MCP surface.
     const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
-    const result = rlm || isMcpEnabled()
-      ? await session.execWithHostCalls(
-          params.code,
-          async (req) => {
-            if (isMcpHostKind(req.kind)) return mcpHost(req);
-            if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
-              throw new Error(`Unknown HOST_CALL: ${req.kind}`);
-            }
-            if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
-            return rlm.llmQuery(req.prompt, { signal });
-          },
-          { timeoutMs, signal },
-        )
-      : await session.execute(params.code, { timeoutMs, signal });
+    let result: Awaited<ReturnType<typeof session.execute>>;
+    try {
+      result = rlm || isMcpEnabled()
+        ? await session.execWithHostCalls(
+            params.code,
+            async (req) => {
+              if (isMcpHostKind(req.kind)) return mcpHost(req);
+              if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
+                throw new Error(`Unknown HOST_CALL: ${req.kind}`);
+              }
+              if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
+              return rlm.llmQuery(req.prompt, { signal });
+            },
+            { timeoutMs, signal },
+          )
+        : await session.execute(params.code, { timeoutMs, signal });
+    } catch (err) {
+      // RF-CONF-07: an infrastructure failure (no interpreter, crash on boot) must reach
+      // the journal; the throw contract (RF-07) is preserved.
+      appendEvent(`${projectRoot}/.agent/events.log`, {
+        event: "session_error",
+        backend: "lua",
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
     const durationMs = Date.now() - t0;
     // RF-72..RF-76: [CONTEXT] pipeline — read previous general from AGENT_STATE,
     // run the specific (+merge) sub-LLM analyses and write the new state back
@@ -225,7 +227,7 @@ export const luareplTool = {
         durationMs,
       },
       prevCtx,
-      rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
+      narrativeQueryFor(rlm, signal),
       undefined,
       "lua", // RF-94: language hint
       recallLocale(), // RF-IO-15: UI locale
@@ -272,55 +274,6 @@ export const luareplTool = {
         event: "context_register_failed",
         error: err instanceof Error ? err.message : String(err),
       });
-    }
-    // RF-160..RF-166: SUBTASKS decomposition pipeline + multi-agent dispatch.
-    // The decomposition is anchored to the rolling session [CONTEXT]
-    // (context_general) so branches EXTEND the context thread and individuals
-    // are ORTHOGONAL to it. Dispatch runs AFTER the main execute (which runs
-    // the trunk) but BEFORE the envelope build, so the user sees both the
-    // plan and the subagent summaries in the same [SUBTASKS] section.
-    let subtasksState: SubtaskState | null = null;
-    let subtasksContextAnchored = false;
-    let subtasksNotice: string | undefined;
-    let dispatchSummaries: string[] = [];
-    let queuedTasks: Subtask[] = [];
-    try {
-      const subtasksResult = await generateSubtasks(
-        { input: params.code, language: "lua", previousContext: prevCtx?.general },
-        rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
-      );
-      subtasksState = subtasksResult.state;
-      subtasksContextAnchored = subtasksResult.contextAnchored ?? false;
-      subtasksNotice = subtasksResult.notice;
-      // RF-162: dispatch up to 2 non-trunk subagents. The MVP SubagentRunner
-      // produces a synthetic summary derived from the task title + mode; a
-      // future iteration may replace this with real per-task execution
-      // (e.g., spawning a child REPL session sharing AGENT_STATE).
-      const syntheticRunner = createSyntheticSubagentRunner();
-      const sharedStatePath = `${projectRoot}/.agent/snapshots/agent_state.json`;
-      // B.3.1: per-UC Jev Strategy injection (F.1 + F.2). Default-off: when
-      // POLYREPL_JEV_FANOUT and POLYREPL_JEV_RERANK are unset, applyJevDispatchOptions
-      // returns {} and the dispatch path is byte-identical to the pre-wire behavior.
-      // RF-typesafeai-any-repl: the Jev hooks (F.1/F.2/B.3/B.5/F.3) run PYTHON snippets, so the
-      // Lua session cannot host them — they used to stay dormant here and every gate reported
-      // "(Jev unavailable: no_kernel)". The dedicated Python channel now serves every REPL.
-      const dispatchOptions = applyJevDispatchOptions(
-        { signal },
-        { kernel: createJevPythonChannel() },
-      );
-      const dispatch = await dispatchSubtasks(
-        subtasksState.subtasks,
-        sharedStatePath,
-        syntheticRunner,
-        dispatchOptions,
-      );
-      dispatchSummaries = dispatch.subagentResults.map(
-        (r) => r.result.summary ?? r.result.error ?? "(no summary)",
-      );
-      queuedTasks = dispatch.queued;
-    } catch (err) {
-      // RNF-27: subtasks NEVER break the main turn.
-      subtasksNotice = `(subtasks unavailable — ${err instanceof Error ? err.message : String(err)})`;
     }
     // Memento: dump ALWAYS at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
@@ -371,7 +324,7 @@ export const luareplTool = {
       // (1) Generate the situation interpretation (sub-LLM, <= 2000 chars).
       const situationResult = await generateSituation(
         { envBody: "", contextGeneral: contextSection, language: "lua", ok: result.ok },
-        rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined,
+        narrativeQueryFor(rlm, signal),
         recallLocale(),
       );
       if (situationResult.state) {
@@ -435,9 +388,8 @@ export const luareplTool = {
     });
     const envelope = buildEnvelope({
       mcp: mcpSectionForTurn(projectRoot),
-      env: session.backend.language === "python" && session.pyBoot
-        ? { lang: "python", py: session.pyBoot.py, ipykernel: session.pyBoot.ipykernel, jc: session.pyBoot.jc, zmq: session.pyBoot.zmq, rep: `${session.interpreterBin || "python"} ${session.pyBoot.cmd || ""}`, polyrepl: LUAREPL_VERSION }
-        : { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
+      // RF-CONF-03: this tool is the Lua surface; pyrepl owns the Python ENV shape.
+      env: { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
       stateKeys,
       agentVersion: session.agentVersion,
       input: params.code,
@@ -447,15 +399,8 @@ export const luareplTool = {
       learning: learningSections.learning,
       situation: learningSections.situation,
       recommendedActions: learningSections.recommendedActions,
-      subtasks: subtasksState
-        ? {
-            tasks: subtasksState.subtasks,
-            contextAnchored: subtasksContextAnchored,
-            summaries: dispatchSummaries,
-            queued: queuedTasks,
-            ...(subtasksNotice ? { notice: subtasksNotice } : {}),
-          }
-        : undefined,
+      // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
+      dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
       reflection: formatReflection(await generateReflection({
         input: params.code,
         output: buildToolText(result, null),
@@ -468,7 +413,7 @@ export const luareplTool = {
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, rlm ? (prompt: string) => rlm.llmQuery(prompt, { signal }) : undefined, "lua", recallLocale(),
+      }, narrativeQueryFor(rlm, signal), "lua", recallLocale(),
         // RF-typesafeai-toggle-reflect (round 4): wire jevDeps so the Jev score
         // overrides the sub-LLM's [reinforcement] line when /polyrepl typesafeai
         // is on. We load the credential from disk first so process.env.TYPESAFE_API_KEY

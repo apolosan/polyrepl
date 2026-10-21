@@ -158,8 +158,10 @@ function pruneStaleMarkers(dir: string): void {
  * Fails CLOSED when the ledger cannot be written: a policy limit that silently
  * degrades to unlimited is worse than a refused call.
  */
-export function consumeMcpTurnCall(): McpTurnConsume {
-  const turn = active ?? envTurn();
+export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurnConsume {
+  // RF-CONF-10: the broker receives the turn with the request (one process serves several
+  // pi sessions), so an explicit turn wins over the module state and the process env.
+  const turn = explicitTurn ?? active ?? envTurn();
   if (!turn) return { ok: true };
   // The directory failure must NOT be confused with "the marker already exists":
   // mkdirSync on a path that is a FILE also reports EEXIST, and that is an

@@ -98,13 +98,6 @@ export function formatTokens(tokens: number): string {
  * Returns `"<n> B"` below 1 KB, `"<n>.<d> KB"` for 1 KB..1 MB, `"<n>.<d> MB"` above.
  * Never returns a precision above 1 decimal place (status surface, not telemetry).
  */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /**
  * Render the roles breakdown into a compact `role:count, role:count` string.
  * Caps at 6 entries (the panel / text fit in 220 chars) and adds an `…` marker

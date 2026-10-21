@@ -14,8 +14,6 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import { checkCitation } from "../../src/rlm/citation_check.js";
-import { jevPreRouter } from "../../src/rlm/jev_pre_router.js";
-import { jevRerank, clearRerankCache } from "../../src/rlm/jev_rerank.js";
 import { reflectionGate } from "../../src/repl/reflection_jev_gate.js";
 import { reflectionEscalate } from "../../src/repl/reflection_jev_escalate.js";
 
@@ -103,7 +101,6 @@ describe("Passo 4.5 — degradation drill: the endpoint dies mid-run", () => {
     process.env.POLYREPL_JEV_CITATION = "1";
     process.env.POLYREPL_JEV_REFLECTION = "1";
     process.env.POLYREPL_JEV_REFLECTION_ESCALATE = "1";
-    clearRerankCache();
 
     await startServer();
     // Prove the wiring works BEFORE the outage: one live round-trip.
@@ -149,7 +146,7 @@ describe("Passo 4.5 — degradation drill: the endpoint dies mid-run", () => {
     expect(modes.every((m) => m === "subllm" || m === "both")).toBe(true);
   }, 120_000);
 
-  it("citation check degrades to pending, rerank to input order, fan-out to first-N", async () => {
+  it("citation check degrades to pending, reflection gate stays open", async () => {
     const kernel = realKernel();
 
     const citation = await checkCitation(
@@ -160,19 +157,6 @@ describe("Passo 4.5 — degradation drill: the endpoint dies mid-run", () => {
     expect(citation.status).toBe("pending");
     expect(citation.pending).toBe(true);
     expect(citation.confidence).toBe(0);
-
-    clearRerankCache();
-    const rerank = await jevRerank(["summary A", "summary B"], { kernel });
-    expect(rerank.reranked).toBe(false);
-    expect(rerank.winnerIndex).toBe(0);
-
-    const candidates = [
-      { id: "a", intent: "first" },
-      { id: "b", intent: "second" },
-      { id: "c", intent: "third" },
-    ];
-    const routed = await jevPreRouter(candidates as never, 2, { kernel });
-    expect(routed.map((c) => (c as unknown as { id: string }).id)).toEqual(["a", "b"]);
   }, 120_000);
 
   it("the drill itself proves the endpoint was really dead", () => {

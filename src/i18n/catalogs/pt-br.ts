@@ -88,7 +88,6 @@ export const ptBr: Record<string, string> = {
   "mcp.section.state.auth": "requer-login",
   "mcp.section.state.direct": "direto",
   "env.section.HELPERS": "AJUDANTES",
-  "env.section.SUBTASKS": "SUBTAREFAS",
   "env.section.LEARNING": "APRENDIZADO",
   "env.section.STATE": "ESTADO",
   "env.section.INPUT": "ENTRADA",
@@ -170,14 +169,6 @@ export const ptBr: Record<string, string> = {
   "usage.language": "uso: /polyrepl language [<id>]",
 
 // === feat_full_i18n_coverage_plan — Cycle 1 keys ===
-// Synthetic runner
-"runner.kind.trunk": "tronco",
-"runner.kind.branch": "ramo",
-"runner.kind.individual": "individual",
-"runner.mode.parallel": "paralelo",
-"runner.mode.sequential": "sequencial",
-// Synthetic runner summary format prefix
-"runner.summary.prefix": "[",
 
 // NOTICE_NO_LLM messages
 "notice.noLlm.reflection": "[no-llm] reflexão indisponível — sintético",
@@ -187,10 +178,8 @@ export const ptBr: Record<string, string> = {
   "notice.unsafe.armed": "[SHREPL] confirmação de comando destrutivo armada para o PRÓXIMO turno do shell (one-shot) — comandos destrutivos são permitidos uma vez, depois o gate fecha de novo.",
 "notice.learning.invalid": "uso: /polyrepl learning on|off",
 "notice.noLlm.context": "[no-llm] contexto indisponível — sintético",
-"notice.noLlm.subtasks": "[no-llm] subtarefas indisponíveis — sintético",
 
 // Error notice inline labels
-"notice.subtasks.unavailable": "(subtarefas indisponíveis",
 "notice.analysis.unavailable": "(análise indisponível",
 "notice.context.unavailable": "(contexto indisponível",
 
@@ -209,15 +198,6 @@ export const ptBr: Record<string, string> = {
 "action.ms": "ms",
 "action.bytes": "bytes",
 
-// [SUBTASKS] plan header
-"subtasks.plan.header": "plano (",
-
-// Synthetic subagent summary labels
-"subagent.summary.trunk": "[SUB-TRONCO]",
-"subagent.summary.branch": "[SUB-RAMO]",
-"subagent.summary.individual": "[SUB-INDIVIDUAL]",
-"subagent.summary.parallel": "paralelo",
-"subagent.summary.sequential": "sequencial",
 
 // [DUMP] body lines
 "dump.body.header": "[DUMP]",

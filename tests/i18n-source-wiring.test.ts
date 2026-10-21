@@ -7,7 +7,7 @@
  *
  * Cycle 2 goals:
  *  - src/repl/envelope.ts: REFLECTION_NOTICE resolves via t() based on active locale
- *  - src/repl/subtasks.ts: NOTICE_NO_LLM resolves via t() based on active locale
+ *  - src/repl/context.ts: NOTICE_NO_LLM resolves via t() based on active locale
  *  - The two locales produce DIFFERENT strings in production code paths
  *
  * Guards against the regression where polyrepl language pt-br only changes
@@ -42,25 +42,6 @@ describe("feat_full_i18n_coverage — Cycle 2 source wiring (RF-IO-02 / RF-IO-14
     // Accept any path that ends in i18n/index.ts (../i18n, ../../i18n, etc.)
     expect(src).toMatch(/from\s*["'][^"']*i18n\/index/);
     expect(/\bt\b/.test(src)).toBe(true); // imports `t`
-  });
-
-  it("RF-IO-05: src/repl/subtasks.ts NOTICE_NO_LLM is loaded from i18n catalog, not hardcoded", () => {
-    const src = readFile(path.join(REPL, "subtasks.ts"));
-    const legacyNotice = "(subtasks unavailable — sub-LLM not active this turn)";
-    const lines = src.split("\n").filter((line) => {
-      const t = line.trim();
-      return !(t.startsWith("//") || t.startsWith("/*") || t.startsWith("*"));
-    });
-    const stripped = lines.join("\n");
-    expect(stripped).not.toContain(legacyNotice);
-  });
-
-  it("RF-IO-05: src/repl/subtasks.ts uses t() or imports notice.noLlm.subtasks key reference", () => {
-    const src = readFile(path.join(REPL, "subtasks.ts"));
-    // Accept any i18n path; we just need to verify t() import or key reference.
-    const hasT = /from\s*["'][^"']*i18n/.test(src) && /\bt\b/.test(src);
-    const hasKey = /notice\.noLlm\.subtasks/.test(src);
-    expect(hasT || hasKey).toBe(true);
   });
 
   // RF-IO-13: prompt.heading.* wiring is deferred to a later cycle.

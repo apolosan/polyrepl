@@ -445,41 +445,7 @@ export function buildContextRegisterSnippet(
 }
 
 /** Build a Lua snippet that recovers all contexts (base64 lines). */
-export function buildContextRecoverSnippet(): string {
-  return [
-    "local contexts = state.context_recover({})",
-    "if type(contexts) ~= 'table' then return end",
-    "for _, c in ipairs(contexts) do",
-    "  print(text.base64_encode(c.key) .. '\t' ..",
-    "        text.base64_encode(c.body_hash) .. '\t' ..",
-    "        text.base64_encode(c.intent))",
-    "end",
-  ].join("\n");
-}
-
 /** Parse the read-snippet output back into a list of {key, body_hash, intent}. */
-export function parseContextRecoverOutput(
-  output: string,
-): Array<{ key: string; body_hash: string; intent: string }> {
-  const out: Array<{ key: string; body_hash: string; intent: string }> = [];
-  for (const line of output.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "") continue;
-    const parts = trimmed.split("\t");
-    if (parts.length < 3) continue;
-    try {
-      out.push({
-        key: Buffer.from(parts[0]!, "base64").toString("utf8"),
-        body_hash: Buffer.from(parts[1]!, "base64").toString("utf8"),
-        intent: Buffer.from(parts[2]!, "base64").toString("utf8"),
-      });
-    } catch {
-      // base64 decode failure — skip the line (never throw)
-    }
-  }
-  return out;
-}
-
 /** Build a Python snippet that registers ONE context via state.context_register. */
 export function buildPythonContextRegisterSnippet(
   payload: {
@@ -506,14 +472,3 @@ export function buildPythonContextRegisterSnippet(
 }
 
 /** Build a Python snippet that recovers all contexts (base64 lines). */
-export function buildPythonContextRecoverSnippet(): string {
-  return [
-    "import base64 as _b64",
-    "_contexts = state.context_recover({})",
-    "if isinstance(_contexts, list):",
-    "  for _c in _contexts:",
-    "    print(_b64.b64encode(_c['key'].encode('utf-8')).decode('ascii') + '\t' +",
-    "          _b64.b64encode(_c['body_hash'].encode('utf-8')).decode('ascii') + '\t' +",
-    "          _b64.b64encode(_c['intent'].encode('utf-8')).decode('ascii'))",
-  ].join("\n");
-}

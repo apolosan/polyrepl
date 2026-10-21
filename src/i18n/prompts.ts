@@ -8,7 +8,7 @@
 //     passes locale; deterministic; RNF-IO-02)
 //
 // The choke-point application lives in src/rlm/llm-query.ts::run() so every
-// sub-LLM call (reflection, subtasks, context, orchestrator, reflector, JIT)
+// sub-LLM call (reflection, context, situation, reflector, JIT)
 // receives the directive transparently.
 
 import { t, recallLocale, type LocaleId } from "./index.js";

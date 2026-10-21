@@ -7,6 +7,7 @@ using JSON
 using SHA
 using UUIDs
 using Dates
+using Sockets   # RF-CONF-08: stdlib AF_UNIX client for the MCP broker channel
 
 const SENTINEL_PREFIX = "JULIAREPL"
 const AGENT_STATE = Dict{String,Any}()
@@ -22,8 +23,9 @@ if isfile(helpers_path)
     @eval Main const helpers = Main.PolyreplHelpers
 end
 
-# RF-NMCP-017: native MCP surface for Julia — one-shot CLI, same JSON protocol
-# as the host-call channel (Julia cannot continue a running turn).
+# RF-NMCP-017 / RF-CONF-08: native MCP surface for Julia.
+# Preferred channel: the per-project Unix socket broker (RF-CONF-08) — stdlib `Sockets`,
+# warm McpManager, ~0.05 ms per hop. Fallback: the one-shot CLI (same JSON payload).
 const __POLYREPL_MCP_CLI = begin
     candidates = [joinpath(@__DIR__, "..", "mcp", "cli.js"), joinpath(@__DIR__, "..", "mcp", "cli.ts")]
     found = filter(isfile, candidates)
@@ -38,10 +40,63 @@ function __polyrepl_mcp_run(argv::Vector{String})::String
     end
 end
 
-mcp_servers()::String = __polyrepl_mcp_run(["servers"])
-mcp_tools(server::AbstractString)::String = __polyrepl_mcp_run(["tools", server])
+# --- RF-CONF-08: Unix-socket channel -----------------------------------------
+# One connection per Julia session, one request in flight (the REPL is single-threaded
+# within a turn). The frame is NDJSON with the same shape the host-call channel uses.
+const __POLYREPL_MCP_IO = Ref{Any}(nothing)
+const __POLYREPL_MCP_ID = Ref(0)
+
+function __polyrepl_mcp_frame(kind::AbstractString, extra::AbstractString="")::String
+    __POLYREPL_MCP_ID[] += 1
+    token = get(ENV, "POLYREPL_MCP_SOCK_TOKEN", "")
+    tid = get(ENV, "POLYREPL_MCP_TURN_ID", "")
+    tdir = get(ENV, "POLYREPL_MCP_TURN_DIR", "")
+    return string("{\"id\":", __POLYREPL_MCP_ID[], ",\"token\":", JSON.json(token),
+                  ",\"kind\":", JSON.json(kind), extra,
+                  ",\"turn\":{\"id\":", JSON.json(tid), ",\"dir\":", JSON.json(tdir), "}}")
+end
+
+function __polyrepl_mcp_socket(frame::AbstractString)::Union{Nothing,String}
+    path = get(ENV, "POLYREPL_MCP_SOCK", "")
+    (isempty(path) || get(ENV, "POLYREPL_MCP_SOCKET", "") == "0") && return nothing
+    io = __POLYREPL_MCP_IO[]
+    try
+        if io === nothing || !isopen(io)
+            io = Sockets.connect(path)
+            __POLYREPL_MCP_IO[] = io
+        end
+        println(io, frame)
+        flush(io)
+        # A wedged broker must degrade to the CLI, never hang the turn.
+        task = @async readline(io)
+        timeout_s = something(tryparse(Float64, get(ENV, "POLYREPL_MCP_TIMEOUT_S", "30")), 30.0)
+        if timedwait(() -> istaskdone(task), timeout_s) === :timed_out
+            try close(io) catch end
+            __POLYREPL_MCP_IO[] = nothing
+            return nothing
+        end
+        line = fetch(task)
+        return isempty(line) ? nothing : line
+    catch
+        try close(io) catch end
+        __POLYREPL_MCP_IO[] = nothing
+        return nothing
+    end
+end
+
+function __polyrepl_mcp_dispatch(kind::AbstractString, extra::AbstractString, argv::Vector{String})::String
+    line = __polyrepl_mcp_socket(__polyrepl_mcp_frame(kind, extra))
+    line !== nothing && return line
+    return __polyrepl_mcp_run(argv)   # RF-CONF-08: CLI fallback (by design, not an error)
+end
+
+mcp_servers()::String = __polyrepl_mcp_dispatch("mcp_servers", "", ["servers"])
+mcp_tools(server::AbstractString)::String =
+    __polyrepl_mcp_dispatch("mcp_tools", string(",\"server\":", JSON.json(server)), ["tools", server])
 mcp_call(server::AbstractString, tool::AbstractString, args::AbstractString="{}")::String =
-    __polyrepl_mcp_run(["call", server, tool, args])
+    __polyrepl_mcp_dispatch("mcp_call",
+        string(",\"server\":", JSON.json(server), ",\"tool\":", JSON.json(tool), ",\"args\":", args),
+        ["call", server, tool, args])
 
 function __polyrepl_snapshot_path()::String
     return get(ENV, "POLYREPL_AGENT_STATE_PATH", "")

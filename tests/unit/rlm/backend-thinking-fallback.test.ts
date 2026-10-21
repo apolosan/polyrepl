@@ -4,7 +4,7 @@
 // AssistantMessage whose content array contains NO TextContent blocks —
 // whether ThinkingContent, ToolCall, or unknown types — extractAssistantText()
 // previously threw EmptyResponseError, surfacing as
-// "(subtasks unavailable — sub-LLM generation failed: EMPTY_RESPONSE ...)"
+// "(context unavailable — sub-LLM generation failed: EMPTY_RESPONSE ...)"
 // for every sub-LLM-driven envelope section. Observed with Anthropic-derived
 // "thinking-heavy" models (e.g. opencode-go/muse-spark-1.3-contributor) that
 // return ONLY ToolCall blocks (model wanted to call a tool but RLM has no

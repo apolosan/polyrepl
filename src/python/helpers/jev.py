@@ -280,12 +280,11 @@ def circuit_state() -> dict:
 # ---------------------------------------------------------------------------
 # Lazy re-export of typesafe_sdk primitives (PEP 562 module __getattr__).
 #
-# Consumers (helpers/jev_ranker.py and future helpers/jev_*) write `jev.Score(...)`,
+# Consumers (helpers/jev_*) write `jev.Score(...)`,
 # `jev.Choice(...)`, `jev.Noul(...)` without importing typesafe_sdk directly. The
 # hard dependency stays lazy: when the SDK is absent, only attribute access fails.
 #
 # Added for Plan Passo 1.1 (F.1 pre-router) after the AttributeError
-# "module 'helpers.jev' has no attribute 'Score'" during verification.
 # ---------------------------------------------------------------------------
 _SDK_REEXPORTS = frozenset({
     # Question primitives

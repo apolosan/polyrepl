@@ -15,6 +15,9 @@ export interface JuliaExecuteResult { ok: boolean; value: string; error?: string
 /** RF-NMCP-020: per-turn MCP budget published to the `mcp_call` CLI shim. */
 export interface JuliaSessionOptions {
   mcpTurnProvider?: () => McpTurnBudget | null;
+  /** RF-CONF-08: current broker socket (per turn, so a late-started broker still applies). */
+  mcpSocketProvider?: () => string | null;
+  mcpSocketTokenProvider?: () => string | null;
 }
 
 let cleanupRegistered = false;
@@ -165,7 +168,14 @@ export class JuliaReplSession {
     const turn = this.opts.mcpTurnProvider?.() ?? null;
     const id = JSON.stringify(turn?.id ?? "");
     const dir = JSON.stringify(turn?.dir ?? "");
-    return `begin\nENV["POLYREPL_MCP_TURN_ID"] = ${id}\nENV["POLYREPL_MCP_TURN_DIR"] = ${dir}\nnothing\nend\n${code}`;
+    // RF-CONF-08: republish the channel env every turn, so a POOLED session that was born
+    // before the broker existed still reaches the socket (and a kill switch still wins).
+    const sock = JSON.stringify(this.opts.mcpSocketProvider?.() ?? "");
+    const token = JSON.stringify(this.opts.mcpSocketTokenProvider?.() ?? "");
+    return (
+      `begin\nENV["POLYREPL_MCP_TURN_ID"] = ${id}\nENV["POLYREPL_MCP_TURN_DIR"] = ${dir}` +
+      `\nENV["POLYREPL_MCP_SOCK"] = ${sock}\nENV["POLYREPL_MCP_SOCK_TOKEN"] = ${token}\nnothing\nend\n${code}`
+    );
   }
 
   kill(): void {
@@ -182,7 +192,11 @@ export function getJuliaSession(projectRoot = ""): JuliaReplSession {
   registerGlobalCleanup();
   let session = sessions.get(projectRoot);
   if (!session || !session["child"]) {
-    session = new JuliaReplSession(projectRoot, { mcpTurnProvider: () => currentMcpTurn() });
+    session = new JuliaReplSession(projectRoot, {
+      mcpTurnProvider: () => currentMcpTurn(),
+      mcpSocketProvider: () => process.env.POLYREPL_MCP_SOCK ?? null,
+      mcpSocketTokenProvider: () => process.env.POLYREPL_MCP_SOCK_TOKEN ?? null,
+    });
     sessions.set(projectRoot, session);
   }
   return session;

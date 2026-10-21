@@ -116,10 +116,6 @@ export function getResolver(locale?: LocaleId): (marker: string) => ReflectionAx
 }
 
 /** Reset the resolver cache (test isolation). */
-export function resetNormalizeResolverForTests(): void {
-  _resolverCache.clear();
-}
-
 /**
  * Normalize a sub-LLM analysis body: dedupe axes (first wins), join wrapped
  * continuation lines into their parent finding, reorder into the canonical

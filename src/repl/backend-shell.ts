@@ -89,9 +89,21 @@ export class ShellBackend implements InterpreterBackend {
     return [
       "# SHELL globals projectRoot=" + opts.projectRoot + " bridgePath=" + opts.bridgePath,
       "POLYREPL_MCP_CLI=" + JSON.stringify(cli),
-      "mcp_servers() { bun \"$POLYREPL_MCP_CLI\" servers 2>/dev/null; }",
-      "mcp_tools() { bun \"$POLYREPL_MCP_CLI\" tools \"$1\" 2>/dev/null; }",
-      "mcp_call() { local __polyrepl_args=\"${3}\"; [ -z \"$__polyrepl_args\" ] && __polyrepl_args='{}'; bun \"$POLYREPL_MCP_CLI\" call \"$1\" \"$2\" \"$__polyrepl_args\" 2>/dev/null; }",
+      // RF-CONF-08c: a failed call used to vanish (2>/dev/null -> empty string). Every
+      // branch now returns the SAME structured payload the in-process channel returns.
+      "mcp_servers() { __polyrepl_mcp_cli servers \"$@\"; }",
+      "mcp_tools() { __polyrepl_mcp_cli tools \"$@\"; }",
+      "mcp_call() { local __a=\"${3}\"; [ -z \"$__a\" ] && __a='{}'; __polyrepl_mcp_cli call \"$1\" \"$2\" \"$__a\"; }",
+      "__polyrepl_mcp_cli() {",
+      "  if ! command -v bun >/dev/null 2>&1; then",
+      "    printf '%s\\n' '{\"ok\":false,\"error\":\"bun not found on PATH\",\"error_class\":\"spawn\"}'; return 0",
+      "  fi",
+      "  local __out; __out=$(bun \"$POLYREPL_MCP_CLI\" \"$@\" 2>/dev/null)",
+      "  if [ -z \"$__out\" ]; then",
+      "    printf '%s\\n' '{\"ok\":false,\"error\":\"mcp cli produced no output\",\"error_class\":\"spawn\"}'; return 0",
+      "  fi",
+      "  printf '%s\\n' \"$__out\"",
+      "}",
     ].join("\n");
   }
 

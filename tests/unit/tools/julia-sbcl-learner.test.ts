@@ -51,6 +51,10 @@ vi.mock("../../../src/repl/sbcl-session.js", () => ({
 }));
 vi.mock("../../../src/repl/rlm-wiring.js", () => ({
   buildSessionRlm: () => ({ llmQuery: (prompt: string) => llmStub(prompt) }),
+  // RF-NMCP-024: infrastructure-only mock addition — the production module
+  // gained this export; the assertion surface of this file is unchanged.
+  narrativeQueryFor: (rlm: { llmQuery: (prompt: string, opts?: unknown) => Promise<string> } | null | undefined) =>
+    rlm ? (prompt: string) => rlm.llmQuery(prompt, { useTools: false }) : undefined,
 }));
 vi.mock("../../../src/repl/jev_python_channel.js", () => ({
   createJevPythonChannel: () => ({ execute: jevExecute }),
