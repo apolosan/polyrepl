@@ -46,9 +46,25 @@ end
 const __POLYREPL_MCP_IO = Ref{Any}(nothing)
 const __POLYREPL_MCP_ID = Ref(0)
 
+# RF-CONF-15: the token file next to the socket is the CHANNEL CONTRACT: the broker
+# that owns the socket publishes its token there, so a client always speaks to the
+# owner even when the environment copy is stale (a broker that outlived the host).
+function __polyrepl_mcp_token(path::AbstractString)::String
+    if !isempty(path)
+        file = string(path, ".token")
+        if isfile(file)
+            try
+                token = strip(read(file, String))
+                isempty(token) || return token
+            catch
+            end
+        end
+    end
+    return get(ENV, "POLYREPL_MCP_SOCK_TOKEN", "")
+end
 function __polyrepl_mcp_frame(kind::AbstractString, extra::AbstractString="")::String
     __POLYREPL_MCP_ID[] += 1
-    token = get(ENV, "POLYREPL_MCP_SOCK_TOKEN", "")
+    token = __polyrepl_mcp_token(get(ENV, "POLYREPL_MCP_SOCK", ""))
     tid = get(ENV, "POLYREPL_MCP_TURN_ID", "")
     tdir = get(ENV, "POLYREPL_MCP_TURN_DIR", "")
     return string("{\"id\":", __POLYREPL_MCP_ID[], ",\"token\":", JSON.json(token),
@@ -86,7 +102,11 @@ end
 
 function __polyrepl_mcp_dispatch(kind::AbstractString, extra::AbstractString, argv::Vector{String})::String
     line = __polyrepl_mcp_socket(__polyrepl_mcp_frame(kind, extra))
-    line !== nothing && return line
+    # RF-CONF-08c: a channel-level rejection (e.g. "invalid channel token") is a channel
+    # FAILURE, not an answer: degrade to the CLI instead of surfacing the raw error.
+    if line !== nothing && !occursin("channel_protocol", line)
+        return line
+    end
     return __polyrepl_mcp_run(argv)   # RF-CONF-08: CLI fallback (by design, not an error)
 end
 

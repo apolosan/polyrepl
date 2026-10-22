@@ -35,6 +35,7 @@ import {
   type LearningSectionDecision,
 } from "./learning-status.js";
 import { recallLearningActive, recallLearningTopK } from "./learning-flag.js";
+import { takeProactiveProposal, withProactiveProposal } from "./learning-proactive.js";
 import { generateReflection, formatReflection } from "./reflection.js";
 import { createJevScoreProvider } from "./jev_score_provider.js";
 import { createJevPythonChannel } from "./jev_python_channel.js";
@@ -52,6 +53,7 @@ import {
   buildTelemetryRecord,
   resolveSessionId,
   triggerConsolidationIfLearning,
+  triggerSurfaceMark,
 } from "./learning-telemetry.js";
 import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
@@ -129,6 +131,22 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const llmQueryForTurn = narrativeQueryFor(rlm, input.signal);
   const learningActive = recallLearningActive(input.projectRoot);
   const { card: learningCard } = readLearningState(input.projectRoot);
+  // RF-CONF-13 (RF-751 parity): the proposal is taken once per session from the card, marked
+  // surfaced (detached) and rendered inside [LEARNING] — exactly as luarepl/pyrepl/jsrepl do.
+  const proactiveProposal = takeProactiveProposal(learningCard, { active: learningActive });
+  if (proactiveProposal) {
+    const requested = triggerSurfaceMark({
+      projectRoot: input.projectRoot,
+      extensionRoot: extensionRootPath(),
+      signature: proactiveProposal.sig,
+    });
+    appendEvent(journalPath, {
+      event: "proactive_surfaced",
+      outcome: requested ? "requested" : "unavailable",
+      sig: proactiveProposal.sig,
+      source: "ts",
+    });
+  }
   const uiLocale = recallLocale(input.projectRoot);
   const turnResult: TurnResult = input.ok
     ? { ok: true, output: input.rawOutput, returns: [] }
@@ -203,8 +221,10 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     learnerPython = await learnerCliOptionsFor(input.projectRoot, {
       onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
     });
-    runRecommendCli(input.projectRoot, buildSituationBody(input.projectRoot), recallLearningTopK(input.projectRoot), {
+    // RF-LEARN-WARM-02: warm learner channel; the sync CLI remains the degradation path.
+    await runRecommendCli(input.projectRoot, buildSituationBody(input.projectRoot), recallLearningTopK(input.projectRoot), {
       ...learnerPython,
+      ...(input.signal ? { signal: input.signal } : {}),
       onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
     });
   }
@@ -214,7 +234,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     : undefined;
   const learningSections = learningSectionsFor({
     active: learningActive,
-    card: learningCard,
+    card: withProactiveProposal(learningCard, proactiveProposal),
     situationBody: situationSection,
     recommendedActionsBody: recommendedActionsSection,
     projectRoot: input.projectRoot,
@@ -280,6 +300,8 @@ export interface LearnerTurnRecordInput {
   contextGeneral?: string;
   situationSection?: string;
   learningActive: boolean;
+  /** RF-LEARN-WARM-02: cooperative cancellation for the warm learner request. */
+  signal?: AbortSignal;
   learnerPython: { pythonBin?: string; argvPrefix?: string[] };
   dumpOk: boolean;
   ctx: LearnerPipelineContext;
@@ -290,12 +312,12 @@ export interface LearnerTurnRecordInput {
  * trigger the detached consolidation and journal the turn. Failures never
  * propagate (RNF-522/570).
  */
-export function recordLearnerTurn(input: LearnerTurnRecordInput): void {
+export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<void> {
   const journalPath = journalPathFor(input.projectRoot);
   if (input.learningActive) {
     const turnScore = parseReinforcementScore(input.reflection);
     if (turnScore !== undefined) {
-      runRecordTurnCli(
+      await runRecordTurnCli(
         input.projectRoot,
         input.situationSection,
         actionTextForTurn(input.contextGeneral, input.code),
@@ -303,6 +325,7 @@ export function recordLearnerTurn(input: LearnerTurnRecordInput): void {
         undefined,
         {
           ...input.learnerPython,
+          ...(input.signal ? { signal: input.signal } : {}),
           onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
         },
       );

@@ -473,25 +473,30 @@ def _cli_argv(argv):
     return opts
 
 
+def run_request(opts: dict) -> dict:
+    """RF-LEARN-WARM-02: ONE learner turn as a dict, shared by the CLI and the warm worker.
+
+    The CLI (`main`) prints this dict; `learning/worker.py` returns it verbatim on the JSON-line
+    protocol. Single implementation means the two transports can never drift in shape.
+    """
+    root = opts["project_root"]
+    if opts.get("record_turn"):
+        res = learn_turn(root, opts.get("env_text") or "", opts.get("action_text") or "",
+                         opts.get("score"), meta={"turn": opts.get("turn")})
+        return {"ok": bool(res.get("pair", {}).get("ok")), "mode": "record-turn",
+                "pair": res.get("pair"), "degraded": res.get("degraded")}
+    out = recommend(root, env_text=opts.get("env_text"), top_k=opts.get("top_k"))
+    return {"ok": True, "mode": "recommend", "active": out.get("active"),
+            "reason": out.get("reason"), "floor": out.get("floor"),
+            "clusters": out.get("clusters"), "recommendations": out.get("recommendations"),
+            "degraded": out.get("degraded")}
+
+
 def main(argv=None) -> int:
     import sys as _sys
     opts = _cli_argv(_sys.argv[1:] if argv is None else argv)
-    root = opts["project_root"]
     try:
-        if opts["record_turn"]:
-            res = learn_turn(root, opts.get("env_text") or "", opts.get("action_text") or "",
-                             opts.get("score"), meta={"turn": opts.get("turn")})
-            _sys.stdout.write(json.dumps({"ok": bool(res.get("pair", {}).get("ok")),
-                                          "mode": "record-turn",
-                                          "pair": res.get("pair"),
-                                          "degraded": res.get("degraded")}) + "\n")
-            return 0
-        out = recommend(root, env_text=opts.get("env_text"), top_k=opts.get("top_k"))
-        _sys.stdout.write(json.dumps({"ok": True, "mode": "recommend", "active": out.get("active"),
-                                      "reason": out.get("reason"), "floor": out.get("floor"),
-                                      "clusters": out.get("clusters"),
-                                      "recommendations": out.get("recommendations"),
-                                      "degraded": out.get("degraded")}) + "\n")
+        _sys.stdout.write(json.dumps(run_request(opts)) + "\n")
         return 0
     except Exception as exc:                                   # RNF-2006: never traceback at the host
         _sys.stdout.write(json.dumps({"ok": False, "degraded": f"{type(exc).__name__}: {exc}"}) + "\n")

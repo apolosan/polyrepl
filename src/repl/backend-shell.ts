@@ -29,6 +29,37 @@ import type {
   InterpreterBackend,
 } from "./backend.js";
 
+/**
+ * RF-CONF-14: one-shot AF_UNIX client for the MCP broker, written in Python because every
+ * host with a Python REPL already ships `python3` (no new dependency) and the process
+ * startup (~6-10 ms measured) beats the bun CLI one-shot (~343 ms) by two orders of
+ * magnitude. The program contains no single quote so it can be embedded with shellSingleQuote.
+ */
+export const MCP_SOCKET_CLIENT_PY = [
+  "import json,os,socket,sys",
+  "sock,tok,tid,tdir,op=sys.argv[1:6]",
+  "rest=sys.argv[6:]",
+  "kind={\"servers\":\"mcp_servers\",\"tools\":\"mcp_tools\",\"call\":\"mcp_call\"}[op]",
+  "f={\"id\":1,\"token\":tok,\"kind\":kind,\"turn\":{\"id\":tid,\"dir\":tdir}}",
+  "if op==\"tools\": f[\"server\"]=rest[0]",
+  "if op==\"call\":",
+  "    f[\"server\"]=rest[0]; f[\"tool\"]=rest[1]",
+  "    f[\"args\"]=json.loads(rest[2]) if len(rest)>2 and rest[2] else {}",
+  "s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.settimeout(30);s.connect(sock)",
+  "s.sendall((json.dumps(f)+chr(10)).encode())",
+  "b=b\"\"",
+  "while chr(10).encode() not in b:",
+  "    c=s.recv(65536)",
+  "    if not c: break",
+  "    b+=c",
+  "sys.stdout.write(b.split(chr(10).encode())[0].decode())",
+].join("\n");
+
+/** Quote arbitrary text as ONE bash word (single quotes, embedded quotes escaped). */
+export function shellSingleQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
 export class ShellBackend implements InterpreterBackend {
   readonly language = "shell" as const;
 
@@ -89,16 +120,26 @@ export class ShellBackend implements InterpreterBackend {
     return [
       "# SHELL globals projectRoot=" + opts.projectRoot + " bridgePath=" + opts.bridgePath,
       "POLYREPL_MCP_CLI=" + JSON.stringify(cli),
-      // RF-CONF-08c: a failed call used to vanish (2>/dev/null -> empty string). Every
-      // branch now returns the SAME structured payload the in-process channel returns.
-      "mcp_servers() { __polyrepl_mcp_cli servers \"$@\"; }",
+      // RF-CONF-08c/RF-CONF-14: a failed call used to vanish (2>/dev/null -> empty string).
+      // Every branch returns the SAME structured payload the in-process channel returns.
+      // Preferred channel: the per-project Unix socket (RF-CONF-14) spoken by python3 — the
+      // one interpreter every host with a Python REPL already has. Measured ~6-10 ms against
+      // ~343 ms for the bun one-shot CLI. Absent socket/python3 -> CLI fallback, unchanged.
+      "POLYREPL_MCP_PY=" + shellSingleQuote(MCP_SOCKET_CLIENT_PY),
+      "mcp_servers() { __polyrepl_mcp_cli servers; }",
       "mcp_tools() { __polyrepl_mcp_cli tools \"$@\"; }",
-      "mcp_call() { local __a=\"${3}\"; [ -z \"$__a\" ] && __a='{}'; __polyrepl_mcp_cli call \"$1\" \"$2\" \"$__a\"; }",
+      "mcp_call() { local __a=\"${3:-}\"; [ -z \"$__a\" ] && __a='{}'; __polyrepl_mcp_cli call \"$1\" \"$2\" \"$__a\"; }",
       "__polyrepl_mcp_cli() {",
+      "  local __op=\"$1\"; shift",
+      "  if [ -n \"${POLYREPL_MCP_SOCK:-}\" ] && [ \"${POLYREPL_MCP_SOCKET:-1}\" != \"0\" ] && command -v python3 >/dev/null 2>&1; then",
+      "    local __sockout",
+      "    __sockout=$(python3 -c \"$POLYREPL_MCP_PY\" \"$POLYREPL_MCP_SOCK\" \"${POLYREPL_MCP_SOCK_TOKEN:-}\" \"${POLYREPL_MCP_TURN_ID:-}\" \"${POLYREPL_MCP_TURN_DIR:-}\" \"$__op\" \"$@\" 2>/dev/null)",
+      "    if [ -n \"$__sockout\" ]; then printf '%s\\n' \"$__sockout\"; return 0; fi",
+      "  fi",
       "  if ! command -v bun >/dev/null 2>&1; then",
       "    printf '%s\\n' '{\"ok\":false,\"error\":\"bun not found on PATH\",\"error_class\":\"spawn\"}'; return 0",
       "  fi",
-      "  local __out; __out=$(bun \"$POLYREPL_MCP_CLI\" \"$@\" 2>/dev/null)",
+      "  local __out; __out=$(bun \"$POLYREPL_MCP_CLI\" \"$__op\" \"$@\" 2>/dev/null)",
       "  if [ -z \"$__out\" ]; then",
       "    printf '%s\\n' '{\"ok\":false,\"error\":\"mcp cli produced no output\",\"error_class\":\"spawn\"}'; return 0",
       "  fi",

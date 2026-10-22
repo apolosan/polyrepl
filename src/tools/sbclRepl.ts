@@ -108,7 +108,7 @@ function readHelpersCatalog(): string {
 }
 
 
-/** RF-CONF-02: live AGENT_VERSION per projectRoot (same semantics as LuaReplSession.agentVersion). */
+/** RF-CONF-02: live AGENT_VERSION per projectRoot (same semantics as ReplSession.agentVersion). */
 const agentVersions = new Map<string, number>();
 function currentAgentVersion(root: string): number { return agentVersions.get(root) ?? 1; }
 function bumpAgentVersion(root: string): void { agentVersions.set(root, currentAgentVersion(root) + 1); }
@@ -234,7 +234,7 @@ export const sbclReplTool = {
       dump: dumpSection,
     });
 
-    recordLearnerTurn({
+    await recordLearnerTurn({
       projectRoot,
       language: "lisp",
       code: params.code,
@@ -247,6 +247,7 @@ export const sbclReplTool = {
       ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
       ...(pipeline.situationSection ? { situationSection: pipeline.situationSection } : {}),
       learningActive: pipeline.learningActive,
+      signal,
       learnerPython: pipeline.learnerPython,
       dumpOk: dumpSection?.ok === true,
       ctx: ctx ?? {},

@@ -283,10 +283,16 @@ export function buildLearningV3Lines(projectRoot?: string): string[] {
 
 
 // ============================================================================
-// G2/G3 — per-turn CLI bridge to the Python learner
+// G2/G3 — per-turn bridge to the Python learner
 // ============================================================================
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  installLearnerChannelExitHook,
+  learnerChannelFor,
+  type LearnerRequest,
+  type LearnerTurnChannel,
+} from "./learner-channel.js";
 
 /**
  * RF-2015: directory that holds the `learning` package next to this module (`dist/python`).
@@ -335,6 +341,13 @@ export interface LearnerCliOptions {
   execute?: LearnerExecute;
   onError?: (info: LearnerCliFailure) => void;
   timeoutMs?: number;
+  /** RF-LEARN-WARM-02: cooperative cancellation for the warm-channel request. */
+  signal?: AbortSignal;
+  /**
+   * RF-LEARN-WARM-02: warm-channel seam. Production leaves it undefined (the module resolves one
+   * channel per interpreter); tests inject a fake or force the async path.
+   */
+  channel?: LearnerTurnChannel;
 }
 
 /**
@@ -433,19 +446,49 @@ export function runLearnerCli(
 }
 
 /**
- * RF-2006/RF-2007: compute the recommendations for the current environment BEFORE the envelope is
- * rendered (the Python side writes `recommendations.json`, which `buildRecommendedActionsBody` reads).
+ * RF-2006/RF-2007 + RF-LEARN-WARM-02: compute the recommendations for the current environment
+ * BEFORE the envelope is rendered (the Python side writes `recommendations.json`, which
+ * `buildRecommendedActionsBody` reads).
+ *
+ * Return shape is deliberately hybrid, and that is a compatibility contract locked by
+ * `tests/unit/learner-turn-channel-wiring.test.ts` (Restriction 15):
+ *   - `opts.channel` or the production path -> a Promise (the tool awaits it; the event loop is
+ *     never blocked while the learner works);
+ *   - `opts.execute` (the documented DI seam) -> the plain object, synchronously, exactly as before,
+ *     so the legacy invoker battery keeps asserting the same values.
+ * Every channel failure degrades to the sync CLI and reports through `onError`.
  */
+export function runRecommendCli(
+  projectRoot: string,
+  envText: string | undefined,
+  topK: number | undefined,
+  opts: LearnerCliOptions & { execute: LearnerExecute },
+): Record<string, unknown> | undefined;
+export function runRecommendCli(
+  projectRoot: string,
+  envText: string | undefined,
+  topK: number | undefined,
+  opts: LearnerCliOptions & { channel: LearnerTurnChannel },
+): Promise<Record<string, unknown> | undefined>;
+export function runRecommendCli(
+  projectRoot: string,
+  envText?: string,
+  topK?: number,
+  opts?: LearnerCliOptions,
+): Promise<Record<string, unknown> | undefined>;
 export function runRecommendCli(
   projectRoot: string,
   envText: string | undefined,
   topK?: number,
   opts: LearnerCliOptions = {},
-): Record<string, unknown> | undefined {
+): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined> {
   const args: string[] = [];
   if (envText) args.push("--env-text", envText);
   if (topK !== undefined) args.push("--top-k", String(topK));
-  return runLearnerCli(args, projectRoot, opts, "recommend");
+  const request: LearnerRequest = { op: "recommend", projectRoot };
+  if (envText !== undefined) request.envText = envText;
+  if (topK !== undefined) request.topK = topK;
+  return dispatchLearnerTurn(args, projectRoot, request, opts, "recommend");
 }
 
 /** RF-2001: cap for the script excerpt used when no action narrative exists. */
@@ -481,15 +524,98 @@ export function runRecordTurnCli(
   envText: string | undefined,
   actionText: string | undefined,
   score: number | undefined,
+  turn: string | undefined,
+  opts: LearnerCliOptions & { execute: LearnerExecute },
+): Record<string, unknown> | undefined;
+export function runRecordTurnCli(
+  projectRoot: string,
+  envText: string | undefined,
+  actionText: string | undefined,
+  score: number | undefined,
+  turn: string | undefined,
+  opts: LearnerCliOptions & { channel: LearnerTurnChannel },
+): Promise<Record<string, unknown> | undefined>;
+export function runRecordTurnCli(
+  projectRoot: string,
+  envText: string | undefined,
+  actionText: string | undefined,
+  score: number | undefined,
+  turn?: string,
+  opts?: LearnerCliOptions,
+): Promise<Record<string, unknown> | undefined>;
+export function runRecordTurnCli(
+  projectRoot: string,
+  envText: string | undefined,
+  actionText: string | undefined,
+  score: number | undefined,
   turn?: string,
   opts: LearnerCliOptions = {},
-): Record<string, unknown> | undefined {
+): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined> {
   if (score === undefined || Number.isNaN(score)) return undefined;
   const args = ["--record-turn", "--score", String(score)];
   if (envText) args.push("--env-text", envText);
   if (actionText) args.push("--action-text", actionText);
   if (turn) args.push("--turn", turn);
-  return runLearnerCli(args, projectRoot, opts, "record-turn");
+  const request: LearnerRequest = { op: "record-turn", projectRoot, score };
+  if (envText !== undefined) request.envText = envText;
+  if (actionText !== undefined) request.actionText = actionText;
+  if (turn !== undefined) request.turn = turn;
+  return dispatchLearnerTurn(args, projectRoot, request, opts, "record-turn");
+}
+
+/**
+ * RF-LEARN-WARM-02: route one learner turn to the warm channel, or to the legacy sync CLI when the
+ * caller injected an executor or the channel failed. Never throws (RNF-2011 / RNF-2006).
+ */
+function dispatchLearnerTurn(
+  args: string[],
+  projectRoot: string,
+  request: LearnerRequest,
+  opts: LearnerCliOptions,
+  mode: LearnerCliMode,
+): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined> {
+  // Legacy DI path wins: an injected executor means "run this synchronously", the contract the
+  // existing invoker battery asserts (`not.toBeInstanceOf(Promise)`).
+  if (!opts.channel && opts.execute) return runLearnerCli(args, projectRoot, opts, mode);
+  const channel = opts.channel ?? productionChannel(projectRoot, opts);
+  if (!channel) return runLearnerCli(args, projectRoot, opts, mode);
+  return (async () => {
+    try {
+      const response = await channel.request(request, {
+        ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+      });
+      if (response.ok) return response.result;
+      opts.onError?.({ mode, command: "learner-channel", reason: response.reason });
+    } catch (err) {
+      opts.onError?.({ mode, command: "learner-channel", reason: err instanceof Error ? err.message : String(err) });
+    }
+    // Documented degradation: the cold CLI is still the fallback of record.
+    return runLearnerCli(args, projectRoot, opts, mode);
+  })();
+}
+
+/**
+ * RF-LEARN-WARM-01: the session-wide channel for this interpreter. Resolved once and reused, so the
+ * cold start (uv resolution + module graph) is paid at most once per session instead of twice per
+ * turn. `pythonRootDir()` carries the learning package (dev: src/python, prod: dist/python).
+ */
+function productionChannel(projectRoot: string, opts: LearnerCliOptions): LearnerTurnChannel | null {
+  const runtimeDir = safePythonRootDir();
+  if (runtimeDir === "") return null;
+  try {
+    const { command, argvPrefix } = resolveLearnerCommand(opts);
+    installLearnerChannelExitHook();
+    return learnerChannelFor({
+      command,
+      argvPrefix,
+      runtimeDir,
+      cwd: projectRoot,
+      ...(opts.env !== undefined ? { env: opts.env } : {}),
+    });
+  } catch {
+    return null; // RNF-2006: resolution failure degrades to the sync path, never breaks a turn
+  }
 }
 
 /** Extract the `[reinforcement] [score:±N]` value from a reflection block (RF-160/RF-174). */

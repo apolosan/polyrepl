@@ -168,23 +168,108 @@ function runtimeDir(extensionRoot: string): string {
 }
 
 /**
- * Spawns `python3 -m learning.consolidate --project-root <root>` DETACHED.
- * Automatic and non-blocking: the clustering happens out of band, on every turn, without ever
- * delaying the agent (the cooldown/lock lives inside the Python side).
+ * RF-LEARN-COOLDOWN-01: `auto_min_interval_s` — the cooldown the Python config documents
+ * ("cooldown for the detached background run") and that nothing used to read. Default 300 s.
  */
-export function triggerConsolidation(options: {
+export const DEFAULT_CONSOLIDATE_INTERVAL_S = 300;
+
+const LEARNING_DIR = path.join(".agent", "learning");
+/** Python-side consolidation card; its `ts` is the authoritative "last run". */
+const CONSOLIDATION_CARD = "status.json";
+const LEARNING_CONFIG = "config.json";
+
+/**
+ * RF-LEARN-COOLDOWN-01: interval from `.agent/learning/config.json`, in seconds.
+ * `<= 0` disables the throttle; absent/invalid/unreadable falls back to the documented default
+ * (never a silent permanent block, never an accidental spawn storm).
+ */
+export function readConsolidationIntervalSeconds(projectRoot: string): number {
+  try {
+    const raw = fs.readFileSync(path.join(projectRoot, LEARNING_DIR, LEARNING_CONFIG), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      const value = (parsed as Record<string, unknown>).auto_min_interval_s;
+      const seconds = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+      if (Number.isFinite(seconds)) return seconds;
+    }
+  } catch {
+    /* missing/corrupt config: documented default */
+  }
+  return DEFAULT_CONSOLIDATE_INTERVAL_S;
+}
+
+/**
+ * RF-LEARN-COOLDOWN-01: epoch ms of the last consolidation run, read from the card the Python side
+ * already writes on every run (`status.json` → `ts`). `null` means "never ran" or unreadable.
+ */
+export function readLastConsolidationMs(projectRoot: string): number | null {
+  try {
+    const raw = fs.readFileSync(path.join(projectRoot, LEARNING_DIR, CONSOLIDATION_CARD), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      const ts = (parsed as Record<string, unknown>).ts;
+      if (typeof ts === "string" && ts !== "") {
+        const ms = Date.parse(ts);
+        if (Number.isFinite(ms)) return ms;
+      }
+    }
+  } catch {
+    /* absent/corrupt card: treat as never run */
+  }
+  return null;
+}
+
+export interface ConsolidationTriggerOptions {
   projectRoot: string;
   extensionRoot: string;
   pythonBin?: string;
-}): boolean {
+  /** DI seams (tests): clock, readers and the detached spawner. */
+  now?: () => number;
+  intervalSeconds?: (projectRoot: string) => number;
+  lastRunMs?: (projectRoot: string) => number | null;
+  spawner?: (
+    command: string,
+    argv: string[],
+    options: { cwd: string; detached: boolean; stdio: "ignore"; env: NodeJS.ProcessEnv },
+  ) => { unref?: () => void };
+}
+
+/**
+ * Spawns `python3 -m learning.consolidate --project-root <root>` DETACHED, at most once per
+ * `auto_min_interval_s` window (RF-LEARN-COOLDOWN-01). Before 2026-10-21 the throttle existed only
+ * as a config key nobody read, so every turn of 8 182 journaled turns spawned a full consolidation
+ * process competing with the turn for CPU/IO. Automatic and non-blocking as before: the run itself
+ * still happens out of band; only its frequency is now bounded.
+ */
+export function triggerConsolidation(options: ConsolidationTriggerOptions): boolean {
   const cwd = runtimeDir(options.extensionRoot);
   if (!cwd) return false;
+  const now = options.now?.() ?? Date.now();
+  const intervalSeconds = (options.intervalSeconds ?? readConsolidationIntervalSeconds)(options.projectRoot);
+  if (intervalSeconds > 0) {
+    const lastRun = (options.lastRunMs ?? readLastConsolidationMs)(options.projectRoot);
+    // A future timestamp (clock skew) must not block the pipeline forever: only a real, past run
+    // inside the window throttles.
+    if (lastRun !== null && lastRun <= now && now - lastRun < intervalSeconds * 1000) return false;
+  }
+  const command = options.pythonBin ?? "python3";
+  const argv = ["-m", "learning.consolidate", "--project-root", options.projectRoot];
   try {
-    const child = spawn(
-      options.pythonBin ?? "python3",
-      ["-m", "learning.consolidate", "--project-root", options.projectRoot],
-      { cwd, detached: true, stdio: "ignore", env: { ...process.env, PYREPL_PROJECT_ROOT: options.projectRoot } },
-    );
+    if (options.spawner) {
+      options.spawner(command, argv, {
+        cwd,
+        detached: true,
+        stdio: "ignore",
+        env: { ...process.env, PYREPL_PROJECT_ROOT: options.projectRoot },
+      }).unref?.();
+      return true;
+    }
+    const child = spawn(command, argv, {
+      cwd,
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, PYREPL_PROJECT_ROOT: options.projectRoot },
+    });
     child.unref();
     return true;
   } catch {
@@ -215,6 +300,10 @@ export function triggerConsolidationIfLearning(options: {
   projectRoot: string;
   extensionRoot: string;
   pythonBin?: string;
+  now?: () => number;
+  intervalSeconds?: (projectRoot: string) => number;
+  lastRunMs?: (projectRoot: string) => number | null;
+  spawner?: ConsolidationTriggerOptions["spawner"];
 }): boolean {
   if (!recallLearningActive(options.projectRoot)) return false;
   return triggerConsolidation(options);

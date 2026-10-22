@@ -5,13 +5,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../../src/repl/session.js";
+import { ReplSession } from "../../../src/repl/session.js";
 
 describe("session.execWithHostCalls (RF-13)", () => {
-  let session: LuaReplSession | undefined;
+  let session: ReplSession | undefined;
   beforeEach(async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-rlm-"));
-    session = await LuaReplSession.start({ projectRoot: root });
+    session = await ReplSession.start({ projectRoot: root });
   });
   afterEach(() => session?.kill());
 

@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LuaReplSession } from "../../../src/repl/session.js";
+import { ReplSession } from "../../../src/repl/session.js";
 import { MirrorStore } from "../../../src/clm/mirror-store.js";
 import { renderContextDocument } from "../../../src/clm/context-document.js";
 import {
@@ -17,9 +17,9 @@ import polyreplExtension from "../../../src/index.js";
 import { isClmEnabled } from "../../../src/clm/config.js";
 
 // -----------------------------------------------------------------------------
-// Item 2: MirrorStore in LuaReplSession (constructor + cleanup).
+// Item 2: MirrorStore in ReplSession (constructor + cleanup).
 // -----------------------------------------------------------------------------
-describe("RF-W2: MirrorStore in LuaReplSession", () => {
+describe("RF-W2: MirrorStore in ReplSession", () => {
   const roots: string[] = [];
   function newRoot(): string {
     const r = fs.mkdtempSync(path.join(os.tmpdir(), "clm-rt-w2-"));
@@ -34,7 +34,7 @@ describe("RF-W2: MirrorStore in LuaReplSession", () => {
 
   it("RF-W2.1: session.mirrorStore is a MirrorStore instance when CLM=on", async () => {
     process.env.POLYREPL_CLM = "on";
-    const s = await LuaReplSession.start({ projectRoot: newRoot() });
+    const s = await ReplSession.start({ projectRoot: newRoot() });
     try {
       expect(s.mirrorStore).toBeInstanceOf(MirrorStore);
     } finally {
@@ -51,7 +51,7 @@ describe("RF-W2: MirrorStore in LuaReplSession", () => {
     const fileAsParent = path.join(root, "iam-a-file");
     fs.writeFileSync(fileAsParent, "x");
     process.env.POLYREPL_CLM_BASE_DIR = fileAsParent;
-    const s = await LuaReplSession.start({ projectRoot: root });
+    const s = await ReplSession.start({ projectRoot: root });
     try {
       // fail-soft: session still works, mirrorStore is null
       const r = await s.execute("return 1+1", { timeoutMs: 5000 });
@@ -64,7 +64,7 @@ describe("RF-W2: MirrorStore in LuaReplSession", () => {
 
   it("RNF-W2.4: kill() removes the mirror directory", async () => {
     process.env.POLYREPL_CLM = "on";
-    const s = await LuaReplSession.start({ projectRoot: newRoot() });
+    const s = await ReplSession.start({ projectRoot: newRoot() });
     const ms = s.mirrorStore;
     expect(ms).toBeInstanceOf(MirrorStore);
     const dir = (ms as MirrorStore).directory;
@@ -77,7 +77,7 @@ describe("RF-W2: MirrorStore in LuaReplSession", () => {
 
   it("RF-W2.5: no mirrorStore when POLYREPL_CLM=off (explicit opt-out)", async () => {
     process.env.POLYREPL_CLM = "off";
-    const s = await LuaReplSession.start({ projectRoot: newRoot() });
+    const s = await ReplSession.start({ projectRoot: newRoot() });
     try {
       expect(s.mirrorStore).toBeNull();
     } finally {

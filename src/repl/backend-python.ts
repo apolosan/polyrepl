@@ -256,6 +256,31 @@ export class PythonBackend implements InterpreterBackend {
     ].join("\n");
   }
 
+  /**
+   * RF-XLANG-03 (Python surface): merge canonical-map keys that appeared AFTER this kernel
+   * booted, filling ONLY missing keys so the session's own values win. Mirrors the Lua dump
+   * merge and the JS sharedRefreshSnippet; leaves runtime-only objects untouched.
+   */
+  sharedRefreshSnippet(jsonPath: string): string {
+    return [
+      "import json as _polyrepl_sj, os as _polyrepl_so",
+      `_polyrepl_sp = ${pyQ(jsonPath)}`,
+      "if _polyrepl_so.path.exists(_polyrepl_sp):",
+      "    try:",
+      "        with open(_polyrepl_sp, 'r', encoding='utf-8') as _polyrepl_sf:",
+      "            _polyrepl_sd = _polyrepl_sj.load(_polyrepl_sf)",
+      "        if isinstance(_polyrepl_sd, dict):",
+      "            if isinstance(_polyrepl_sd.get('data'), dict) and _polyrepl_sd.get('version') == 1:",
+      "                _polyrepl_sd = _polyrepl_sd['data']",
+      "            for _polyrepl_k, _polyrepl_v in _polyrepl_sd.items():",
+      "                if _polyrepl_k not in AGENT_STATE:",
+      "                    AGENT_STATE[_polyrepl_k] = _polyrepl_v",
+      "    except Exception:",
+      "        pass",
+      "None",
+    ].join("\n");
+  }
+
   buildGlobalsChunk(opts: GlobalsInput): string {
     return [
       "import sys as _sys",

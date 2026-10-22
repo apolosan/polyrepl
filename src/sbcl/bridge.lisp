@@ -37,12 +37,29 @@
 (defun %mcp-env (name)
   (or (sb-ext:posix-getenv name) ""))
 
+;; RF-CONF-15: the token file next to the socket is the CHANNEL CONTRACT: the broker
+;; that owns the socket publishes its token there, so a client always speaks to the
+;; owner even when the environment copy is stale (a broker that outlived the host).
+(defun %mcp-token (path)
+  (if (plusp (length path))
+      (let ((file (concatenate 'string path ".token")))
+        (if (probe-file file)
+            (handler-case
+                (let ((token (string-trim '(#\Space #\Tab #\Newline #\Return)
+                                          (with-open-file (in file :direction :input)
+                                            (read-line in nil "")))))
+                  (if (plusp (length token))
+                      token
+                      (%mcp-env "POLYREPL_MCP_SOCK_TOKEN")))
+              (error () (%mcp-env "POLYREPL_MCP_SOCK_TOKEN")))
+            (%mcp-env "POLYREPL_MCP_SOCK_TOKEN")))
+      (%mcp-env "POLYREPL_MCP_SOCK_TOKEN")))
 (defun mcp-frame (kind &key server tool args)
   (let ((frame (make-hash-table :test 'equal))
         (turn (make-hash-table :test 'equal)))
     (incf *mcp-id*)
     (setf (gethash "id" frame) *mcp-id*
-          (gethash "token" frame) (%mcp-env "POLYREPL_MCP_SOCK_TOKEN")
+          (gethash "token" frame) (%mcp-token (%mcp-env "POLYREPL_MCP_SOCK"))
           (gethash "kind" frame) kind)
     (when server (setf (gethash "server" frame) server))
     (when tool (setf (gethash "tool" frame) tool))
@@ -77,8 +94,12 @@
           nil)))))
 
 (defun %mcp-dispatch (payload cli-args)
-  (or (%mcp-socket-call payload)        ; RF-CONF-08: socket first
-      (%mcp-run cli-args)))             ; CLI fallback (by design, not an error)
+  ;; RF-CONF-08c: a channel-level rejection (e.g. "invalid channel token") is a channel
+  ;; FAILURE, not an answer: degrade to the CLI instead of surfacing the raw error.
+  (let ((reply (%mcp-socket-call payload)))
+    (if (and reply (not (search "channel_protocol" reply)))
+        reply
+        (%mcp-run cli-args))))          ; CLI fallback (by design, not an error)
 
 (defun mcp-servers () (%mcp-dispatch (mcp-frame "mcp_servers") '("servers")))
 (defun mcp-tools (server)

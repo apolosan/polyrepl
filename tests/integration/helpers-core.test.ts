@@ -2,17 +2,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-36/37/40/42: sh, json, text and state helper packs. Real session, no mocks.
 // @slow: real lua subprocess per test (~30-80ms) — legitimate subprocess integration case.
 
 let root: string;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-hcore-"));
-  session = await LuaReplSession.start({ projectRoot: root });
+  session = await ReplSession.start({ projectRoot: root });
 });
 afterEach(() => {
   session?.kill();

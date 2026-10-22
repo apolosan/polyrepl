@@ -20,7 +20,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // ---------------------------------------------------------------------------
 // Synthetic ChildProcess — has stdin + stdout, emits "exit" on demand.
@@ -54,8 +54,8 @@ function makeFakeChild(): { child: any; emitExit: () => void; emitStdout: (data:
 // Build a session WITHOUT calling .start() — we only need in-memory fields.
 // Override killGroup to count calls (proxy for "did simulateCrash fire?").
 // ---------------------------------------------------------------------------
-function freshSessionWithCrashCounter(): { session: LuaReplSession; crashCalls: () => number } {
-  const session = new LuaReplSession("/tmp/polyrepl-unit-noop-" + Date.now() + "-" + Math.random());
+function freshSessionWithCrashCounter(): { session: ReplSession; crashCalls: () => number } {
+  const session = new ReplSession("/tmp/polyrepl-unit-noop-" + Date.now() + "-" + Math.random());
   let calls = 0;
   // killGroup is called by simulateCrash (when child.pid is set). Counting
   // these calls is the most direct way to detect the legacy RNF-02 SIGKILL.
@@ -66,8 +66,8 @@ function freshSessionWithCrashCounter(): { session: LuaReplSession; crashCalls: 
   return { session, crashCalls: () => calls };
 }
 
-describe("LuaReplSession.writeAndCollect — Two-Phase Termination timeout policy", () => {
-  let session: LuaReplSession | null = null;
+describe("ReplSession.writeAndCollect — Two-Phase Termination timeout policy", () => {
+  let session: ReplSession | null = null;
 
   afterEach(() => {
     try { session?.kill(); } catch { /* gone */ }

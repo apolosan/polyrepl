@@ -10,10 +10,12 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  PROPOSAL_LABEL_MAX,
   buildSurfaceMarkArgs,
   isValidSignature,
   resetProactiveRequestsForTests,
   takeProactiveProposal,
+  withProactiveProposal,
 } from "../../src/repl/learning-proactive.js";
 
 const CARD = {
@@ -112,5 +114,39 @@ describe("proactive proposal gate (RF-680..RF-684)", () => {
     );
     expect((longLabel?.label ?? "").length).toBeLessThanOrEqual(48);
     expect(/^[\x20-\x7e]*$/.test(longLabel?.label ?? "")).toBe(true);
+  });
+});
+
+describe("RF-CONF-13: withProactiveProposal (shared card augment)", () => {
+  it("returns the card untouched when there is no proposal", () => {
+    const card = { proactive: [{ sig: "a|b", label: "A" }] };
+    expect(withProactiveProposal(card, undefined)).toBe(card);
+    expect(withProactiveProposal(card, null)).toBe(card);
+  });
+
+  it("returns undefined when there is no card", () => {
+    expect(withProactiveProposal(undefined, { sig: "a", label: "A" })).toBeUndefined();
+  });
+
+  it("appends exactly one entry without mutating the input", () => {
+    const card = { proactive: [{ sig: "old", label: "OLD" }] };
+    const out = withProactiveProposal(card, { sig: "new|sig", label: "NEW" })!;
+    expect(out.proactive).toEqual([{ sig: "old", label: "OLD" }, { sig: "new|sig", label: "NEW" }]);
+    expect(card.proactive).toHaveLength(1);
+    expect(out).not.toBe(card);
+  });
+
+  type Card = { proactive?: Array<{ sig?: string; label?: string }> };
+  it("falls back to the signature when the label is empty and clips to the budget", () => {
+    const empty: Card = {};
+    expect(withProactiveProposal(empty, { sig: "only_sig" })!.proactive![0]!.label).toBe("only_sig");
+    const long = withProactiveProposal(empty, { sig: "s", label: "x".repeat(200) })!;
+    expect(long.proactive![0]!.label!.length).toBeLessThanOrEqual(PROPOSAL_LABEL_MAX);
+  });
+
+  it("keeps the label ASCII", () => {
+    const empty: Card = {};
+    const out = withProactiveProposal(empty, { sig: "s", label: "olá\u0000mundo" })!;
+    expect(out.proactive![0]!.label).toMatch(/^[\x20-\x7e]*$/);
   });
 });

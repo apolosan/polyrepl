@@ -32,7 +32,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PythonBackend } from "../../src/repl/backend-python.js";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 const __here = path.dirname(new URL(import.meta.url).pathname);
 // RNF-26 hermetic CI: refuse python downloads during discovery.
@@ -40,13 +40,13 @@ process.env.PYREPL_UV_NO_DOWNLOAD ||= "1";
 
 describe("RF-211: pyrepl first-call helpers auto-injected as direct globals", () => {
   let dir: string;
-  let session: LuaReplSession | null;
+  let session: ReplSession | null;
   let backend: PythonBackend | null;
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "pyrepl-helpers-"));
     backend = new PythonBackend();
-    session = new LuaReplSession(dir, backend);
+    session = new ReplSession(dir, backend);
     await session.start();
   }, 90_000);
 

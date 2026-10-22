@@ -67,8 +67,18 @@ describe("RF-SAN-02 — no bytecode residue in the tree that ships", () => {
     expect(text).toMatch(/__pycache__/);
     expect(text).toMatch(/\*\.pyc/);
   });
-  it("dist/ has no .pyc file (it is published via package.json#files)", () => {
-    expect(walk(DIST, (_f, n) => n.endsWith(".pyc")).map((f) => path.relative(ROOT, f))).toEqual([]);
+  // The live tree is contaminated by tests that spawn Python against dist/ AFTER this file
+  // runs, so a live scan is order-dependent and meaningless. The durable contract is the
+  // FILTER: the only writer of dist/python must drop bytecode. Exercised on the real regex.
+  it("the copy filter drops __pycache__ and *.pyc and keeps real sources", () => {
+    const src = fs.readFileSync(path.join(ROOT, "scripts", "copy-assets.mjs"), "utf8");
+    const m = /const SKIP = \/(.+)\/;/.exec(src);
+    expect(m).not.toBeNull();
+    const skip = new RegExp(m![1]!);
+    expect(skip.test("src/python/__pycache__/status.cpython-311.pyc")).toBe(true);
+    expect(skip.test("src/python/helpers/fs.pyc")).toBe(true);
+    expect(skip.test("src/python/helpers/fs.py")).toBe(false);
+    expect(skip.test("src/python/helpers/__init__.py")).toBe(false);
   });
 });
 

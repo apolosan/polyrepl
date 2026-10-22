@@ -5,9 +5,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LuaBackend } from "../../src/repl/backend-lua.js";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
-describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
+describe("ReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
   let dir: string;
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-bck-"));
@@ -18,7 +18,7 @@ describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
 
   it("RF-78: session accepts the injected backend and uses its preamble + snapshot sink", async () => {
     const backend = new LuaBackend();
-    const session = new LuaReplSession(dir, backend);
+    const session = new ReplSession(dir, backend);
     // The seam: the session must expose the very backend instance it runs on.
     expect(session.backend).toBe(backend);
     await session.start();
@@ -35,7 +35,7 @@ describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
     const sharedPath = path.join(dir, ".agent", "snapshots", "agent_state.json");
     fs.mkdirSync(path.dirname(sharedPath), { recursive: true });
     fs.writeFileSync(sharedPath, JSON.stringify({ from_python: "shared-value", same: "shared-old" }), "utf8");
-    const session = await LuaReplSession.start({ projectRoot: dir });
+    const session = await ReplSession.start({ projectRoot: dir });
     const restored = await session.execute("return AGENT_STATE.from_python", { timeoutMs: 10_000 });
     if (!restored.ok) throw new Error(restored.error);
     expect(restored.returns).toContain("shared-value");
@@ -48,7 +48,7 @@ describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
 
   it("RF-95: Lua writer quotes shared paths and reclaims stale locks", async () => {
     const quotedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lua' shared state-"));
-    let session: LuaReplSession | undefined;
+    let session: ReplSession | undefined;
     try {
       const sharedPath = path.join(quotedRoot, ".agent", "snapshots", "agent_state.json");
       fs.mkdirSync(path.dirname(sharedPath), { recursive: true });
@@ -57,7 +57,7 @@ describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
       fs.mkdirSync(lockPath);
       const staleTime = new Date(Date.now() - 5 * 60_000);
       fs.utimesSync(lockPath, staleTime, staleTime);
-      session = await LuaReplSession.start({ projectRoot: quotedRoot });
+      session = await ReplSession.start({ projectRoot: quotedRoot });
       const probe = await session.execute("return AGENT_STATE.from_js", { timeoutMs: 10_000 });
       if (!probe.ok) throw new Error(probe.error);
       expect(probe.returns).toContain("quoted-path");
@@ -73,7 +73,7 @@ describe("LuaReplSession with explicit LuaBackend (RF-78/BC-6)", () => {
   });
 
   it("RF-03/BC-6: a value set through the backend-driven session survives crash + auto-respawn restore", async () => {
-    const session = await LuaReplSession.start({ projectRoot: dir });
+    const session = await ReplSession.start({ projectRoot: dir });
     await session.execute("AGENT_STATE.seam = 42", { timeoutMs: 10_000 });
     await session.persistSnapshot({ timeoutMs: 10_000 });
     session.simulateCrash();

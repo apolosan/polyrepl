@@ -28,7 +28,7 @@ import { learningSectionsFor, readLearningState } from "../repl/learning-status.
 import { formatLibsSegment, readLibsManifest } from "../repl/libs-segment.js";
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
-import { takeProactiveProposal } from "../repl/learning-proactive.js";
+import { takeProactiveProposal, withProactiveProposal } from "../repl/learning-proactive.js";
 import {
   actionTextForTurn,
   buildSituationBody,
@@ -71,7 +71,7 @@ import { appendEvent, appendLearningEvent, journalPathFor } from "../repl/journa
 import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
-import { LuaReplSession } from "../repl/session.js";
+import { ReplSession } from "../repl/session.js";
 import { PythonBackend } from "../repl/backend-python.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { backendGuidelines } from "./conformance.js";
@@ -81,7 +81,7 @@ import { getPolyreplVersion } from "../version.js";
 // Kept as PYREPL_VERSION for backward compatibility with the existing
 // public API (re-exports, snapshots, etc.).
 export const PYREPL_VERSION: string = getPolyreplVersion();
-const sessions = new Map<string, LuaReplSession>();
+const sessions = new Map<string, ReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
 /** RF-580: per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
@@ -100,10 +100,10 @@ export function resetSessionsForTests(): void {
   lastStateKeys.clear();
 }
 
-async function getSession(projectRoot: string): Promise<LuaReplSession> {
+async function getSession(projectRoot: string): Promise<ReplSession> {
   let session = sessions.get(projectRoot);
   if (!session) {
-    session = new LuaReplSession(projectRoot, new PythonBackend());
+    session = new ReplSession(projectRoot, new PythonBackend());
     await session.start();
     sessions.set(projectRoot, session);
   }
@@ -170,6 +170,17 @@ export const pyreplTool = {
 
 const t0 = Date.now();
     const session = await getSession(projectRoot);
+    // RF-XLANG-03 (Python surface): a pooled kernel must see keys another REPL published
+    // since boot. Fills ONLY missing keys; a failure degrades into the journal.
+    try {
+      await (session as unknown as { refreshSharedState?: (o: { timeoutMs: number }) => Promise<void> })
+        .refreshSharedState?.({ timeoutMs: 5000 });
+    } catch (err) {
+      appendEvent(journalPathFor(projectRoot), {
+        event: "shared_state_refresh_failed",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     try {
     // RF-66/RF-67: catalog text comes from the Python helper registry itself
     let helpersCatalog: string | undefined;
@@ -370,18 +381,6 @@ const t0 = Date.now();
     });
   }
 
-// P-14/B10 (RF-751): when a proposal was taken, augment the card's proactive list so
-// formatLearningBody renders the line in the [LEARNING] section. Pure helper for testability.
-// Typed structurally (no import needed) to avoid pulling the LearningCard type into pyrepl.ts.
-interface _ProactiveCardShape { proactive?: Array<{ sig?: string; label?: string }>; }
-function effectiveCardForProactive(
-  card: _ProactiveCardShape | undefined,
-  proposal: { sig: string; label?: string } | null | undefined,
-): _ProactiveCardShape | undefined {
-  if (!proposal || !card) return card;
-  return { ...card, proactive: [...(card.proactive ?? []), { sig: proposal.sig, label: proposal.label ?? proposal.sig }] };
-}
-
   // RF-2003/RF-2008: the v3 learner surfaces ONLY while the learner flag is ON (RF-2012).
 // (1) capture the environment interpretation for THIS turn (sub-LLM, natural language, <= 2000 chars).
 if (learningActive) {
@@ -400,11 +399,13 @@ if (learningActive) {
   appendEvent(journalPath, { event: "situation", llmUsed: situationResult.llmUsed, ...(situationResult.notice ? { notice: situationResult.notice } : {}) });
   // (2) RF-2006/RF-2007: classify the CURRENT environment and refresh the recommendations BEFORE the
   //     envelope renders them, so the section always reflects the latest pair universe.
-  runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
+  // RF-LEARN-WARM-02: one warm child per session; the sync CLI is only the degradation path.
+  await runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
     // RF-2015: the learner CLI runs under the interpreter THIS session resolved, never a bare
     // `python3` from the host PATH (which lacked the learning dependencies and failed silently).
     pythonBin: session.interpreterBin || undefined,
     argvPrefix: session.interpreterArgv.slice(1),
+    ...(signal ? { signal } : {}),
     // RNF-2011: a failure is recorded instead of disappearing into a silent catch.
     onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
   });
@@ -413,7 +414,7 @@ const situationSection = learningActive ? buildSituationBody(projectRoot) : unde
 const recommendedActionsSection = learningActive ? buildRecommendedActionsBody(projectRoot) : undefined;
 const learningSections = learningSectionsFor({
   active: learningActive,
-  card: effectiveCardForProactive(learningCard, proposal),
+  card: withProactiveProposal(learningCard, proposal),
   situationBody: situationSection,
   recommendedActionsBody: recommendedActionsSection,
   projectRoot,
@@ -487,7 +488,7 @@ const envelope = buildEnvelope({
 if (learningActive) {
   const turnScore = parseReinforcementScore(envelope);
   if (turnScore !== undefined) {
-    runRecordTurnCli(
+    await runRecordTurnCli(
       projectRoot,
       situationSection,
       actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, params.code),
@@ -496,6 +497,7 @@ if (learningActive) {
       {
         pythonBin: session.interpreterBin || undefined,
         argvPrefix: session.interpreterArgv.slice(1),
+        ...(signal ? { signal } : {}),
         onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
       },
     );

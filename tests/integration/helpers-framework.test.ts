@@ -3,18 +3,18 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-33/RF-34/RNF-19: framework contract, lifecycle and purity of the helper library.
 // @slow: real lua subprocess per test (~30-80ms) — legitimate subprocess integration case.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let root: string;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-hfw-"));
-  session = await LuaReplSession.start({ projectRoot: root });
+  session = await ReplSession.start({ projectRoot: root });
 });
 afterEach(() => {
   session?.kill();

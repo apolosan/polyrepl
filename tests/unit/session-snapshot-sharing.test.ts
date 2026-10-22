@@ -6,11 +6,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 let root: string;
-let luaSession: LuaReplSession | null = null;
-let pySession: LuaReplSession | null = null;
+let luaSession: ReplSession | null = null;
+let pySession: ReplSession | null = null;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-rf95-"));
@@ -28,7 +28,7 @@ afterEach(async () => {
 
 describe("RF-95: canonical JSON snapshot path is shared across REPLs", () => {
   it("RF-95: persistSnapshot writes .agent/snapshots/agent_state.json (canonical JSON) alongside the kernel-native repr", async () => {
-    luaSession = await LuaReplSession.start({ projectRoot: root });
+    luaSession = await ReplSession.start({ projectRoot: root });
     await luaSession.execute('AGENT_STATE["x"] = 42', { timeoutMs: 8000 });
     await luaSession.persistSnapshot({ timeoutMs: 8000 });
     // Both files must exist after a single persist
@@ -41,7 +41,7 @@ describe("RF-95: canonical JSON snapshot path is shared across REPLs", () => {
 
   it("RF-95: a key written via luarepl is readable from a fresh pyrepl session (JSON canonical is the bridge)", async () => {
     // 1. luarepl writes AGENT_STATE.x = 42 + persists
-    luaSession = await LuaReplSession.start({ projectRoot: root });
+    luaSession = await ReplSession.start({ projectRoot: root });
     await luaSession.execute('AGENT_STATE["x"] = 42', { timeoutMs: 8000 });
     await luaSession.persistSnapshot({ timeoutMs: 8000 });
     luaSession.kill();
@@ -49,7 +49,7 @@ describe("RF-95: canonical JSON snapshot path is shared across REPLs", () => {
 
     // 2. pyrepl starts fresh in the SAME project — must restore x=42 from the canonical JSON
     const { PythonBackend } = await import("../../src/repl/backend-python.js");
-    pySession = await LuaReplSession.start({ projectRoot: root, backend: new PythonBackend() });
+    pySession = await ReplSession.start({ projectRoot: root, backend: new PythonBackend() });
     const r = await pySession.execute('print(AGENT_STATE["x"])', { timeoutMs: 10_000 });
     expect(r.ok).toBe(true);
     const out = r.ok ? r.output : "";
@@ -59,14 +59,14 @@ describe("RF-95: canonical JSON snapshot path is shared across REPLs", () => {
 
   it("RF-95: a key written via pyrepl is readable from a fresh luarepl session (round trip)", async () => {
     const { PythonBackend } = await import("../../src/repl/backend-python.js");
-    pySession = await LuaReplSession.start({ projectRoot: root, backend: new PythonBackend() });
+    pySession = await ReplSession.start({ projectRoot: root, backend: new PythonBackend() });
     await pySession.execute('AGENT_STATE["y"] = "hello"', { timeoutMs: 10_000 });
     await pySession.persistSnapshot({ timeoutMs: 10_000 });
     pySession.kill();
     pySession = null;
 
     // luarepl starts fresh — must read y="hello" from the canonical JSON
-    luaSession = await LuaReplSession.start({ projectRoot: root });
+    luaSession = await ReplSession.start({ projectRoot: root });
     const r = await luaSession.execute('print(AGENT_STATE["y"])', { timeoutMs: 8000 });
     expect(r.ok).toBe(true);
     const out = r.ok ? r.output : "";
@@ -84,7 +84,7 @@ describe("RF-95: canonical JSON snapshot path is shared across REPLs", () => {
     // No agent_state.json — the restore must fall back to the native repr.
     expect(fs.existsSync(path.join(snapDir, "agent_state.json"))).toBe(false);
 
-    luaSession = await LuaReplSession.start({ projectRoot: root });
+    luaSession = await ReplSession.start({ projectRoot: root });
     const r = await luaSession.execute('return tostring(AGENT_STATE["x"])', { timeoutMs: 8000 });
     expect(r.ok).toBe(true);
     const rets = r.ok ? (r.returns ?? []) : [];

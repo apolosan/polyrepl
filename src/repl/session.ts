@@ -55,12 +55,11 @@ export type TurnResult =
     /** RF-FIX-LIB-05: policy discriminator for timeout responses. */
     details?: { policy: "graceful" | "hard" };
   };
-export class LuaReplSession {
+export class ReplSession {
   private child: ChildProcess | null = null;
   private leftover = "";
   private firstReadDone = false;
   private killedByUser = false;
-  private luaBin = "";
   private echoSkipped = false;
   private pendingEchoLine = "";
   /** M3b: cached discovery result — respawns reuse it (no re-probe cost). */
@@ -83,7 +82,7 @@ export class LuaReplSession {
   public mirrorStore: MirrorStore | null = null;
   /** M3b: set after the first python turn completes — guards the kernel-warm prewarm (RF-82). */
   private prewarmed = false;
-  public luaVersion = "";
+  public runtimeVersion = "";
   /** M3b: python boot info surfaced by the bridge (RF-80/[ENV]). */
   public pyBoot: BootInfo | null = null;
   /** Binário do interpretador resolvido (rótulo [ENV] verídico). */
@@ -97,12 +96,14 @@ export class LuaReplSession {
   public agentVersion = 1;
   constructor(
     public readonly projectRoot: string,
-    /** RF-78: backend seam — the default keeps the legacy Lua behavior. */
+    /** RF-78: backend seam — the default is the pure Lua interpreter. */
     public readonly backend: InterpreterBackend = new LuaBackend(),
   ) {}
-  /** Canonical factory (AGENTS.md §5 RF-03 pattern): session ready, snapshot restored. */
-  static async start(opts: Partial<SessionOptions> & { projectRoot: string }): Promise<LuaReplSession> {
-    const session = new LuaReplSession(opts.projectRoot);
+  /** Canonical factory (AGENTS.md §5 RF-03 pattern): session ready, snapshot restored.
+   *  RF-FACTORY-01: the injected backend MUST reach the constructor — drop it and the
+   *  factory silently hands every caller a Lua session (the historical defect). */
+  static async start(opts: Partial<SessionOptions> & { projectRoot: string }): Promise<ReplSession> {
+    const session = new ReplSession(opts.projectRoot, opts.backend);
     await session.start(opts);
     return session;
   }
@@ -119,9 +120,8 @@ export class LuaReplSession {
    *  cwd = project root — the kernel the bridge launches inherits both. */
   async start(opts: Partial<SessionOptions> = {}): Promise<void> {
     this.killedByUser = false;
-    const interp = this.discovery ?? (await this.backend.discover({ overrideBin: opts.luaBin, projectRoot: this.projectRoot }));
+    const interp = this.discovery ?? (await this.backend.discover({ overrideBin: opts.luaBin ?? process.env.LUAREPL_LUA, projectRoot: this.projectRoot }));
     if (!this.discovery) this.discovery = interp;
-    this.luaBin = interp.bin;
     const isPy = this.backend.language === "python";
     const isJs = this.backend.language === "js";
     this.interpreterBin = interp.bin;
@@ -140,7 +140,7 @@ export class LuaReplSession {
     // M3b fix: install process.on('exit') safety net once — SIGKILL any tracked
     // python group pid so an orphaned bridge/kernel cannot outlive the REPL
     // process (e.g. on uncaught exception / SIGINT mid-turn).
-    LuaReplSession.installExitGuard();
+    ReplSession.installExitGuard();
     // P-02 + P-08: capture bridge stderr to a per-project log file when
     // POLYREPL_BRIDGE_STDERR=1 is set. Default off on Windows. When unset,
     // preserve the M3b "discard rather than undrained pipe" behavior.
@@ -213,14 +213,14 @@ export class LuaReplSession {
       const hres = await this.executeRaw(helpersChunk, 60_000, undefined, { gracefulOnTimeout: true });
       if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
       const verRes = await this.executeRaw("import sys; print(sys.version.split()[0])", 15_000); // RF-DISPOSE-05: bumped from 5s
-      if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
+      if (verRes.ok && verRes.returns[0]) this.runtimeVersion = verRes.returns[0];
     } else if (isJs) {
       // RF-795: the JS bridge self-loads its helpers pack at boot (RF-799);
       // pushing helpers.lua through it would be a syntax error and loading
       // the pack twice would hit `helper already registered`. Just probe
       // the runtime version.
       const verRes = await this.executeRaw("process.version", 10_000);
-      if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0].replace(/^v/, "");
+      if (verRes.ok && verRes.returns[0]) this.runtimeVersion = verRes.returns[0].replace(/^v/, "");
     } else {
       // Helpers library (RF-33..RF-43): pure-Lua source injected at every spawn.
       // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
@@ -240,7 +240,7 @@ export class LuaReplSession {
       const hres = await this.executeRaw(helpersChunk, 60_000, undefined, { gracefulOnTimeout: true });
       if (!hres.ok) throw new Error(`failed to load helpers library: ${hres.error}`);
       const verRes = await this.executeRaw("return _VERSION", 5000);
-      if (verRes.ok && verRes.returns[0]) this.luaVersion = verRes.returns[0];
+      if (verRes.ok && verRes.returns[0]) this.runtimeVersion = verRes.returns[0];
     }
     // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
     if (fs.existsSync(this.snapshotPath) || fs.existsSync(this.jsonPath)) {
@@ -368,10 +368,10 @@ export class LuaReplSession {
    *  No-op when nothing is pending. */
   private static exitGuardInstalled = false;
   private static installExitGuard(): void {
-    if (LuaReplSession.exitGuardInstalled) return;
-    LuaReplSession.exitGuardInstalled = true;
+    if (ReplSession.exitGuardInstalled) return;
+    ReplSession.exitGuardInstalled = true;
     process.on("exit", () => {
-      const session = LuaReplSession as unknown as { pendingPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
+      const session = ReplSession as unknown as { pendingPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
       if (!session.pendingPids || session.pendingPids.size === 0) return;
       for (const pid of session.pendingPids) {
         try { session.killGroup(pid, "SIGKILL"); } catch { /* gone */ }
@@ -382,7 +382,7 @@ export class LuaReplSession {
       session.pendingPids.clear();
     });
     process.on("SIGINT", () => {
-      const session = LuaReplSession as unknown as { pendingPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
+      const session = ReplSession as unknown as { pendingPids?: Set<number>; killGroup: (pid: number, sig: NodeJS.Signals) => void };
       if (!session.pendingPids || session.pendingPids.size === 0) return;
       for (const pid of session.pendingPids) session.killGroup(pid, "SIGKILL");
     });
@@ -510,7 +510,8 @@ export class LuaReplSession {
       this.pythonKernelRestarted = false;
     }
 
-    await this.start({ luaBin: this.luaBin || undefined });
+    // RF-NAMING-02: reuse the resolved interpreter on respawn (no second discovery).
+    await this.start({ luaBin: this.interpreterBin || undefined });
     this.agentVersion++;
   }
   // RF-FIX-LIB-03: 4th arg `opts` is forwarded to writeAndCollect so
@@ -526,8 +527,31 @@ export class LuaReplSession {
     const chunk = this.backend.buildTurnChunk(code, nonce);
     return this.writeAndCollect(chunk + "\n", timeoutMs, nonce, signal, opts);
   }
+  /**
+   * RF-L55-01: Lua 5.5's interactive reader splits a physical line at 512 bytes, so the
+   * one-line-per-chunk protocol silently truncates any chunk above that (preamble 1677 B,
+   * dumps with many keys, user scripts). Write the chunk to a private file and send the
+   * SHORT `dofile("...")` line instead — identical semantics, no line-length assumption,
+   * and it works unchanged on 5.1-5.5.
+   */
+  private spoolChunk(line: string): { line: string; file?: string } {
+    if (this.backend.language !== "lua") return { line };
+    const body = line.replace(/\n$/, "");
+    if (Buffer.byteLength(body) <= 400) return { line };
+    try {
+      const dir = path.join(this.projectRoot, ".agent", "turns");
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = path.join(dir, `chunk-${process.pid}-${randomNonce()}.lua`);
+      fs.writeFileSync(file, body + "\n", { mode: 0o600 });
+      const quoted = file.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      return { line: `dofile("${quoted}")\n`, file };
+    } catch {
+      return { line }; // never break a turn on spool I/O
+    }
+  }
+
   private async writeAndCollect(
-    line: string,
+    rawLine: string,
     timeoutMs: number,
     nonce: string,
     signal?: AbortSignal,
@@ -536,6 +560,21 @@ export class LuaReplSession {
     // bootstrap calls (preamble, globalsChunk, helpersLoadChunk, restore).
     // The default (false) preserves the legacy RNF-02 SIGKILL behavior for
     // raw user code in session.execute().
+    opts?: { gracefulOnTimeout?: boolean },
+  ): Promise<TurnResult> {
+    const spooled = this.spoolChunk(rawLine);
+    try {
+      return await this.collect(spooled.line, timeoutMs, nonce, signal, opts);
+    } finally {
+      if (spooled.file) { try { fs.rmSync(spooled.file, { force: true }); } catch { /* best effort */ } }
+    }
+  }
+
+  private async collect(
+    line: string,
+    timeoutMs: number,
+    nonce: string,
+    signal?: AbortSignal,
     opts?: { gracefulOnTimeout?: boolean },
   ): Promise<TurnResult> {
     // RF-DISPOSE: auto-respawn if the previous subprocess is dead. The test

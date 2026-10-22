@@ -1,5 +1,5 @@
 // RF-794/RF-795/RF-796/RF-797 (+ RF-784 session pool, RF-767 persistence):
-// the jsrepl delegate must execute REAL turns through LuaReplSession + JsBackend.
+// the jsrepl delegate must execute REAL turns through ReplSession + JsBackend.
 // Primary regression guard for the field report:
 //   "polyrepl / JSREPL: turn failed: session.runTurn is not a function"
 // (the delegate called a nonexistent session API and never started a session).

@@ -3,20 +3,20 @@
   "workspaces": {
     "": {
       "name": "luarepl",
-      "dependencies": {
-        "@sinclair/typebox": "^0.32.0",
-      },
       "devDependencies": {
-        "@earendil-works/pi-ai": "*",
         "@earendil-works/pi-coding-agent": "*",
+        "@sinclair/typebox": "*",
         "@types/node": "^22.0.0",
         "@vitest/coverage-v8": "^2.1.9",
         "typescript": "^5.4.0",
         "vitest": "^2.1.9",
       },
+      "optionalDependencies": {
+        "typesafe-sdk": ">=0.6.0,<0.7",
+      },
       "peerDependencies": {
-        "@earendil-works/pi-ai": "*",
         "@earendil-works/pi-coding-agent": "*",
+        "@sinclair/typebox": "*",
       },
     },
   },

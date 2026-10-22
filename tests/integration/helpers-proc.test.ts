@@ -2,17 +2,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-43: process-management helper pack. Real background processes (sleep), always killed.
 // @slow: real subprocesses + polling — legitimate process-management integration case.
 
 let root: string;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-hproc-"));
-  session = await LuaReplSession.start({ projectRoot: root });
+  session = await ReplSession.start({ projectRoot: root });
 });
 afterEach(() => {
   // kill any stray sleeps: they escape the session process tree

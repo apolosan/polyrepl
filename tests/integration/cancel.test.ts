@@ -2,11 +2,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-09/RNF-05: cancelamento cooperativo via AbortSignal — turno interrompido
 // em <1s após abort; sinal já-abortado falha sem spawn.
-describe("LuaReplSession — cancelamento cooperativo (RF-09, RNF-05)", () => {
+describe("ReplSession — cancelamento cooperativo (RF-09, RNF-05)", () => {
   const roots: string[] = [];
   function newRoot(): string {
     const r = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-cancel-"));
@@ -19,7 +19,7 @@ describe("LuaReplSession — cancelamento cooperativo (RF-09, RNF-05)", () => {
 
   // @slow: loop infinito real + abort deliberado (race test legítimo)
   it("abort DURANTE turno resolve <1s com erro de cancelamento", async () => {
-    const s = await LuaReplSession.start({ projectRoot: newRoot() });
+    const s = await ReplSession.start({ projectRoot: newRoot() });
     try {
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 200);
@@ -40,7 +40,7 @@ describe("LuaReplSession — cancelamento cooperativo (RF-09, RNF-05)", () => {
   // @slow: prova que sessão sobrevive ao cancelamento e respawna (RNF-04)
   it("após cancelamento, turno seguinte funciona normalmente", async () => {
     const root = newRoot();
-    const s = await LuaReplSession.start({ projectRoot: root });
+    const s = await ReplSession.start({ projectRoot: root });
     await s.execute("AGENT_STATE.viveu = 'sim'", { timeoutMs: 5000 });
     await s.persistSnapshot({ timeoutMs: 5000 });
 
@@ -56,7 +56,7 @@ describe("LuaReplSession — cancelamento cooperativo (RF-09, RNF-05)", () => {
 
   // @slow: spawn real para provar que NÃO houve spawn (tempo ~0)
   it("signal já-abortado falha imediatamente (<50ms) sem executar código", async () => {
-    const s = await LuaReplSession.start({ projectRoot: newRoot() });
+    const s = await ReplSession.start({ projectRoot: newRoot() });
     try {
       const controller = new AbortController();
       controller.abort();

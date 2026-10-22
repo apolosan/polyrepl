@@ -26,7 +26,7 @@ import { recallLocale } from "../i18n/index.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
-import { takeProactiveProposal } from "../repl/learning-proactive.js";
+import { takeProactiveProposal, withProactiveProposal } from "../repl/learning-proactive.js";
 import {
   actionTextForTurn,
   buildSituationBody,
@@ -57,7 +57,7 @@ import {
   deriveContextFromScript,
 } from "../repl/context-store.js";
 import { appendEvent } from "../repl/journal.js";
-import { LuaReplSession } from "../repl/session.js";
+import { ReplSession } from "../repl/session.js";
 import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
@@ -73,7 +73,7 @@ export const LUAREPL_VERSION: string = getPolyreplVersion();
 // extension would resolve on its own. resolveExtensionRoot fails loudly when it
 // cannot find the package root.
 const extensionRootPath = resolveExtensionRoot();
-const sessions = new Map<string, LuaReplSession>();
+const sessions = new Map<string, ReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
 /** RF-580: per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
@@ -90,10 +90,10 @@ export function resetSessionsForTests(): void {
   sessions.clear();
   lastStateKeys.clear();
 }
-async function getSession(projectRoot: string): Promise<LuaReplSession> {
+async function getSession(projectRoot: string): Promise<ReplSession> {
   let session = sessions.get(projectRoot);
   if (!session) {
-    session = new LuaReplSession(projectRoot);
+    session = new ReplSession(projectRoot);
     await session.start();
     sessions.set(projectRoot, session);
   }
@@ -353,9 +353,11 @@ export const luareplTool = {
         onDegrade: (reason) =>
           appendEvent(journalPath, { event: "learner_python_degraded", reason }),
       });
-      runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
+      // RF-LEARN-WARM-02: warm learner channel (one child per session) instead of a cold CLI.
+      await runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
         pythonBin: learnerOpts.pythonBin,
         argvPrefix: learnerOpts.argvPrefix,
+        ...(signal ? { signal } : {}),
         onError: (info) =>
           appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
       });
@@ -366,22 +368,9 @@ export const luareplTool = {
     const recommendedActionsSection = learningActive
       ? buildRecommendedActionsBody(projectRoot)
       : undefined;
-    const effectiveCardForProactive = (
-      card: { proactive?: Array<{ sig?: string; label?: string }> } | undefined,
-      proposalArg: { sig: string; label?: string } | null | undefined,
-    ): { proactive?: Array<{ sig?: string; label?: string }> } | undefined => {
-      if (!proposalArg || !card) return card;
-      return {
-        ...card,
-        proactive: [
-          ...(card.proactive ?? []),
-          { sig: proposalArg.sig, label: proposalArg.label ?? proposalArg.sig },
-        ],
-      };
-    };
     const learningSections = learningSectionsFor({
       active: learningActive,
-      card: effectiveCardForProactive(learningCard, proposal),
+      card: withProactiveProposal(learningCard, proposal),
       situationBody: situationSection,
       recommendedActionsBody: recommendedActionsSection,
       projectRoot,
@@ -389,7 +378,7 @@ export const luareplTool = {
     const envelope = buildEnvelope({
       mcp: mcpSectionForTurn(projectRoot),
       // RF-CONF-03: this tool is the Lua surface; pyrepl owns the Python ENV shape.
-      env: { lua: session.luaVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
+      env: { lua: session.runtimeVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
       stateKeys,
       agentVersion: session.agentVersion,
       input: params.code,
@@ -432,7 +421,7 @@ export const luareplTool = {
     if (learningActive) {
       const turnScore = parseReinforcementScore(envelope);
       if (turnScore !== undefined) {
-        runRecordTurnCli(
+        await runRecordTurnCli(
           projectRoot,
           situationSection,
           actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, params.code),
@@ -441,6 +430,7 @@ export const luareplTool = {
           {
             pythonBin: learnerOpts.pythonBin,
             argvPrefix: learnerOpts.argvPrefix,
+            ...(signal ? { signal } : {}),
             onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
           },
         );

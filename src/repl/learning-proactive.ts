@@ -65,6 +65,19 @@ export function takeProactiveProposal(
   return undefined;
 }
 
+/**
+ * RF-CONF-13: the ONE card transform used by every backend. Appends the taken proposal to the
+ * card's `proactive` list so `formatLearningBody` renders the line inside [LEARNING] — the same
+ * pure transform that luarepl/pyrepl used to carry as two separate copies.
+ */
+export function withProactiveProposal<
+  C extends { proactive?: Array<{ sig?: string; label?: string }> },
+>(card: C | undefined, proposal: { sig: string; label?: string } | null | undefined): C | undefined {
+  if (!proposal || !card) return card;
+  const label = asciiLine(proposal.label ?? proposal.sig, PROPOSAL_LABEL_MAX) || proposal.sig;
+  return { ...card, proactive: [...(card.proactive ?? []), { sig: proposal.sig, label }] };
+}
+
 /** argv for `python -m learning.consolidate --project-root <root> --mark-surfaced <sig>`. */
 export function buildSurfaceMarkArgs(projectRoot: string, signature: string): string[] {
   return ["-m", "learning.consolidate", "--project-root", projectRoot, "--mark-surfaced", signature];

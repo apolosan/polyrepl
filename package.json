@@ -1,6 +1,6 @@
 {
   "name": "polyrepl",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; POSIX shell is the default on Linux, Python elsewhere.",
   "keywords": [
@@ -44,13 +44,12 @@
     "typesafe-sdk": ">=0.6.0,<0.7"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
-  },
-  "dependencies": {
+    "@earendil-works/pi-coding-agent": "*",
     "@sinclair/typebox": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "*",
+    "@sinclair/typebox": "*",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^2.1.9",
     "typescript": "^5.4.0",

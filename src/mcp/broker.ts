@@ -10,10 +10,12 @@
 // crashed host never leaves a process behind — only a socket file, which the next start
 // removes after proving it is a socket (socket-path.ts:safeUnlinkSocket).
 
+import { randomBytes } from "node:crypto";
 import { appendEvent } from "../repl/journal.js";
 import { McpManager } from "./manager.js";
 import { McpSocketServer } from "./socket-server.js";
 import { resolveSocketPath } from "./socket-path.js";
+import { removeChannelToken, resolveChannelToken, writeChannelToken } from "./channel-token.js";
 
 function argValue(name: string, fallback: string): string {
   const index = process.argv.indexOf(name);
@@ -26,7 +28,13 @@ const socketPath = argValue(
   "--socket",
   process.env.POLYREPL_MCP_SOCKET_PATH ?? resolveSocketPath(projectRoot),
 );
-const token = process.env.POLYREPL_MCP_SOCK_TOKEN ?? "";
+// RF-CONF-15: the environment copy is the fast path; the token file next to the socket
+// is the durable one. A broker that finds neither generates and publishes its own.
+let token = argValue("--token", "") || resolveChannelToken(socketPath, process.env);
+if (token === "") {
+  token = randomBytes(16).toString("hex");
+}
+writeChannelToken(socketPath, token);
 const journalPath = process.env.POLYREPL_MCP_JOURNAL;
 const idleMs = Number.parseInt(process.env.POLYREPL_MCP_IDLE_MS ?? "", 10);
 
@@ -52,6 +60,7 @@ const shutdown = async (reason: string): Promise<void> => {
   stopping = true;
   await server.close(reason).catch(() => undefined);
   await manager.shutdown().catch(() => undefined);
+  removeChannelToken(socketPath, token);
   process.exit(0);
 };
 

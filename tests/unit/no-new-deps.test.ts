@@ -19,10 +19,14 @@ describe("no new runtime deps (RNF-809)", () => {
     expect(all["ts-node"]).toBeUndefined();
   });
 
-  it("RNF-809: @sinclair/typebox remains the only runtime npm dep (unchanged)", () => {
+  it("RNF-809: @sinclair/typebox stays host-provided (peerDependencies only, no dependencies entry)", () => {
     const pkg = JSON.parse(readFileSync(PKG, "utf8")) as {
       dependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
     };
-    expect(pkg.dependencies?.["@sinclair/typebox"]).toBeDefined();
+    expect(pkg.peerDependencies?.["@sinclair/typebox"]).toBe("*");
+    expect(pkg.dependencies?.["@sinclair/typebox"]).toBeUndefined();
+    expect(pkg.devDependencies?.["@sinclair/typebox"]).toBe("*");
   });
 });

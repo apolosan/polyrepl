@@ -9,11 +9,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ShellSession } from "../../src/shell/bridge.mjs";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 const dirs: string[] = [];
 const live: ShellSession[] = [];
-let lua: LuaReplSession | null = null;
+let lua: ReplSession | null = null;
 function makeDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "shrepl-lua-share-"));
   dirs.push(dir);
@@ -53,7 +53,7 @@ describe("SHREPL <-> LUAREPL shared AGENT_STATE (RF-XLANG-02)", () => {
     expect(set.ok, set.error).toBe(true);
     shell.kill("SIGKILL");
 
-    lua = await LuaReplSession.start({ projectRoot: dir });
+    lua = await ReplSession.start({ projectRoot: dir });
     const r = await lua.execute('return tostring(AGENT_STATE["shell_registered"])', { timeoutMs: 8000 });
     expect(r.ok, r.ok ? "" : r.error).toBe(true);
     expect(r.ok ? r.returns?.[0] : "").toBe("registered-in-shrepl");
@@ -61,7 +61,7 @@ describe("SHREPL <-> LUAREPL shared AGENT_STATE (RF-XLANG-02)", () => {
 
   it("RF-XLANG-02: a key registered in LUAREPL is readable from a fresh SHREPL session", async () => {
     const dir = makeDir();
-    lua = await LuaReplSession.start({ projectRoot: dir });
+    lua = await ReplSession.start({ projectRoot: dir });
     const set = await lua.execute('AGENT_STATE["lua_registered"] = "registered-in-luarepl"', { timeoutMs: 8000 });
     expect(set.ok, set.ok ? "" : set.error).toBe(true);
     await lua.persistSnapshot({ timeoutMs: 8000 });
@@ -79,7 +79,7 @@ describe("SHREPL <-> LUAREPL shared AGENT_STATE (RF-XLANG-02)", () => {
     const shell = makeShell(dir);
     await shell.execute('AGENT_STATE[shell_a]="A"');
 
-    lua = await LuaReplSession.start({ projectRoot: dir });
+    lua = await ReplSession.start({ projectRoot: dir });
     await lua.execute('AGENT_STATE["lua_b"] = "B"', { timeoutMs: 8000 });
     await lua.persistSnapshot({ timeoutMs: 8000 });
     lua.kill();
@@ -94,7 +94,7 @@ describe("SHREPL <-> LUAREPL shared AGENT_STATE (RF-XLANG-02)", () => {
 
   it("RF-XLANG-02: structured values cross the boundary in both directions (Lua table <-> JSON object)", async () => {
     const dir = makeDir();
-    lua = await LuaReplSession.start({ projectRoot: dir });
+    lua = await ReplSession.start({ projectRoot: dir });
     await lua.execute('AGENT_STATE["lua_cfg"] = { n = 7, tag = "x" }', { timeoutMs: 8000 });
     await lua.persistSnapshot({ timeoutMs: 8000 });
     lua.kill();
@@ -110,7 +110,7 @@ describe("SHREPL <-> LUAREPL shared AGENT_STATE (RF-XLANG-02)", () => {
     shell.kill("SIGKILL");
 
     // ...and a fresh Lua session reads it as a real table.
-    lua = await LuaReplSession.start({ projectRoot: dir });
+    lua = await ReplSession.start({ projectRoot: dir });
     const r = await lua.execute(
       'return type(AGENT_STATE.shell_cfg), tostring(AGENT_STATE.shell_cfg.flag), tostring(AGENT_STATE.lua_cfg.n)',
       { timeoutMs: 8000 },

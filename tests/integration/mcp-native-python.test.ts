@@ -12,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PythonBackend } from "../../src/repl/backend-python.js";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../../src/mcp/host-calls.js";
 import { getMcpManager, resetMcpManagersForTests } from "../../src/mcp/runtime.js";
 
@@ -35,7 +35,7 @@ process.stdin.on("data", (d) => {
 
 let root = "";
 let homeBackup: string | undefined;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-native-py-"));
@@ -63,7 +63,7 @@ afterEach(() => {
 
 describe("RF-NMCP-005: Python native surface (kernel REQ + CMD resume)", () => {
   it("RF-NMCP-005: mcp.servers/tools/call work from the kernel", async () => {
-    session = new LuaReplSession(root, new PythonBackend());
+    session = new ReplSession(root, new PythonBackend());
     await session.start();
     const handler = createMcpHostCallHandler(getMcpManager(root));
     const code = [
@@ -87,7 +87,7 @@ describe("RF-NMCP-005: Python native surface (kernel REQ + CMD resume)", () => {
   }, 180_000);
 
   it("RF-NMCP-005: an unknown server returns a structured error dict", async () => {
-    session = new LuaReplSession(root, new PythonBackend());
+    session = new ReplSession(root, new PythonBackend());
     await session.start();
     const handler = createMcpHostCallHandler(getMcpManager(root));
     const code = [

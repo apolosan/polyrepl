@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PythonBackend } from "../../src/repl/backend-python.js";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 const __here = path.dirname(new URL(import.meta.url).pathname);
 // RNF-26 hermetic CI: refuse python downloads during discovery (installed
@@ -15,7 +15,7 @@ process.env.PYREPL_UV_NO_DOWNLOAD ||= "1";
 
 describe("pyrepl real Jupyter kernel (RF-79..86, RF-92)", () => {
   let dir: string;
-  let session: LuaReplSession;
+  let session: ReplSession;
   let backend: PythonBackend;
 
   beforeAll(async () => {
@@ -23,7 +23,7 @@ describe("pyrepl real Jupyter kernel (RF-79..86, RF-92)", () => {
     backend = new PythonBackend();
     // Real discovery: PYREPL_PYTHON override, else uv-managed, else system.
     // The fake bridge is never used here — this is the real-spawn path (RF-80).
-    session = new LuaReplSession(dir, backend);
+    session = new ReplSession(dir, backend);
     await session.start();
   }, 90_000);
 

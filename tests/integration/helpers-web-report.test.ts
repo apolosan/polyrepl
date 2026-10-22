@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-38 extension: web.report composes search + page fetch into one structured
 // markdown document. The pure parts (_html_to_text, _md_assemble) are fixture-tested;
@@ -10,11 +10,11 @@ import { LuaReplSession } from "../../src/repl/session.js";
 // RED baseline: web._html_to_text / web._md_assemble / web.report do not exist yet.
 
 let root: string;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-hreport-"));
-  session = await LuaReplSession.start({ projectRoot: root });
+  session = await ReplSession.start({ projectRoot: root });
 });
 afterEach(() => {
   session?.kill();

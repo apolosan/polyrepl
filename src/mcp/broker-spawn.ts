@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveSocketPath } from "./socket-path.js";
+import { writeChannelToken } from "./channel-token.js";
 
 export interface BrokerHandle {
   socketPath: string;
@@ -78,6 +79,9 @@ export function ensureMcpBroker(projectRoot: string, deps: BrokerDeps = {}): Bro
       ? resolveSocketPath(projectRoot, processEnv)
       : resolveSocketPath(projectRoot, processEnv);
   const token = randomBytes(16).toString("hex");
+  // RF-CONF-15: publish the token in a file next to the socket BEFORE the broker starts, so
+  // the broker can authenticate its clients even if the environment copy is lost.
+  writeChannelToken(socketPath, token);
   const entry = deps.entryPath ?? brokerEntryPath(import.meta.url);
   const runtime = deps.runtime ?? (typeof (process.versions as { bun?: string }).bun === "string" ? "bun" : "node");
   // A source-tree entry is TypeScript: only Bun can run it. Under Node the CLI fallback
@@ -87,14 +91,21 @@ export function ensureMcpBroker(projectRoot: string, deps: BrokerDeps = {}): Bro
   const spawn = deps.spawn ?? (nodeSpawn as unknown as BrokerSpawn);
 
   try {
-    const child = spawn(bin, [entry, "--project-root", projectRoot, "--socket", socketPath], {
+    // RF-CONF-15: the token travels via ARGV too: the environment copy can be lost
+    // (a broker started by an older build, a stripped env) and then the server would
+    // expect a different token than the clients send.
+    const child = spawn(
+      bin,
+      [entry, "--project-root", projectRoot, "--socket", socketPath, "--token", token],
+      {
       ...processEnv,
       POLYREPL_MCP_PROJECT_ROOT: projectRoot,
       POLYREPL_MCP_SOCKET_PATH: socketPath,
       POLYREPL_MCP_SOCK_TOKEN: token,
       POLYREPL_MCP_SOCK_DIR: path.dirname(socketPath),
-      POLYREPL_MCP_JOURNAL: path.join(projectRoot, ".agent", "events.log"),
-    });
+        POLYREPL_MCP_JOURNAL: path.join(projectRoot, ".agent", "events.log"),
+      },
+    );
     child.unref?.();
   } catch {
     // Never break a turn on broker bootstrap; the CLI path still works.

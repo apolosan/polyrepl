@@ -3,7 +3,7 @@
 // sections, situation/recommendations, reflection (with a JS execute hook for
 // the sub-LLM/Jev bridges), telemetry + journal, and a renderResult that
 // collapses to the ## [JSREPL] preview. The delegate drives the REAL session
-// API (LuaReplSession + JsBackend) — regression guard for the field report
+// API (ReplSession + JsBackend) — regression guard for the field report
 //   "polyrepl / JSREPL: turn failed: session.runTurn is not a function".
 import {
   DEFAULT_MAX_BYTES,
@@ -47,13 +47,15 @@ import {
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
 import { createJevPythonChannel } from "../repl/jev_python_channel.js";
+import { takeProactiveProposal, withProactiveProposal } from "../repl/learning-proactive.js";
+import { triggerSurfaceMark } from "../repl/learning-telemetry.js";
 import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
-import { LuaReplSession } from "../repl/session.js";
+import { ReplSession } from "../repl/session.js";
 import { JsBackend } from "../repl/backend-js.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
@@ -64,8 +66,8 @@ import { getPolyreplVersion } from "../version.js";
 const extensionRootPath = resolveExtensionRoot();
 export const JSREPL_VERSION: string = getPolyreplVersion();
 
-/** Per-project session pool (one LuaReplSession per projectRoot, JS backend). */
-const sessionByRoot = new Map<string, LuaReplSession>();
+/** Per-project session pool (one ReplSession per projectRoot, JS backend). */
+const sessionByRoot = new Map<string, ReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
 const lastStateKeys = new Map<string, string[]>();
 /** Per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
@@ -81,10 +83,10 @@ export function killAllJsReplForTests(): void {
 }
 
 /** RF-784/RF-797: pooled session, started once per project root (node bridge). */
-async function getSession(projectRoot: string): Promise<LuaReplSession> {
+async function getSession(projectRoot: string): Promise<ReplSession> {
   let s = sessionByRoot.get(projectRoot);
   if (!s) {
-    s = new LuaReplSession(projectRoot, new JsBackend());
+    s = new ReplSession(projectRoot, new JsBackend());
     await s.start();
     sessionByRoot.set(projectRoot, s);
   }
@@ -93,7 +95,7 @@ async function getSession(projectRoot: string): Promise<LuaReplSession> {
 
 /** RF-03/RF-795: persist AGENT_STATE every turn (dump failure never fails the turn). */
 async function persistSnapshotSafe(
-  session: LuaReplSession,
+  session: ReplSession,
   timeoutMs: number,
 ): Promise<{ keys: string[]; dump: { ok: true; path: string; bytes: number; keyCount: number } | { ok: false; reason: string } }> {
   try {
@@ -218,6 +220,21 @@ export const jsreplTool = {
       // interpreter is `node`. Resolved once per project root, before both CLI calls.
       let learnerPython: { pythonBin?: string; argvPrefix?: string[] } = {};
       const { card: learningCard } = readLearningState(projectRoot);
+      // RF-CONF-13 (RF-751): same proposal gate as Lua/Python and the shared learner pipeline.
+      const proactiveProposal = takeProactiveProposal(learningCard, { active: learningActive });
+      if (proactiveProposal) {
+        const requested = triggerSurfaceMark({
+          projectRoot,
+          extensionRoot: extensionRootPath,
+          signature: proactiveProposal.sig,
+        });
+        appendEvent(journalPath, {
+          event: "proactive_surfaced",
+          outcome: requested ? "requested" : "unavailable",
+          sig: proactiveProposal.sig,
+          source: "ts",
+        });
+      }
 
       const turnOutput = buildToolText(result, null);
 
@@ -287,8 +304,11 @@ export const jsreplTool = {
         learnerPython = await learnerCliOptionsFor(projectRoot, {
           onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
         });
-        runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
+        // RF-LEARN-WARM-02: awaits the WARM learner channel (one child per session). The legacy
+        // execFileSync path survives only as the documented degradation.
+        await runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
           ...learnerPython,
+          ...(signal ? { signal } : {}),
           onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
         });
       }
@@ -296,7 +316,7 @@ export const jsreplTool = {
       const recommendedActionsSection = learningActive ? buildRecommendedActionsBody(projectRoot) : undefined;
       const learningSections = learningSectionsFor({
         active: learningActive,
-        card: learningCard,
+        card: withProactiveProposal(learningCard, proactiveProposal),
         situationBody: situationSection,
         recommendedActionsBody: recommendedActionsSection,
         projectRoot,
@@ -304,7 +324,7 @@ export const jsreplTool = {
 
       const env = {
         lang: "js" as const,
-        node: session.luaVersion || "?",
+        node: session.runtimeVersion || "?",
         rep: `${session.interpreterBin} bridge.mjs`.trim(),
         polyrepl: JSREPL_VERSION,
       };
@@ -357,7 +377,7 @@ export const jsreplTool = {
       if (learningActive) {
         const turnScore = parseReinforcementScore(envelope);
         if (turnScore !== undefined) {
-          runRecordTurnCli(
+          await runRecordTurnCli(
             projectRoot,
             situationSection,
             actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, paramsObj.code),
@@ -365,6 +385,7 @@ export const jsreplTool = {
             undefined,
             {
             ...learnerPython,
+            ...(signal ? { signal } : {}),
             onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
           });
         } else {

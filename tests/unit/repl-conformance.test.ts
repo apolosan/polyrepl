@@ -132,6 +132,39 @@ describe("RF-CONF-05 — one shared guideline builder (helpers + MCP + state + t
   });
 });
 
+describe("RF-CONF-13 — unsupervised-learning parity (proactive proposal + shared card transform)", () => {
+  const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), "utf8");
+  const LEARNER_PATHS = [
+    "src/repl/learner-pipeline.ts", // shell / Julia / Lisp
+    "src/tools/jsrepl.ts",
+    "src/tools/luarepl.ts",
+    "src/tools/pyrepl.ts",
+  ];
+  for (const rel of LEARNER_PATHS) {
+    it(`${rel}: takes, marks and journals the proposal`, () => {
+      const src = read(rel);
+      expect(src).toContain("takeProactiveProposal(");
+      expect(src).toContain("triggerSurfaceMark(");
+      expect(src).toContain('"proactive_surfaced"');
+      expect(src).toContain("withProactiveProposal(");
+    });
+  }
+  it("the CLI-delegating backends reach the gate through the shared pipeline", () => {
+    for (const rel of ["src/tools/shellrepl.ts", "src/tools/juliaRepl.ts", "src/tools/sbclRepl.ts"]) {
+      expect(read(rel)).toContain("runLearnerPipeline");
+    }
+  });
+  it("no backend keeps a private copy of the card transform", () => {
+    const offenders: string[] = [];
+    for (const rel of [...LEARNER_PATHS, "src/repl/learning-proactive.ts"]) {
+      const src = read(rel);
+      if (rel === "src/repl/learning-proactive.ts") continue;
+      if (src.includes("effectiveCardForProactive")) offenders.push(rel);
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe("RF-CONF-07 — an infrastructure failure is journaled in every backend", () => {
   for (const [lang, rel] of Object.entries(TOOLS)) {
     it(`${lang}: journals session_error`, () => {

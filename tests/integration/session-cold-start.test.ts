@@ -21,11 +21,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 import { PythonBackend } from "../../src/repl/backend-python.js";
 
 let root: string;
-let sessions: LuaReplSession[] = [];
+let sessions: ReplSession[] = [];
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "cold-start-"));
@@ -46,7 +46,7 @@ describe("RF-FIX-LIB-01: warm-kernel helpers-load completes within budget", () =
   it("RF-FIX-LIB-01.1: Lua session starts and executes user code in < 5 s", async () => {
     const luaRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lua-warm-"));
     try {
-      const s = await LuaReplSession.start({ projectRoot: luaRoot });
+      const s = await ReplSession.start({ projectRoot: luaRoot });
       sessions.push(s);
       const t0 = Date.now();
       const r = await s.execute("return 41 + 1", { timeoutMs: 5_000 });
@@ -79,7 +79,7 @@ describe("RF-FIX-LIB-02: chaos — 35 s helpers-load must NOT abort session.star
         return `import time as _t; _t.sleep(${SLOW_MS / 1000}); print('done')`;
       }) as any;
 
-      const s = new LuaReplSession(pyRoot, backend);
+      const s = new ReplSession(pyRoot, backend);
       sessions.push(s);
       const t0 = Date.now();
       await s.start({}); // 10 s would fire at t≈10 s on current code → throw
@@ -112,7 +112,7 @@ describe("RF-FIX-LIB-11: cold-start session start budget ceiling", () => {
     const pyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "py-cold-"));
     try {
       const t0 = Date.now();
-      const s = await LuaReplSession.start({ projectRoot: pyRoot });
+      const s = await ReplSession.start({ projectRoot: pyRoot });
       sessions.push(s);
       const elapsedMs = Date.now() - t0;
       // SLA ceiling from plan §3 1a: 60 s p95.

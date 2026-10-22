@@ -4,14 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-38: web pack. fetch runs against a LOCAL http server (no external network);
 // search parsing is validated against a recorded DuckDuckGo lite fixture.
 // @slow: real lua subprocess + local http server — legitimate integration case.
 
 let root: string;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 let server: http.Server;
 let port = 0;
 
@@ -34,7 +34,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-hweb-"));
-  session = await LuaReplSession.start({ projectRoot: root });
+  session = await ReplSession.start({ projectRoot: root });
 });
 afterEach(() => {
   session?.kill();

@@ -2,18 +2,18 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LuaReplSession } from "../../src/repl/session.js";
+import { ReplSession } from "../../src/repl/session.js";
 
 // RF-38 (web pack) extension: Bing SERP parsing replaces the blocked DuckDuckGo
 // path (DDG html/lite return anomaly pages from this host since 2026-08).
 // RED baseline: web._parse_bing and text.base64_decode do not exist yet.
 
 let root: string;
-let session: LuaReplSession | null = null;
+let session: ReplSession | null = null;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "luarepl-hbing-"));
-  session = await LuaReplSession.start({ projectRoot: root });
+  session = await ReplSession.start({ projectRoot: root });
 });
 afterEach(() => {
   session?.kill();
