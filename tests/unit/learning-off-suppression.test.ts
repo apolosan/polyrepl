@@ -101,7 +101,7 @@ describe("RF-2014 learner OFF suppresses every learning-owned section", () => {
     expect(decision).not.toHaveProperty("learning");
 
     const secs = sectionsOf(decision);
-    expect(secs.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
+    expect(secs.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "END"]);
     for (const label of LEARNED) expect(secs.map((s) => s.label)).not.toContain(label);
     expect(bodiesOf(secs)).not.toContain(SITUATION_BODY);
     expect(bodiesOf(secs)).not.toContain(RECS_BODY);

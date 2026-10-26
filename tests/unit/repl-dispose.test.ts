@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { pyreplTool, resetSessionsForTests as resetPy } from "../../src/tools/pyrepl.js";
 import { luareplTool, resetSessionsForTests as resetLua } from "../../src/tools/luarepl.js";
 import { polyreplTool, rememberLanguage, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 function tmpRoot(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -32,7 +33,11 @@ async function pidVia(tool: { execute: Function }, code: string, cwd: string): P
 
 describe("RF-DISPOSE: per-turn dispose — python3 PID must not leak", () => {
   let dir: string;
-  beforeEach(() => { dir = tmpRoot("dispose-py-"); });
+  beforeEach(() => {
+    dir = tmpRoot("dispose-py-");
+    // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+    useReplScriptMode(dir);
+  });
   afterEach(() => {
     resetPy(); resetLua();
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
@@ -85,6 +90,8 @@ describe("RF-DISPOSE: polyrepl gateway disposes", () => {
   let dir: string;
   beforeEach(() => {
     dir = tmpRoot("dispose-poly-");
+    // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+    useReplScriptMode(dir);
     resetLiveLanguageForTests();
     // RF-140 (amended): the no-hint default is SHREPL on Linux, so this
     // Python-specific gateway test must PIN the hint (the contract under test

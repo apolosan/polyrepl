@@ -56,7 +56,7 @@ describe("shellreplTool — canonical shared state parity (RF-XLANG-02)", () => 
     expect(text).toContain("seen=lua-value");
   }, 30_000);
 
-  it("RF-XLANG-04: the [DUMP] section reports the canonical merge and details carry it", async () => {
+  it("RF-XLANG-04: the canonical merge is reported in details (the [DUMP] section is retired)", async () => {
     const root = makeRoot();
     const result = await shellreplTool.execute(
       "shared-3",
@@ -66,13 +66,14 @@ describe("shellreplTool — canonical shared state parity (RF-XLANG-02)", () => 
       { cwd: root },
     );
     const text = result.content.find((c) => c.type === "text")?.text ?? "";
-    expect(text).toMatch(/shared=\S*agent_state\.json keys=\d+/);
+    // RF-UX-NODUMP: the envelope no longer carries the shared-merge segment.
+    expect(text).not.toMatch(/shared=\S*agent_state\.json keys=\d+/);
     expect(result.details.sharedState).toMatchObject({
       path: join(root, ".agent", "snapshots", "agent_state.json"),
     });
   }, 30_000);
 
-  it("RF-XLANG-04: a blocked merge degrades visibly (journal + [DUMP] ERROR) without breaking the turn", async () => {
+  it("RF-XLANG-04: a blocked merge degrades visibly in details without breaking the turn", async () => {
     const root = makeRoot();
     // A fresh lock held by another writer forces the bounded wait to expire.
     const lock = join(root, ".agent", "snapshots", "agent_state.json.lock");
@@ -86,7 +87,9 @@ describe("shellreplTool — canonical shared state parity (RF-XLANG-02)", () => 
     );
     const text = result.content.find((c) => c.type === "text")?.text ?? "";
     expect(text).toContain("turn-ok");
-    expect(text).toMatch(/shared=ERROR/i);
+    // RF-UX-NODUMP: the ERROR segment lived in the retired [DUMP] body; the
+    // degradation is now observable through details only.
+    expect(text).not.toMatch(/shared=ERROR/i);
     expect((result.details.sharedState as { error?: string }).error).toMatch(/lock/i);
     const events = readFileSync(join(root, ".agent", "events.log"), "utf8");
     expect(events).toContain("shell_shared_state_merge_failed");

@@ -141,12 +141,14 @@ describe("RF-RM-SUB-04 — collapsed preview carries no SUBTASKS chip", () => {
 
 // ---------------------------------------------------------------------------
 describe("RF-RM-SUB-05 — canonical label registry", () => {
-  it("ENVELOPE_CANONICAL_LABELS is exactly the 11 surviving labels, in order", () => {
-    // RF-CONF-06 (2026-10-21): the list now carries every rendered section, including
-    // SITUATION and RECOMMENDED_ACTIONS, so the localized reverse-map resolves them.
+  it("ENVELOPE_CANONICAL_LABELS is exactly the 12 surviving labels, in order", () => {
+    // RF-CONF-06 (2026-10-21): the list carries every RENDERED section, so the
+    // localized reverse-map resolves them. RF-UX-NODUMP (2026-10-25): DUMP left
+    // the list with its section — a legacy `## [DUMP]` header still resolves at
+    // parse time via parseEnvelopeSections' `?? bareLabel` fallback.
     expect([...ENVELOPE_CANONICAL_LABELS]).toEqual([
       "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "INPUT",
-      "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "DUMP", "END",
+      "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "END",
     ]);
   });
   it("no surviving label is a subtask alias", () => {

@@ -1,15 +1,19 @@
 // tests/integration/clm/registration.test.ts
 // RF-W1: pi.registerTool(liveContextTool) — tool must appear in LLM toolset.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import polyreplExtension from "../../../src/index.js";
+import { assumePiClmAbsent, cleanupPiClmAbsent } from "../../helpers/clm-absent.js";
 
 describe("clm/registration (RF-W1)", () => {
+  beforeEach(() => assumePiClmAbsent());
+  afterEach(() => cleanupPiClmAbsent());
   it("registers live_context tool with pi when CLM is ON (default)", () => {
     const registered: string[] = [];
     const pi = {
       registerTool: (t: { name: string }) => registered.push(t.name),
       registerCommand: () => {},
       on: () => {},
+      getAllTools: () => registered.map((name) => ({ name })),
     } as any;
     delete process.env.POLYREPL_CLM; // default = ON after user instruction 2026-10
     polyreplExtension(pi);

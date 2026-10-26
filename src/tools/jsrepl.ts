@@ -17,6 +17,8 @@ import {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
 import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
@@ -167,6 +169,12 @@ export const jsreplTool = {
     // even when JS is the first backend used in the process. Idempotent.
     try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
     const timeoutMs = Math.min(Math.max(paramsObj.timeout_ms ?? 120_000, 100), 1_800_000);
+    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    // NOTE: the tool parameter here is `paramsObj` — the module-level `params` is the
+    // typebox SCHEMA, not the call arguments.
+    const payload = readTurnPayload(paramsObj);
+    const turnInput = payload.kind === "tool" ? payload.tool.inputText : paramsObj.code;
+
     const journalPath = journalPathFor(projectRoot);
     try {
       const session = await getSession(projectRoot);
@@ -186,9 +194,11 @@ export const jsreplTool = {
       const rlm = buildSessionRlm(ctx ?? {}, projectRoot);
       // RF-NMCP-005/006: the same host-call channel serves the native MCP surface.
       const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
-      const result = rlm || isMcpEnabled()
+      const result = payload.kind === "tool"
+        ? toolTurnResult(payload.tool)
+        : rlm || isMcpEnabled()
         ? await session.execWithHostCalls(
-            paramsObj.code,
+            payload.code,
             async (req) => {
               if (isMcpHostKind(req.kind)) return mcpHost(req);
               if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
@@ -199,13 +209,14 @@ export const jsreplTool = {
             },
             { timeoutMs, signal },
           )
-        : await session.execute(paramsObj.code, { timeoutMs, signal });
+        : await session.execute(payload.code, { timeoutMs, signal });
       const durationMs = Date.now() - startedAt;
 
       // RF-67 / RF-HELPERS-ONCE: consume the SHARED session-scoped [HELPERS]
       // gate — the catalog is offered exactly once per session, whichever
       // backend receives the first call.
-      const showHelpers = consumeHelpersSection();
+      // RF-1114: a tool-mode turn must not consume the one-shot [HELPERS] gate.
+      const showHelpers = payload.kind !== "tool" && consumeHelpersSection();
       const helpersCatalog = showHelpers
         ? await session.getHelpersCatalog(15_000).catch(() => "")
         : undefined;
@@ -252,7 +263,7 @@ export const jsreplTool = {
       }
       const contextResult = await generateContext(
         {
-          input: paramsObj.code,
+          input: turnInput,
           output: turnOutput,
           ok: result.ok,
           ...(result.ok ? {} : { error: result.error }),
@@ -331,14 +342,15 @@ export const jsreplTool = {
 
       const reflection = formatReflection(await generateReflection(
         {
-          input: paramsObj.code,
+          input: turnInput,
+          actionKind: payload.kind === "tool" ? "tool" : undefined,
           output: turnOutput,
           ok: result.ok,
           ...(result.ok ? {} : { error: result.error }),
           stateKeys,
           prevStateKeys: lastStateKeys.get(projectRoot),
           durationMs,
-          scriptBytes: Buffer.byteLength(paramsObj.code),
+          scriptBytes: Buffer.byteLength(turnInput),
           outputBytes: Buffer.byteLength(result.output),
           truncated: false,
           dumpOk: dump.ok,
@@ -359,7 +371,7 @@ export const jsreplTool = {
         env,
         stateKeys,
         agentVersion: session.agentVersion,
-        input: paramsObj.code,
+        input: turnInput,
         output: turnOutput,
         helpers: helpersCatalog,
         learning: learningSections.learning,
@@ -367,8 +379,9 @@ export const jsreplTool = {
         recommendedActions: learningSections.recommendedActions,
         context: contextSection,
         reflection,
-        // RF-CONF-01 (amends RF-POLY-02-JS): the [DUMP] section is part of the shared
-        // envelope contract. The journal keeps `dumpOk` as before — the section is additive.
+        // RF-UX-NODUMP: `dump` stays a PASSED input for wire compatibility across
+        // the six backends, but buildEnvelope no longer renders a [DUMP] section.
+        // The journal keeps `dumpOk` as before — the outcome never disappears.
         dump,
       });
       lastStateKeys.set(projectRoot, stateKeys);
@@ -380,7 +393,7 @@ export const jsreplTool = {
           await runRecordTurnCli(
             projectRoot,
             situationSection,
-            actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, paramsObj.code),
+            actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, turnInput),
             turnScore,
             undefined,
             {
@@ -404,7 +417,7 @@ export const jsreplTool = {
         appendTelemetryIfLearning(
           projectRoot,
           buildTelemetryRecord({
-            script: paramsObj.code,
+            script: turnInput,
             session: sessionId,
             sessionSource: identity.source,
             turnIndex,
@@ -423,7 +436,7 @@ export const jsreplTool = {
         event: "turn",
         status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
         durationMs,
-        scriptBytes: Buffer.byteLength(paramsObj.code),
+        scriptBytes: Buffer.byteLength(turnInput),
         outputBytes: Buffer.byteLength(result.output),
         envelopeBytes,
         // RF-POLY-02 (JS surface): the [DUMP] section is gone, so the snapshot

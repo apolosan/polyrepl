@@ -13,11 +13,14 @@ import {
   rememberLanguage,
   resetLiveLanguageForTests,
 } from "../../src/tools/polyrepl.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 let tmpDir: string;
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "jsrepl-tool-"));
+  // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+  useReplScriptMode(tmpDir);
   resetLiveLanguageForTests();
 });
 

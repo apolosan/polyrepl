@@ -10,10 +10,13 @@ import { tmpdir } from "node:os";
 import { polyreplTool, rememberLanguage, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
 import { resetShellSessionsForTests } from "../../src/tools/shellrepl.js";
 import type { PolyreplLanguage } from "../../src/tools/polyrepl.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 const dirs: string[] = [];
 function makeRoot(): string {
   const dir = mkdtempSync(join(tmpdir(), "shrepl-dispatch-"));
+  // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+  useReplScriptMode(dir);
   dirs.push(dir);
   return dir;
 }

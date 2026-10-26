@@ -26,6 +26,7 @@ import {
 } from "../../src/tools/repl-toggle.js";
 import { recallLanguage } from "../../src/tools/polyrepl.js";
 import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 function seedHint(tmpDir: string, lang: "lua" | "python"): void {
   fs.mkdirSync(path.join(tmpDir, ".agent"), { recursive: true });
@@ -52,6 +53,8 @@ describe("RF-184: execute() never overwrites an existing persisted hint", () => 
   let originalCwd: string;
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-hinthold-"));
+    // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+    useReplScriptMode(tmpDir);
     originalCwd = process.cwd();
     process.chdir(tmpDir);
     const { luareplTool } = await import("../../src/tools/luarepl.js");
@@ -98,7 +101,12 @@ describe("RF-184: execute() never overwrites an existing persisted hint", () => 
   });
 
   it("RF-184.3: with NO hint file, execute bootstraps the file with the resolved language", async () => {
-    expect(fs.existsSync(STATE_FILE_ABS(tmpDir))).toBe(false);
+    // The shared state file may already carry the TOOL-mode preference; what must
+    // be absent is the LANGUAGE key — execute() bootstraps it (RF-184.3).
+    const beforeState = fs.existsSync(STATE_FILE_ABS(tmpDir))
+      ? (JSON.parse(fs.readFileSync(STATE_FILE_ABS(tmpDir), "utf8")) as Record<string, unknown>)
+      : {};
+    expect(beforeState.__polyrepl_last_used_language__).toBeUndefined();
     const { polyreplTool } = await import("../../src/tools/polyrepl.js");
     await polyreplTool.execute("c3", { code: "print(1)" }, undefined, undefined, { cwd: tmpDir });
     expect(recallLanguage(tmpDir), "first-ever call must bootstrap the hint so routing stays deterministic").toBe(DEFAULT_REPL);
@@ -110,6 +118,8 @@ describe("RF-185: /polyrepl <lang> off is auto-exclusive (complement ON, tool NE
   let originalCwd: string;
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-excl-"));
+    // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+    useReplScriptMode(tmpDir);
     originalCwd = process.cwd();
     process.chdir(tmpDir);
   });
@@ -125,7 +135,7 @@ describe("RF-185: /polyrepl <lang> off is auto-exclusive (complement ON, tool NE
     const r = handleReplSubcommand(["lua", "off"], pi);
     expect(recallLanguage(tmpDir), "lua off must auto-switch to python (mutually exclusive)").toBe("python");
     expect(pi.getActiveTools(), "the shared polyrepl tool must NEVER be deactivated by a language toggle").toContain("polyrepl");
-    expect(r?.message).toMatch(/python/i);
+    expect(r?.message).toBe("PYREPL selected");
   });
 
   it("RF-185.2: 'python off' switches the hint to lua AND keeps polyrepl active", () => {
@@ -134,7 +144,7 @@ describe("RF-185: /polyrepl <lang> off is auto-exclusive (complement ON, tool NE
     const r = handleReplSubcommand(["python", "off"], pi);
     expect(recallLanguage(tmpDir)).toBe("lua");
     expect(pi.getActiveTools()).toContain("polyrepl");
-    expect(r?.message).toMatch(/lua/i);
+    expect(r?.message).toBe("LUAREPL selected");
   });
 
   it("RF-185.3: 'off' never removes polyrepl from the active set (no REPL lockout)", () => {
@@ -147,11 +157,11 @@ describe("RF-185: /polyrepl <lang> off is auto-exclusive (complement ON, tool NE
     expect(pi.getActiveTools()).toContain("polyrepl");
   });
 
-  it("RF-185.4: 'python on' message reports lua as auto-off (mutual exclusivity is visible)", () => {
+  it("RF-185.4: 'python on' turns the complement (lua) off AND keeps polyrepl active", () => {
     const pi = makePi(["read", "polyrepl"]);
     const r = handleReplSubcommand(["python", "on"], pi);
     expect(recallLanguage(tmpDir)).toBe("python");
-    expect(r?.message, "user must SEE that the complement was switched off").toMatch(/lua.*off|off.*lua/i);
+    expect(r?.message, "the selection message stays minimal; the complement switch is observable in the persisted hint").toBe("PYREPL selected");
   });
 });
 

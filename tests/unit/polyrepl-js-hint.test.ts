@@ -15,11 +15,14 @@ import {
 import { jsreplTool } from "../../src/tools/jsrepl.js";
 import { luareplTool } from "../../src/tools/luarepl.js";
 import { pyreplTool } from "../../src/tools/pyrepl.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 let tmpDir: string;
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-js-hint-"));
+  // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+  useReplScriptMode(tmpDir);
   resetLiveLanguageForTests();
 });
 

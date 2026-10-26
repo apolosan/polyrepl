@@ -1,3 +1,21 @@
+## [Unreleased]
+
+## [0.25.0] - 2026-10-26
+
+### Changed
+- **onlyTool universal dispatch — P2/P3/P4/P7 of `docs/ONLY_TOOL_MODE_BUILTIN.md` (2026-10-26).** The mode's promise ("any tool `T ∈ ctx.tools` dispatched via `@tool T` executes, or answers with an actionable error") is now enforced by construction:
+  - **P3 — pre-flight classification replaces throws** (new pure module `src/repl/only-tool-dispatch.ts`, Dependency Injection pattern): self-recursion, missing `executeTool` (pi < 0.99), empty callable set, known-but-inactive target (family hint: `/polyrepl builtin on` / `/polyrepl extension on`) and unknown target (≤ 10 names + `(+N more)`). Every message ≤ 500 chars (`MAX_DISPATCH_ERROR_CHARS`), rendered as an in-envelope failed turn — never a throw, never the legacy 207-name `Callable tools:` dump. Failure clears `toolCallSpec`, so neither the MCP budget opens nor any pipeline executes.
+  - **P2 — family guard** (`applyToolActivationGuard`): an **explicit** `/polyrepl onlyTool on` (`recallOnlyToolExplicitTrue`, strict `=== true` so the default-on flag never flips the RF-12 builtin-off baseline for fresh installs) forces builtins + extensions active at every boundary — session-only, prefs on disk untouched; kill-switch `POLYREPL_ONLYTOOL_AUTOACTIVATE=0`. Kills RC-1/RC-3 (the observed "third-party tools never invoked").
+  - **RC-5c fixed (shell backend)**: a failed tool-mode turn now renders its text **exactly once** — no duplicate join, no `shell turn failed`, no `[DUMP][ERROR]` trailer after `[END]` (`shellrepl.ts` rawOutput + pipeline error channel + `format.ts` skips the header when the error text is empty; script failures keep the historical marker).
+  - **P7 — `@doctor`**: tool-mode payload reporting flag, nested-executor presence, callable count, family active/total, verdict PASS/FAIL — read-only, executes no target tool.
+  - **P4 — honest description** (`tool.description.onlyTool`, en+pt): family-recovery clause, native-fallback clause, `@doctor` clause, pi ≥ 0.99 floor. New i18n keys `onlyTool.err.*` (8) in both catalogs.
+  - Battery RED-first: `only-tool-dispatch-classify` (9), `only-tool-envelope-errors` (7), `only-tool-family-guard` (5) + 3 legacy cases amended under Restriction 15 exception (a) (RF-1104 amendment, registered in `.agent/events.log`). RF-ONLYTOOL-ANY-02/06/07/09/11/12/15/18/19 registered in `tests/REQUIREMENTS.md`.
+  - Pending phases: P0 spike (codemode/deferred/guarded on real pi), P1 local-pi bump to ≥ 1.4.0, P8 real-SDK e2e, per-family dispatch proofs (RF-ANY-01/03/04/05/16).
+
+
+### Removed
+- **`[DUMP]` envelope section, all six REPLs (user instruction 2026-10-25).** The section rendered only snapshot bookkeeping (path/bytes/key count) and proved nothing to the reader. One central removal in `buildEnvelopeSections` (`src/repl/envelope.ts`) kills it for Lua, Python, JavaScript, Julia, Shell and Lisp alike; `input.dump` stays an *accepted* field so no backend call site changes. `sharedSegment()` (the `shared=` / `shared=ERROR` merge segment) went with it — the cross-REPL merge outcome remains observable through `result.sharedState` and the journal. `ENVELOPE_CANONICAL_LABELS` drops `DUMP` (RF-CONF-06: the registry lists *rendered* sections); a legacy `## [DUMP]` header from an older session still parses via the parser's `?? bareLabel` fallback (api-versioning: writer retires, reader stays tolerant). **Unchanged:** the dump mechanism itself (Memento snapshots, `dumpOk` journaling) and the `[DUMP][ERROR]`/`[DUMP][ERRO]` failure marker inside `[OUTPUT]` (RF-DUMP-ERROR-LOCALE — a different convention). Battery: `tests/unit/envelope-no-dump.test.ts` (5, RED-first); `tests/unit/envelope-dump-shared.test.ts` deleted (covered abandoned behavior); 10 further files amended under Restriction 15 exception (a)+(d), registered in `.agent/events.log` (`dump_section_removed_from_all_repls`).
+
 ## [0.24.0] - 2026-10-21
 
 ### Removed

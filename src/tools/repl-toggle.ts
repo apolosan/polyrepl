@@ -10,6 +10,10 @@ import type { BuiltinToggleApi } from "./builtin-toggle.js";
 import { t } from "../i18n/index.js";
 import { rememberLanguage, recallLanguage, rememberToolActive, recallToolActive } from "./polyrepl.js";
 
+const BACKEND_LABELS: Record<ReplLanguage, string> = {
+  lua: 'LUAREPL', python: 'PYREPL', js: 'JSREPL', julia: 'JULIAREPL', lisp: 'LISPREPL', shell: 'SHREPL',
+};
+
 export type ReplLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
 // RF-99: a single consolidated tool handles BOTH languages. The "lua"/"python"
@@ -74,12 +78,12 @@ export function activateRepl(
   return hadTarget
     ? {
         changed: false,
-        message: t("repl.alreadyActive", { lang, tool: target, other, total: next.length }),
+        message: t("repl.selected", { label: BACKEND_LABELS[lang] }),
         activeRepl: lang,
       }
     : {
         changed: true,
-        message: t("repl.activated", { lang, tool: target, other, total: next.length }),
+        message: t("repl.selected", { label: BACKEND_LABELS[lang] }),
         activeRepl: lang,
       };
 }
@@ -100,7 +104,7 @@ export function deactivateRepl(
   const r = activateRepl(api, next, projectRoot);
   return {
     ...r,
-    message: t("repl.switchedOff", { lang, other: next, detail: r.message }),
+    message: t("repl.selected", { label: BACKEND_LABELS[next] }),
   };
 }
 

@@ -507,11 +507,20 @@ export const ACTION_SCRIPT_CAP = 400;
  * turns stay distinct, while an identical script keeps the same id (content-addressed
  * idempotency). An empty script yields "" and the writer rejects the turn, never coercing it.
  */
-export function actionTextForTurn(contextGeneral: string | undefined | null, code: string): string {
+export function actionTextForTurn(
+  contextGeneral: string | undefined | null,
+  code: string,
+  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  actionKind: "script" | "tool" = "script",
+): string {
   const general = (contextGeneral ?? "").trim();
   if (general !== "" && !general.startsWith("(context ")) return general;
   const flat = String(code ?? "").replace(/\s+/g, " ").trim();
-  return flat === "" ? "" : `executed script: ${flat.slice(0, ACTION_SCRIPT_CAP)}`;
+  if (flat === "") return "";
+  // The excerpt stays content-addressed: two distinct tool calls remain two distinct
+  // actions; only the label changes.
+  const prefix = actionKind === "tool" ? "tool call" : "executed script";
+  return `${prefix}: ${flat.slice(0, ACTION_SCRIPT_CAP)}`;
 }
 
 /**

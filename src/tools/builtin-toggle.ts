@@ -31,6 +31,14 @@ import {
   handleToolActivationSubcommand,
 } from "./repl-toggle.js";
 import { rememberUnsafeConfirm } from "../repl/unsafe-confirm.js";
+// RF-1101: the `/polyrepl onlyTool on|off` subdomain — a persisted mode, independent
+// from the language toggles.
+import {
+  parseOnlyToolToggle,
+  recallOnlyTool,
+  recallOnlyToolExplicitTrue,
+  rememberOnlyTool,
+} from "../repl/only-tool-flag.js";
 import { recallLanguage, rememberBuiltinUserPref, rememberExtensionUserPref, recallToolActive, recallBuiltinUserPref, recallExtensionUserPref } from "./polyrepl.js";
 import { activateExtensions, deactivateExtensions } from "./extension-toggle.js";
 import * as fs from "node:fs";
@@ -79,6 +87,7 @@ import { parseClmToggle, recallClmActive, rememberClmActive } from "../clm/clm-f
 import { summarizeClmState } from "../clm/status-summary.js";
 import { getClmSnapshotForSession, getClmBufferSize, clmSessionId } from "../clm/live-context-tool.js";
 import { isClmDebug } from "../clm/config.js";
+import { detectClmProvider } from "../clm/provider.js";
 import { defaultDebugLogPath } from "../clm/debug.js";
 export { handleTypesafeaiSubcommand };
 
@@ -186,6 +195,21 @@ export function applyToolActivationGuard(
     } else if (extensionPref === true) {
       activateExtensions(api);
     }
+    // RF-ONLYTOOL-ANY-02 (docs/ONLY_TOOL_MODE_BUILTIN.md §6 P2, decision D1):
+    // an EXPLICIT `/polyrepl onlyTool on` forces the TARGET FAMILIES active at
+    // this boundary — the mode cannot promise dispatches to tools it stripped.
+    // Session-only: prefs on disk are never rewritten, so `/polyrepl off` (or the
+    // flag going away) restores the RF-12 baseline on the next boundary. Strict
+    // `=== true` (recallOnlyToolExplicitTrue): the default-on flag must NOT flip
+    // the shipped builtin-off baseline for fresh installs. Escape hatch for
+    // regressions: POLYREPL_ONLYTOOL_AUTOACTIVATE=0.
+    if (
+      recallOnlyToolExplicitTrue(root) &&
+      process.env.POLYREPL_ONLYTOOL_AUTOACTIVATE !== "0"
+    ) {
+      activateBuiltins(api);
+      activateExtensions(api);
+    }
     return;
   }
 
@@ -290,6 +314,8 @@ export function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
 // Preserves RNF-818 (TODO [ ] checkboxes — documented project requirement) and
 // the `### Status` / `### Commands` H3 headers used by the test suite.
 
+const MENU_BACKENDS = ['lua', 'python', 'js', 'julia', 'lisp', 'shell'] as const;
+
 function frameBlock(
   header: string,
   innerLines: string[],
@@ -338,6 +364,9 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const minSamples = recallLearningMinSamples();
   const typesafeaiOn = isTypesafeaiEnabled();
   const clmMode = recallClmActive();
+  // RF-CLMP-02: the text menu shows who owns the CLM domain.
+  const clmProvider = detectClmProvider();
+  const clmModeLabel = clmProvider.owner === "pi-clm" ? t("menu.status.clmDelegated") : clmMode;
 
   // WCAG 1.4.1: status indicators use icon + text (color-blind safe).
   const yes = "\u2713"; // ✓
@@ -349,8 +378,8 @@ export function buildMenu(api: BuiltinToggleApi): string {
   type Pair = { label: string; value: string };
   const statusRows: Pair[][] = [
     [
-      { label: t("menu.status.clm"), value: clmMode },
-      { label: t("menu.status.clmTool"), value: yn(clmMode !== "off") },
+      { label: t("menu.status.clm"), value: clmModeLabel },
+      { label: t("menu.status.clmTool"), value: yn(clmProvider.polyreplClmActive) },
     ],
     [
       { label: t("menu.status.activeRepl"), value: replLang },
@@ -413,6 +442,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
     { token: t("menu.cmd.typesafeai"), detail: t("menu.cmd.typesafeai.detail") },
     { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
+    { token: t("menu.cmd.onlyTool"), detail: t("menu.cmd.onlyTool.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
     { token: t("menu.cmd.binaries"), detail: t("menu.cmd.binaries.detail") },
     { token: t("menu.cmd.toolOnOff"), detail: t("menu.cmd.toolOnOff.detail") },
@@ -431,7 +461,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const lines: string[] = [
     // ----- Header (RF-330: title + version + subtitle) -----
     `## ${t("menu.title")} \u00B7 ${t("menu.version")} ${POLYREPL_VERSION}`,
-    `_${t("menu.subtitle")}_`,
+    `_${t("menu.subtitle", { backends: MENU_BACKENDS.join("|") })}_`,
     "",
     // ----- STATUS block (RNF-330 + RNF-818: H3 heading before box) -----
     `### ${t("menu.statusHeading")}`,
@@ -465,6 +495,13 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-CLM-MENU: `/polyrepl clm on|off|debug|status` — the CLM (mirror+tool) toggle. OFF by default.
       if (parts[0] === "clm") {
         const clmRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        // RF-CLMP-02: when pi-clm owns the CLM domain, `/polyrepl clm` stays
+        // registered as a READ-ONLY status reporter — the user keeps one
+        // discoverable entry point and sees who owns the domain.
+        if (detectClmProvider().owner === "pi-clm") {
+          notify(t("notice.clm.delegated"), "info");
+          return;
+        }
         const clmCmd = parseClmToggle(args ?? "");
         if (clmCmd.kind === "clm") {
           if (clmCmd.state === "on" || clmCmd.state === "off" || clmCmd.state === "debug") {
@@ -568,6 +605,30 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         const unsafeRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
         rememberUnsafeConfirm(unsafeRoot);
         notify(t("notice.unsafe.armed"), "warning");
+        return;
+      }
+      // RF-1101: `/polyrepl onlyTool on|off` — the model's action becomes a TOOL CALL
+      // instead of a script. Persisted in .agent/polyrepl-state.json; effective on the
+      // very next polyrepl invocation.
+      const onlyToolCmd = parseOnlyToolToggle(args ?? "");
+      if (onlyToolCmd.kind === "onlyTool") {
+        const onlyToolRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        if (onlyToolCmd.state === "on" || onlyToolCmd.state === "off") {
+          rememberOnlyTool(onlyToolCmd.state === "on", onlyToolRoot);
+          notify(
+            onlyToolCmd.state === "on" ? t("notice.onlyTool.on") : t("notice.onlyTool.off"),
+            "info",
+          );
+          return;
+        }
+        if (onlyToolCmd.state === "invalid") {
+          notify(t("notice.onlyTool.invalid"), "warning");
+          return;
+        }
+        notify(
+          recallOnlyTool(onlyToolRoot) ? t("notice.onlyTool.on") : t("notice.onlyTool.off"),
+          "info",
+        );
         return;
       }
       const learningCmd = parseLearningToggle(args ?? "");
@@ -736,7 +797,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             shell: "SHREPL",
           };
           const tag = `[${TAG_BY_LANG[tagLang]}]`;
-          notify(`${tag} ${r.message}`, "info");
+          notify(`${r.message}`, "info");
         } catch (e) {
           notify((e as Error).message, "warning");
         }

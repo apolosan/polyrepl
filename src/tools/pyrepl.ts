@@ -23,6 +23,8 @@ const extensionRootPath = resolveExtensionRoot();
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
 import { formatLibsSegment, readLibsManifest } from "../repl/libs-segment.js";
@@ -164,6 +166,10 @@ export const pyreplTool = {
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     const timeoutMs = params.timeout_ms ?? 120_000;
+    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    const payload = readTurnPayload(params);
+    const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
+
         // RF-typesafeai-credential-ts: best-effort load of TYPESAFE_API_KEY from disk
     // so TS-side Jev entry points can see it. Idempotent.
     try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
@@ -194,7 +200,8 @@ const t0 = Date.now();
     const indexEveryTurn = capsMode === "always";
     let capabilityPayload: string | undefined;
     let bulk: string | undefined;
-    if (consumeHelpersSection() || (indexEnabled && indexEveryTurn)) {
+    // RF-1114: a tool-mode turn must not consume the one-shot [HELPERS] gate.
+    if ((payload.kind !== "tool" && consumeHelpersSection()) || (indexEnabled && indexEveryTurn)) {
       try {
         bulk = await session.getHelpersCatalog();
       } catch {
@@ -217,9 +224,11 @@ const t0 = Date.now();
     const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
     let result: Awaited<ReturnType<typeof session.execute>>;
     try {
-      result = rlm || isMcpEnabled()
+      result = payload.kind === "tool"
+        ? toolTurnResult(payload.tool)
+        : rlm || isMcpEnabled()
         ? await session.execWithHostCalls(
-            params.code,
+            payload.code,
             async (req) => {
               if (isMcpHostKind(req.kind)) return mcpHost(req);
               if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
@@ -230,7 +239,7 @@ const t0 = Date.now();
             },
             { timeoutMs, signal },
           )
-        : await session.execute(params.code, { timeoutMs, signal });
+        : await session.execute(payload.code, { timeoutMs, signal });
     } catch (err) {
       // RF-CONF-07: infra failure reaches the journal; the throw contract (RF-07) stays.
       appendEvent(`${projectRoot}/.agent/events.log`, {
@@ -258,7 +267,7 @@ const t0 = Date.now();
     }
     const contextResult = await generateContext(
       {
-        input: params.code,
+        input: turnInput,
         output: buildToolText(result, null),
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
@@ -292,7 +301,7 @@ const t0 = Date.now();
     // a similar existing entry is updated in place (no duplicate). Errors
     // here NEVER break the turn.
     try {
-      const derived = deriveContextFromScript(params.code, {
+      const derived = deriveContextFromScript(turnInput, {
         language: "python",
         durationMs,
       });
@@ -300,7 +309,7 @@ const t0 = Date.now();
         {
           kind: derived.kind,
           intent: derived.intent,
-          body: params.code,
+          body: turnInput,
           ...(derived.meta ? { meta: derived.meta } : {}),
         },
         { capturedAt: new Date().toISOString() },
@@ -323,7 +332,7 @@ const t0 = Date.now();
     }
     // RF-520/RF-506 (R1): capability fingerprint, render decision, envelope size, and the
     // error-time suggestion (only when POLYREPL_CAPS_SUGGEST=1 — defaults ship off).
-    const caps = extractCapabilities(params.code);
+    const caps = extractCapabilities(turnInput);
     const indexRendered = helpersCatalog !== undefined;
     const helperRegistry = bulk
       ? [...bulk.matchAll(/helpers\.([a-z_]+)\.([A-Za-z_]\w*)/g)].map((mm) => `${mm[1]}.${mm[2]}`)
@@ -424,7 +433,7 @@ const envelope = buildEnvelope({
       env,
       stateKeys,
       agentVersion: session.agentVersion,
-      input: params.code,
+      input: turnInput,
       output: helperSuggestion
         ? `${buildToolText(result, null)}\n${helperSuggestion}`
         : buildToolText(result, null),
@@ -436,14 +445,15 @@ const envelope = buildEnvelope({
       // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
       dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
       reflection: formatReflection(await generateReflection({
-        input: params.code,
+        input: turnInput,
+        actionKind: payload.kind === "tool" ? "tool" : undefined,
         output: buildToolText(result, null),
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
         stateKeys,
         prevStateKeys,
         durationMs,
-        scriptBytes: Buffer.byteLength(params.code),
+        scriptBytes: Buffer.byteLength(turnInput),
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
@@ -491,7 +501,7 @@ if (learningActive) {
     await runRecordTurnCli(
       projectRoot,
       situationSection,
-      actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, params.code),
+      actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, turnInput),
       turnScore,
       undefined,
       {
@@ -520,7 +530,7 @@ if (learningActive) {
       appendTelemetryIfLearning(
         projectRoot,
         buildTelemetryRecord({
-          script: params.code,
+          script: turnInput,
           session: sessionId,
           sessionSource: identity.source,
           turnIndex,
@@ -539,7 +549,7 @@ if (learningActive) {
       event: "turn",
       status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
       durationMs,
-      scriptBytes: Buffer.byteLength(params.code),
+      scriptBytes: Buffer.byteLength(turnInput),
       outputBytes: Buffer.byteLength(result.output),
           caps,
           indexRendered,

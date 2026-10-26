@@ -1,4 +1,5 @@
-// RF-06: per-turn audit envelope — model [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END].
+// RF-06: per-turn audit envelope — model [ENV]/[STATE]/[INPUT]/[OUTPUT]/[END]
+// ([DUMP] retired by RF-UX-NODUMP: snapshot bookkeeping is journaled, not rendered).
 // Order follows AGENTS.md §10, restriction 11.
 //
 // [INPUT] is wrapped in a language-matched fence (RF-202: ```lua for Lua turns,
@@ -10,6 +11,7 @@
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
 import { t, CATALOGS as _CATALOGS_LABELS } from "../i18n/index.js";
+import { isContextDegradationNotice } from "./context.js";
 
 /** S14 (RF-736): hard budget for the [ENV] body, measured in bytes. */
 export const ENV_MAX_BYTES = 240;
@@ -36,6 +38,11 @@ export interface EnvelopeInput {
   context?: string;
   /** RF-616: body of the [LEARNING] section; absent when the learner has no card yet. */
   learning?: string;
+  /**
+   * Snapshot bookkeeping passed by every backend. ACCEPTED but NOT RENDERED
+   * since RF-UX-NODUMP — the [DUMP] section was retired (kept in
+   * ENVELOPE_CANONICAL_LABELS so legacy envelopes still parse).
+   */
   dump?: 
     | {
       ok: true;
@@ -48,8 +55,13 @@ export interface EnvelopeInput {
     | { ok: false; reason: string };
 }
 export interface EnvelopeSection {
-  /** Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"). */
-  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "DUMP" | "END";
+  /**
+   * Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "END").
+   * "DUMP" is deliberately ABSENT (RF-UX-NODUMP): this union is the WRITER's
+   * vocabulary. The READER (ParsedSection.label: string) still accepts a
+   * legacy `## [DUMP]` header from envelopes built before the section retired.
+   */
+  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
@@ -82,8 +94,12 @@ const FENCE_CLOSE = "\x60\x60\x60";
  * works regardless of which UI locale the envelope was rendered under.
  */
 export const ENVELOPE_CANONICAL_LABELS = [
+  // RF-UX-NODUMP: "DUMP" was retired with the section — this registry lists
+  // every RENDERED section (RF-CONF-06). A legacy `## [DUMP]` header still
+  // resolves at parse time through parseEnvelopeSections' `?? bareLabel`
+  // fallback, so pre-change envelopes remain readable.
   "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "INPUT",
-  "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "DUMP", "END",
+  "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "END",
 ] as const;
 
 /**
@@ -143,19 +159,6 @@ export function buildEnvelope(input: EnvelopeInput): string {
   return buildEnvelopeSections(input).map(renderSection).join("\n\n");
 }
 
-/**
- * RF-XLANG-04: optional [DUMP] segment describing the canonical cross-REPL
- * merge. Returns "" when no merge information exists, keeping the legacy
- * dump body byte-identical for every other backend.
- */
-function sharedSegment(
-  shared?: { path: string; keys: number; removed?: number } | { path: string; error: string },
-): string {
-  if (!shared) return "";
-  if ("error" in shared) return ` shared=ERROR ${shared.error}`;
-  const removed = shared.removed && shared.removed > 0 ? ` removed=${shared.removed}` : "";
-  return ` shared=${shared.path} keys=${shared.keys}${removed}`;
-}
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
 export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   // RF-320: cap the displayed key list at MAX_DISPLAY_KEYS so a large AGENT_STATE
@@ -189,11 +192,12 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       : "";
   const envBody =
     baseEnvBody.length + libsSegment.length <= ENV_MAX_BYTES ? `${baseEnvBody}${libsSegment}` : baseEnvBody;
-  const dumpBody = input.dump
-    ? input.dump.ok
-      ? `path=${input.dump.path} bytes=${input.dump.bytes} keys=${input.dump.keyCount}${sharedSegment(input.dump.shared)}`
-      : `ERROR ${input.dump.reason}`
-    : "";
+  // RF-UX-NODUMP: `input.dump` is still ACCEPTED (every backend passes it) but
+  // no longer RENDERED — the [DUMP] section carried only snapshot bookkeeping
+  // (path/bytes/keys) and proved nothing to the reader. The snapshot itself
+  // keeps working (Memento); only the display is retired. api-versioning
+  // (design-patterns MCP): the writer stops emitting, the parser (see
+  // ENVELOPE_CANONICAL_LABELS) stays tolerant of envelopes built before this.
   const sections: EnvelopeSection[] = [
     { label: "ENV", body: envBody, lang: "text" },
   ];
@@ -238,7 +242,6 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
     { label: "OUTPUT", body: input.output, lang: "text" },
     ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice()}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
-    ...(input.dump ? [{ label: "DUMP" as const, body: dumpBody, lang: "text" as const }] : []),
     { label: "END", body: "", lang: undefined },
   );
   return sections;
@@ -277,11 +280,14 @@ function renderSection(section: EnvelopeSection): string {
  * RF-59: collapsed TUI frame — a compact whole-frame summary of an envelope.
  *
  * Collapsing the luarepl tool result must shrink the ENTIRE frame to a few
- * lines (same as other pi tools), not merely truncate section bodies. The
- * summary surfaces one line per dimension: environment ([ENV] body),
- * AGENT_STATE (key count + AGENT_VERSION), [INPUT]/[OUTPUT] line counts,
- * [DUMP] status, and an expand hint. Display-only helper — the full envelope
- * stays in content/details and in the model context (never altered here).
+ * lines (same as other pi tools), not merely truncate section bodies.
+ * RF-UX-CTX: when the envelope carries a [CONTEXT] NARRATIVE, the frame IS
+ * that narrative (localized header + body + expand hint) — the compact output
+ * alone then explains the turn. Otherwise the summary surfaces one line per
+ * dimension: environment ([ENV] body), AGENT_STATE (key count + AGENT_VERSION),
+ * [INPUT]/[OUTPUT] line counts, and an expand hint. Display-only helper — the
+ * full envelope stays in content/details and in the model context (never
+ * altered here).
  *
  * RF-330-b / RF-348: the regex now matches accented characters (pt-br labels
  * like `[AMBIENTE]`, `[SAÍDA]`, `[REFLEXÃO]`) and resolves them to canonical
@@ -336,6 +342,25 @@ export function buildCollapsedPreview(
 ): string {
   const sections = parseEnvelopeSections(envelope);
   if (sections.length === 0) return envelope;
+  // RF-UX-CTX-01..04: the collapsed frame is what the agent READS. It used to
+  // carry only metadata (env line + line counts), so a reader could not tell
+  // what the turn DID. The [CONTEXT] section IS that narrative (the sub-LLM
+  // session-context narration of the action), so the frame leads with it: the
+  // compact output alone becomes sufficient to understand the polyrepl turn.
+  // Without a narrative (no sub-LLM context this turn) the frame falls back to
+  // the metadata summary — never empty, never a crash.
+  const contextBody = sectionBody(sections, "CONTEXT");
+  const narrative = contextBody.length > 0 && !isContextDegradationNotice(contextBody.join("\n"))
+    ? contextBody
+    : [];
+  if (narrative.length > 0) {
+    return [
+      `## [${t("env.section.CONTEXT")}]`,
+      "",
+      ...narrative,
+      "_ctrl+o to expand — full envelope preserved in model context_",
+    ].join("\n");
+  }
   const envLine = sectionBody(sections, "ENV")[0] ?? "";
   const stateBody = sectionBody(sections, "STATE")[0] ?? "";
   const stateMatch = stateBody.match(/\((\d+) entries, AGENT_VERSION=(\d+)\)/);

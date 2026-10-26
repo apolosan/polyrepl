@@ -62,7 +62,7 @@ describe("/polyrepl — lua subdomain (RF-100, RF-101, RF-102)", () => {
     await run(pi, "lua activate");
     const last = pi.setActiveTools.mock.calls.at(-1)![0] as string[];
     expect(last).toContain("polyrepl");
-    expect(pi.notify.mock.calls.at(-1)![0]).toMatch(/lua.*active/i);
+    expect(pi.notify.mock.calls.at(-1)![0]).toBe("LUAREPL selected");
   });
 
   it("RF-100 (RF-99): 'lua on' is an alias of 'lua activate'", async () => {
@@ -77,7 +77,7 @@ describe("/polyrepl — lua subdomain (RF-100, RF-101, RF-102)", () => {
     // auto-exclusive: off = complement ON; the shared tool is NEVER deactivated.
     expect(pi.getActiveTools()).toContain("polyrepl");
     expect(recallLanguage()).toBe("python");
-    expect(pi.notify.mock.calls.at(-1)![0]).toMatch(/python/i);
+    expect(pi.notify.mock.calls.at(-1)![0]).toBe("PYREPL selected");
   });
 
   it("RF-185 (supersedes RF-101): 'lua off' is an alias of 'lua deactivate'", async () => {
@@ -123,7 +123,7 @@ describe("/polyrepl — python subdomain (RF-103, RF-104, RF-105)", () => {
     await run(pi, "python deactivate");
     expect(pi.getActiveTools()).toContain("polyrepl");
     expect(recallLanguage()).toBe("lua");
-    expect(pi.notify.mock.calls.at(-1)![0]).toMatch(/lua/i);
+    expect(pi.notify.mock.calls.at(-1)![0]).toBe("LUAREPL selected");
   });
 
   it("RF-185 (supersedes RF-104): 'python off' is an alias of 'python deactivate'", async () => {

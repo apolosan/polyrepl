@@ -60,7 +60,7 @@ describe("RF-790: /polyrepl js dispatch — JSREPL routing", () => {
     const pi = makeFakePi();
     await run(pi, "js on");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[JSREPL]");
+    expect(msg).toBe("JSREPL selected");
     expect(msg).not.toMatch(/usage\.unknown|unknown command|invalid command/i);
   });
 
@@ -68,7 +68,7 @@ describe("RF-790: /polyrepl js dispatch — JSREPL routing", () => {
     const pi = makeFakePi();
     await run(pi, "js activate");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[JSREPL]");
+    expect(msg).toBe("JSREPL selected");
   });
 
   it("RF-791: 'js off' routes through dispatcher (auto-exclusive complement)", async () => {
@@ -76,14 +76,14 @@ describe("RF-790: /polyrepl js dispatch — JSREPL routing", () => {
     await run(pi, "js off");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
     // Backward compat: js off always activates python per current COMPLEMENT_REPL
-    expect(msg).toContain("[PYREPL]");
+    expect(msg).toBe("PYREPL selected");
   });
 
   it("RF-791: 'js deactivate' is recognized (alias for 'js off')", async () => {
     const pi = makeFakePi();
     await run(pi, "js deactivate");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[PYREPL]");
+    expect(msg).toBe("PYREPL selected");
   });
 
   it("RF-790: 'js on' notifies at INFO level (success), not WARNING", async () => {
@@ -129,30 +129,30 @@ describe("RF-793: regression — lua/python dispatch unchanged after JS addition
     const pi = makeFakePi();
     await run(pi, "lua on");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[LUAREPL]");
-    expect(msg).not.toContain("[JSREPL]");
+    expect(msg).toBe("LUAREPL selected");
+    expect(msg).not.toContain("JSREPL");
   });
 
   it("RF-793: 'python on' still produces [PYREPL] tag (regression guard)", async () => {
     const pi = makeFakePi();
     await run(pi, "python on");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[PYREPL]");
-    expect(msg).not.toContain("[JSREPL]");
+    expect(msg).toBe("PYREPL selected");
+    expect(msg).not.toContain("JSREPL");
   });
 
   it("RF-793: 'python off' still lands on [LUAREPL] tag (regression guard)", async () => {
     const pi = makeFakePi();
     await run(pi, "python off");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[LUAREPL]");
+    expect(msg).toBe("LUAREPL selected");
   });
 
   it("RF-793: 'lua off' still lands on [PYREPL] tag (regression guard)", async () => {
     const pi = makeFakePi();
     await run(pi, "lua off");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[PYREPL]");
+    expect(msg).toBe("PYREPL selected");
   });
 });
 
@@ -180,7 +180,7 @@ describe("RF-794: /polyrepl javascript alias routes to JS backend", () => {
     await run(pi, "javascript on");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
     // The aliased path must produce the [JSREPL] tag (same as 'js on')
-    expect(msg).toContain("[JSREPL]");
+    expect(msg).toBe("JSREPL selected");
     expect(msg).not.toMatch(/usage\.unknown|unknown command|invalid command/i);
   });
 
@@ -189,21 +189,21 @@ describe("RF-794: /polyrepl javascript alias routes to JS backend", () => {
     await run(pi, "javascript off");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
     // complement(js) = python per current COMPLEMENT_REPL → tag = [PYREPL]
-    expect(msg).toContain("[PYREPL]");
+    expect(msg).toBe("PYREPL selected");
   });
 
   it("RF-794: 'javascript activate' is recognized (alias for activate)", async () => {
     const pi = makeFakePi();
     await run(pi, "javascript activate");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[JSREPL]");
+    expect(msg).toBe("JSREPL selected");
   });
 
   it("RF-794: 'javascript deactivate' is recognized (alias for deactivate)", async () => {
     const pi = makeFakePi();
     await run(pi, "javascript deactivate");
     const msg = pi.notify.mock.calls.map((c) => c[0]).join("\n");
-    expect(msg).toContain("[PYREPL]");
+    expect(msg).toBe("PYREPL selected");
   });
 
   it("RF-794: 'javascript' alone (no action) emits a WARNING (usage error)", async () => {

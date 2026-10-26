@@ -34,6 +34,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { currentMcpTurn } from "../mcp/turn-budget.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
@@ -204,6 +206,10 @@ export const shellreplTool = {
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 10_000, 100), 1_800_000);
+    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    const payload = readTurnPayload(params);
+    const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
+
     // RF-typesafeai-credential-ts parity: publish TYPESAFE_API_KEY before the
     // learner/JEV pipeline runs. Idempotent; never breaks the turn.
     try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
@@ -219,11 +225,20 @@ export const shellreplTool = {
       // destructive snippet for THIS turn only.
       const armed = consumeUnsafeConfirm(projectRoot);
       const allowUnsafe = params.unsafe_confirm === true || armed;
-      result = await session.execute(params.code, {
-        timeoutMs,
-        ...(signal ? { signal } : {}),
-        ...(allowUnsafe ? { allowUnsafe: true } : {}),
-      });
+      result = payload.kind === "tool"
+        ? {
+            ok: !payload.tool.isError,
+            output: payload.tool.outputText,
+            stderr: "",
+            exitCode: payload.tool.isError ? 1 : 0,
+            keys: [],
+            ...(payload.tool.isError ? { error: payload.tool.outputText } : {}),
+          }
+        : await session.execute(payload.code, {
+            timeoutMs,
+            ...(signal ? { signal } : {}),
+            ...(allowUnsafe ? { allowUnsafe: true } : {}),
+          });
     } catch (e) {
       // RF-CONF-07: an infrastructure failure MUST reach the journal (AGENTS.md §12 diagnosis path).
       try {
@@ -238,7 +253,7 @@ export const shellreplTool = {
         env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
         stateKeys: [],
         agentVersion: currentAgentVersion(projectRoot),
-        input: params.code,
+        input: turnInput,
         output: `Shell session error: ${e instanceof Error ? e.message : String(e)}`,
         dump: { ok: false as const, reason: "session error" },
       });
@@ -270,14 +285,19 @@ export const shellreplTool = {
       : undefined;
     const rawOutput = result.ok
       ? (result.output ?? "")
-      : [
-          result.output ?? "",
-          result.stderr ?? "",
-          result.error ?? "",
-          "shell turn failed",
-        ]
-          .filter((line) => line.length > 0)
-          .join("\n");
+      : payload.kind === "tool"
+        ? // RF-ONLYTOOL-ANY-18 (RC-5c): a failed TOOL turn renders its text
+          // exactly ONCE — no duplicate join, no "shell turn failed" noise,
+          // no [DUMP][ERROR] echo (docs/ONLY_TOOL_MODE_BUILTIN.md §6 P3).
+          payload.tool.outputText
+        : [
+            result.output ?? "",
+            result.stderr ?? "",
+            result.error ?? "",
+            "shell turn failed",
+          ]
+            .filter((line) => line.length > 0)
+            .join("\n");
     if (result.ok) bumpAgentVersion(projectRoot);
     const dumpSection = dumpMeta && dumpMeta.bytes > 0
       ? {
@@ -312,9 +332,13 @@ export const shellreplTool = {
     const pipeline = await runLearnerPipeline({
       projectRoot,
       language: "shell",
-      code: params.code,
+      code: turnInput,
+      actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: turnOk,
-      ...(turnOk ? {} : { error: turnError ?? "unknown" }),
+      // RF-ANY-18: for a tool payload the failure text IS rawOutput; passing it
+      // as `error` too would render it a second time behind the [DUMP][ERROR]
+      // header (buildToolText), so the error channel stays empty here.
+      ...(turnOk ? {} : { error: payload.kind === "tool" ? "" : (turnError ?? "unknown") }),
       durationMs,
       rawOutput,
       stateKeys,
@@ -348,11 +372,12 @@ export const shellreplTool = {
       },
       stateKeys,
       agentVersion: currentAgentVersion(projectRoot),
-      input: params.code,
+      input: turnInput,
       output: pipeline.turnOutput,
       // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
       // per session (shared gate re-armed on session_start / session_compact).
-      helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
+      // RF-1114: a tool-mode turn must not consume the one-shot [HELPERS] gate.
+      helpers: payload.kind === "tool" ? undefined : consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
@@ -364,7 +389,7 @@ export const shellreplTool = {
     await recordLearnerTurn({
       projectRoot,
       language: "shell",
-      code: params.code,
+      code: turnInput,
       ok: turnOk,
       ...(turnOk ? {} : { error: turnError ?? "unknown" }),
       durationMs,
@@ -407,7 +432,13 @@ export const shellreplTool = {
     const text = buildToolText(
       turnOk
         ? { ok: true as const, output: baseOutput, returns: [] }
-        : { ok: false as const, output: baseOutput, error: turnError ?? "shell turn failed" },
+        : // RF-ANY-18: a failed TOOL turn must not re-append its own text behind a
+          // [DUMP][ERROR] trailer after [END] — the envelope already carries it once.
+          {
+            ok: false as const,
+            output: baseOutput,
+            error: payload.kind === "tool" ? "" : (turnError ?? "shell turn failed"),
+          },
       truncation,
       fullPath,
     );

@@ -13,6 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { polyreplTool, rememberLanguage, resetLiveLanguageForTests, type PolyreplLanguage } from "../../src/tools/polyrepl.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 import { resetSessionsForTests } from "../../src/tools/luarepl.js";
 import { resetShellSessionsForTests } from "../../src/tools/shellrepl.js";
 import { killAllJsReplForTests } from "../../src/tools/jsrepl.js";
@@ -78,6 +79,8 @@ async function run(language: PolyreplLanguage, code: string): Promise<{ text: st
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-1call-"));
+  // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+  useReplScriptMode(root);
   homeBackup = process.env.HOME;
   depotBackup = process.env.JULIA_DEPOT_PATH;
   process.env.HOME = root; // isolate user-level MCP configs

@@ -102,9 +102,9 @@ describe("jsreplTool [CONTEXT] section (RF-74..RF-76, JS surface)", () => {
     expect(text).toContain("## [CONTEXT]");
     expect(contextBody(text)).toBe(CTX_SPECIFIC);
     expect(text.indexOf("## [REFLECTION]")).toBeLessThan(text.indexOf("## [CONTEXT]"));
-    // RF-CONF-01 (JS surface): [CONTEXT] precedes [DUMP] and [END].
-    expect(text.indexOf("## [CONTEXT]")).toBeLessThan(text.indexOf("## [DUMP]"));
-    expect(text.indexOf("## [DUMP]")).toBeLessThan(text.indexOf("## [END]"));
+    // RF-UX-NODUMP: [DUMP] is retired — [CONTEXT] now precedes [END] directly.
+    expect(text.indexOf("## [CONTEXT]")).toBeLessThan(text.indexOf("## [END]"));
+    expect(text).not.toContain("## [DUMP]");
     expect(res.details.status).toBe("ok");
   }, 40_000);
 

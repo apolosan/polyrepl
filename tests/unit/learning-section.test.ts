@@ -134,12 +134,12 @@ describe("[LEARNING] section", () => {
   // early enough to be read before the model plans the turn.
   it("RF-616 is silent without a card and ordered before STATE with one", () => {
     const without = buildEnvelopeSections({ ...base } as never).map((s) => s.label);
-    expect(without).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
+    expect(without).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "END"]);
     const withCard = buildEnvelopeSections({ ...base, learning: formatLearningBody(CARD) } as never).map(
       (s) => s.label,
     );
     // No optional section in this fixture, so the card-backed section sits directly after [ENV].
-    expect(withCard).toEqual(["ENV", "LEARNING", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
+    expect(withCard).toEqual(["ENV", "LEARNING", "STATE", "INPUT", "OUTPUT", "END"]);
     const withAll = buildEnvelopeSections({
       ...base,
       helpers: "catalog",

@@ -11,7 +11,7 @@ export default defineConfig({
     hookTimeout: 120_000,
     env: { PYREPL_LIBHUB_AUTOINSTALL: "0", PYTHONDONTWRITEBYTECODE: "1" },
     fileParallelism: false,
-    setupFiles: ["./tests/setup/reset-i18n.ts"],
+    setupFiles: ["./tests/setup/reset-i18n.ts", "./tests/setup/clm-provider.ts"],
   },
   // Allow .js imports in tests to resolve to .ts source files.
   // RF-CLM: new src/clm/ modules are .ts only; tests use .js per project convention.

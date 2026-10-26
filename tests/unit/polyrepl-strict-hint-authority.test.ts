@@ -40,6 +40,7 @@ import { luareplTool } from "../../src/tools/luarepl.js";
 import { pyreplTool } from "../../src/tools/pyrepl.js";
 import { shellreplTool } from "../../src/tools/shellrepl.js";
 import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 /**
  * RF-140 (amended 2026-10-15): the no-hint default is platform-dependent
@@ -62,6 +63,8 @@ function freshTmp(prefix: string): string {
 
 beforeEach(() => {
   tmpDir = freshTmp("polyrepl-strict-");
+  // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+  useReplScriptMode(tmpDir);
   originalCwd = process.cwd();
   process.chdir(tmpDir);
   resetLiveLanguageForTests();

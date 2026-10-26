@@ -45,6 +45,7 @@ import {
   rememberLearningMode,
 } from "../repl/learning-flag.js";
 import { recallClmActive } from "../clm/clm-flag.js";
+import { detectClmProvider } from "../clm/provider.js";
 import { computeClmMetrics, formatTokens, formatRolesBreakdown } from "../clm/metrics.js";
 import { clmSessionId, getClmBufferSize, getClmSnapshotForSession } from "../clm/live-context-tool.js";
 import { mirrorPathForSession } from "../clm/mirror-store.js";
@@ -110,6 +111,7 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.extension", key: "menu.cmd.extension" },
   { id: "cmd.lua", key: "menu.cmd.lua" },
   { id: "cmd.clm", key: "menu.cmd.clm" },
+  { id: "cmd.onlyTool", key: "menu.cmd.onlyTool" },
   { id: "cmd.python", key: "menu.cmd.python" },
   { id: "cmd.js", key: "menu.cmd.js" },
   { id: "cmd.julia", key: "menu.cmd.julia" },
@@ -170,6 +172,17 @@ function buildClmSnapshotReadouts(projectRoot: string | undefined): PolyreplPane
     if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
       mirrorLocation = relative;
     }
+  }
+  // RF-CLMP-02: when pi-clm owns the domain, polyrepl has no CLM state to show.
+  if (detectClmProvider().owner === "pi-clm") {
+    return [
+      {
+        id: "status.clm.delegated",
+        kind: "readout",
+        label: t("menu.status.clm"),
+        value: t("menu.status.clmDelegated"),
+      },
+    ];
   }
   const out: PolyreplPanelRow[] = [
     { id: "status.clm.blocks", kind: "readout", label: t("menu.status.clmBlocks"), value: String(snapshot?.blocks.length ?? 0) },

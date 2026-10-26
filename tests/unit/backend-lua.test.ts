@@ -83,7 +83,7 @@ describe("LuaBackend (RF-78)", () => {
     // stays at 1 and the chunk uses the level-1 brackets.
     const chunk = new LuaBackend().helpersLoadChunk("local x = 1\n-- fence ]=] present\n");
     expect(chunk).toContain("assert(LUAREPL_LOADFN([==[");
-    expect(chunk).toContain("]==], \"@helpers.lua\"))()");
+    expect(chunk).toContain("]==], \"@helpers.lua\"))(");
   });
 
   it("RF-78: buildGlobalsChunk escapes project root, double-JSON-quoted bridge command and helpers dir", () => {

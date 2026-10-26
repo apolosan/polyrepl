@@ -53,14 +53,16 @@ describe("jsrepl envelope hygiene (RF-POLY-02 JS surface, RNF-26)", () => {
   }, 60_000);
 
   // RF-CONF-01 (amends RF-POLY-02-JS, user instruction 2026-10-21: every REPL renders the same
-  // sections). The localized [DUMP][ERROR]/[DUMP][ERRO] marker that buildToolText prepends to a
-  // failed turn inside [OUTPUT] is a DIFFERENT convention (RF-DUMP-ERROR-LOCALE) and stays.
-  it("RF-CONF-01 (JS surface): the [DUMP] section is rendered on ok and error turns", async () => {
+  // sections). RF-UX-NODUMP (explicit user instruction 2026-10-25): the [DUMP] section is retired
+  // on ok AND error turns alike. The localized [DUMP][ERROR]/[DUMP][ERRO] marker that buildToolText
+  // prepends to a failed turn inside [OUTPUT] is a DIFFERENT convention (RF-DUMP-ERROR-LOCALE) and
+  // stays.
+  it("RF-CONF-01 (JS surface): the [DUMP] section is rendered on neither ok nor error turns", async () => {
     const ok = await run("console.log('dump here')");
-    expect(textOf(ok)).toContain("## [DUMP]");
+    expect(textOf(ok)).not.toContain("## [DUMP]");
     expect(textOf(ok)).toContain("[END]");
     const err = await run("throw new Error('boom-2')");
-    expect(textOf(err)).toContain("## [DUMP]");
+    expect(textOf(err)).not.toContain("## [DUMP]");
   }, 60_000);
 
   it("RF-POLY-02 (JS surface): the snapshot dump stays journaled outside the envelope", async () => {

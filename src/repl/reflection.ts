@@ -51,6 +51,8 @@ export interface ReflectionInput {
   truncated?: boolean;
   /** Whether the snapshot dump succeeded. */
   dumpOk: boolean;
+  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  actionKind?: "script" | "tool";
 }
 export interface ReflectionResult {
   ok: boolean;
@@ -124,14 +126,25 @@ function reflectionLanguageLabel(language: ReflectionLanguage): string {
   return "Lua";
 }
 
-/** Short script label used in the `action:` summary line. Exported for surface tests. */
-export function reflectionScriptLabel(language: ReflectionLanguage): string {
-  return `${language === "js" ? "js" : language} script`;
+/**
+ * Short action label used in the `action:` summary line. Exported for surface tests.
+ * RF-1115: a tool call is labelled as a tool call — the reflection must never claim a
+ * script that was never executed. The default keeps the historical script label.
+ */
+export function reflectionScriptLabel(
+  language: ReflectionLanguage,
+  actionKind: "script" | "tool" = "script",
+): string {
+  const base = language === "js" ? "js" : language;
+  return actionKind === "tool" ? `${base} tool call` : `${base} script`;
 }
 
 /** Build the single reflection prompt from the turn evidence. RF-94: language-aware. */
 function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguage, uiLocale?: LocaleId): string {
-  const scriptLabel = reflectionScriptLabel(language);
+  // RF-1115: the heading and the byte counter follow the action kind; the script path
+  // stays byte-identical.
+  const isToolAction = inp.actionKind === "tool";
+  const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   // Compute the language-aware fence opener as a string to avoid two adjacent
   // template literals (which TS interprets as a tagged template). The shell
   // turn renders with the `bash` highlighter (RFC convention).
@@ -153,13 +166,13 @@ function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguag
     `- status: ${inp.ok ? "ok" : "error"}`,
     ...(inp.ok ? [] : [`- error: ${inp.error ?? "unknown"}`]),
     `- duration_ms: ${inp.durationMs}`,
-    `- script_bytes: ${inp.scriptBytes}`,
+    `- ${isToolAction ? "action_bytes" : "script_bytes"}: ${inp.scriptBytes}`,
     `- output_bytes: ${inp.outputBytes}`,
     `- output_truncated: ${inp.truncated ? "yes" : "no"}`,
     `- snapshot_dump: ${inp.dumpOk ? "ok" : "FAILED"}`,
     `- state_diff: ${stateDiff}`,
     "",
-    `SCRIPT (${scriptLabel}, may be truncated)`,
+    isToolAction ? `TOOL CALL (${scriptLabel}, may be truncated)` : `SCRIPT (${scriptLabel}, may be truncated)`,
     fenceOpen,
     cap(inp.input, PROMPT_SCRIPT_CAP),
     "```",
@@ -222,7 +235,7 @@ export async function generateReflection(
    *  ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev. */
   jevDeps?: JevScoreDeps,
 ): Promise<ReflectionResult> {
-  const scriptLabel = reflectionScriptLabel(language);
+  const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
   // RF-typesafeai-toggle-reflect (round 4 amendment): when /polyrepl typesafeai on,
   // the [REFLECTION] block does NOT collapse to a single Jev line. Instead:
@@ -390,7 +403,7 @@ async function generateReflectionHybrid(
   uiLocale: LocaleId | undefined,
   jevDeps: JevScoreDeps | undefined,
 ): Promise<ReflectionResult> {
-  const scriptLabel = reflectionScriptLabel(language);
+  const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
 
   // 1. Run the sub-LLM for the prose (all axes except [reinforcement]).

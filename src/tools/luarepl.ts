@@ -17,6 +17,8 @@ import {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { generateReflection, formatReflection } from "../repl/reflection.js";
 import { createJevScoreProvider } from "../repl/jev_score_provider.js";
@@ -154,6 +156,10 @@ export const luareplTool = {
     // session root so the guard reads the SAME state the command wrote.
     runBuiltinGuard(projectRoot);
     const timeoutMs = params.timeout_ms ?? 120_000;
+    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    const payload = readTurnPayload(params);
+    const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
+
     // RF-typesafeai-credential-ts: best-effort load of the TYPESAFE_API_KEY from the
     // credential file so TS-side Jev entry points can see it. Safe to call repeatedly;
     // subsequent calls are idempotent ("env_already_set").
@@ -165,7 +171,11 @@ export const luareplTool = {
     // RF-66/RF-67: catalog text comes from the Lua helper registry itself
     let helpersCatalog: string | undefined;
     const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
-    if (consumeHelpersSection()) {
+    // RF-1114: a tool-mode turn must NOT consume the one-shot [HELPERS] gate — the
+    // catalog describes REPL helpers and the gate is re-armed only on
+    // session_start/session_compact, so consuming it here would disarm it for the
+    // whole session.
+    if (payload.kind !== "tool" && consumeHelpersSection()) {
       try {
         helpersCatalog = await session.getHelpersCatalog();
       } catch {
@@ -180,9 +190,11 @@ export const luareplTool = {
     const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
     let result: Awaited<ReturnType<typeof session.execute>>;
     try {
-      result = rlm || isMcpEnabled()
+      result = payload.kind === "tool"
+        ? toolTurnResult(payload.tool)
+        : rlm || isMcpEnabled()
         ? await session.execWithHostCalls(
-            params.code,
+            payload.code,
             async (req) => {
               if (isMcpHostKind(req.kind)) return mcpHost(req);
               if (req.kind !== "llm_query" && req.kind !== "rlm_query") {
@@ -193,7 +205,7 @@ export const luareplTool = {
             },
             { timeoutMs, signal },
           )
-        : await session.execute(params.code, { timeoutMs, signal });
+        : await session.execute(payload.code, { timeoutMs, signal });
     } catch (err) {
       // RF-CONF-07: an infrastructure failure (no interpreter, crash on boot) must reach
       // the journal; the throw contract (RF-07) is preserved.
@@ -220,7 +232,7 @@ export const luareplTool = {
     }
     const contextResult = await generateContext(
       {
-        input: params.code,
+        input: turnInput,
         output: buildToolText(result, null),
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
@@ -255,7 +267,7 @@ export const luareplTool = {
     // is the executed script (compacted — preview + hash survive; full text
     // never enters AGENT_STATE). Errors here NEVER break the turn.
     try {
-      const derived = deriveContextFromScript(params.code, {
+      const derived = deriveContextFromScript(turnInput, {
         language: "lua",
         durationMs,
       });
@@ -263,7 +275,7 @@ export const luareplTool = {
         {
           kind: derived.kind,
           intent: derived.intent,
-          body: params.code,
+          body: turnInput,
           ...(derived.meta ? { meta: derived.meta } : {}),
         },
         { capturedAt: new Date().toISOString() },
@@ -288,7 +300,7 @@ export const luareplTool = {
       event: "turn",
       status: result.ok ? "ok" : result.error.includes("timed out") ? "timeout" : "err",
       durationMs,
-      scriptBytes: Buffer.byteLength(params.code),
+      scriptBytes: Buffer.byteLength(turnInput),
       outputBytes: Buffer.byteLength(result.output)
     });
     // RF-06: ALL keys surface in the envelope (Restriction 11 / §10);
@@ -381,7 +393,7 @@ export const luareplTool = {
       env: { lua: session.runtimeVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
       stateKeys,
       agentVersion: session.agentVersion,
-      input: params.code,
+      input: turnInput,
       output: buildToolText(result, null),
       helpers: helpersCatalog,
       context: contextSection,
@@ -391,14 +403,15 @@ export const luareplTool = {
       // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
       dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
       reflection: formatReflection(await generateReflection({
-        input: params.code,
+        input: turnInput,
+        actionKind: payload.kind === "tool" ? "tool" : undefined,
         output: buildToolText(result, null),
         ok: result.ok,
         ...(result.ok ? {} : { error: result.error }),
         stateKeys: dump.ok ? ((dump.keys as string[]) ?? []) : [],
         prevStateKeys,
         durationMs,
-        scriptBytes: Buffer.byteLength(params.code),
+        scriptBytes: Buffer.byteLength(turnInput),
         outputBytes: Buffer.byteLength(result.output),
         truncated: false,
         dumpOk: !!(dump as { ok?: boolean }).ok,
@@ -424,7 +437,7 @@ export const luareplTool = {
         await runRecordTurnCli(
           projectRoot,
           situationSection,
-          actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, params.code),
+          actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, turnInput),
           turnScore,
           undefined,
           {
@@ -455,7 +468,7 @@ export const luareplTool = {
       appendTelemetryIfLearning(
         projectRoot,
         buildTelemetryRecord({
-          script: params.code,
+          script: turnInput,
           session: sessionId,
           sessionSource: identity.source,
           turnIndex,

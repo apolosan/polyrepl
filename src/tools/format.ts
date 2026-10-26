@@ -49,7 +49,9 @@ export function buildToolText(
 ): string {
   if (!result.ok) {
     const parts = [result.output];
-    parts.push(`${t("dump.body.errorHeader")} ${result.error}`);
+    // RF-ANY-18: an EMPTY error carries no [DUMP][ERROR] line — a failed tool
+    // turn already rendered its own text in `output` exactly once.
+    if (result.error.length > 0) parts.push(`${t("dump.body.errorHeader")} ${result.error}`);
     const joined = parts.filter((p) => p.length > 0).join("\n");
     return annotateTruncation(truncation, fullPath)
       ? `${joined}\n${annotateTruncation(truncation, fullPath)}`

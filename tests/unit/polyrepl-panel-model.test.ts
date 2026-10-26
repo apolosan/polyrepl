@@ -189,7 +189,10 @@ describe("RF-330-PANEL-4: commands page mirrors the text menu (parity guard)", (
   it("RF-330-PANEL-4: lists exactly the /polyrepl tokens the text menu lists", () => {
     const api = makeApi();
     const menuTokens = new Set(
-      [...buildMenu(api).matchAll(/^\s*\[ \]\s*\/polyrepl ([a-z0-9.-]+)/gm)].map((m) => m[1] as string),
+      // The token charset includes uppercase: the onlyTool subdomain (RF-1101) is
+      // camelCase, and the panel derives its token from the first whitespace-
+      // delimited word of the same catalog string.
+      [...buildMenu(api).matchAll(/^\s*\[ \]\s*\/polyrepl ([A-Za-z0-9.-]+)/gm)].map((m) => m[1] as string),
     );
     const panelTokens = new Set(
       pageOf(buildPolyreplPanelModel(api), "commands")

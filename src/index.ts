@@ -20,7 +20,7 @@ import {
 } from "./tools/builtin-toggle.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
 import { liveContextTool } from "./clm/live-context-tool.js";
-import { installClmExtension } from "./clm/wiring.js";
+import { installClmEarlyHooks, registerClmSurface } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
 import {
   flushClmEdits,
@@ -37,7 +37,14 @@ import { isLiveContextMessage } from "./clm/types.js";
 import { rotateDebugLogSync, defaultDebugLogPath } from "./clm/debug.js";
 import { writeMirrorForSession } from "./clm/mirror-store.js";
 import { recallClmActive } from "./clm/clm-flag.js";
+import {
+  detectClmProvider,
+  detectClmProviderWithRegistry,
+  setSessionClmProvider,
+} from "./clm/provider.js";
 import { recallLearningActive } from "./repl/learning-flag.js";
+// RF-1113: the TOOL-mode flag is resolved from the session's project root.
+import { rememberOnlyToolRoot } from "./repl/only-tool-flag.js";
 import {
   polyreplTool,
   recallBuiltinUserPref,
@@ -100,6 +107,9 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     applyToolActivationGuard(pi, root);
   });
   pi.on("session_start", async (_event, _ctx) => {
+    // RF-1113: the TOOL-mode flag is read from the SESSION's project root (the tool
+    // description getter has no ctx), so the session root must be remembered here.
+    rememberOnlyToolRoot((_ctx as { cwd?: string } | undefined)?.cwd);
     // Resolve the real host session ID before any tools or panels query CLM state.
     clmSessionId(_ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined);
     // RF-BIN-AUTO: apply any previously provisioned Julia/SBCL paths to the
@@ -132,7 +142,22 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-W6: rehydrate the in-memory CLM snapshot from the latest persisted
     // 'live-context-state' session entry. Fail-soft: any error leaves the
     // session with an empty buffer/snapshot, ready for a fresh first turn.
-    if (isClmEnabled()) {
+    // RF-CLMP-D1: dynamic + transparent CLM ownership. At session_start the LIVE
+    // tool registry is available: whoever already registered a CLM tool owns the
+    // domain (capability-based, identity-agnostic). polyrepl registers its CLM
+    // surface ONLY when it owns it — the pi loader therefore never sees a
+    // tool-name collision and the user takes no action.
+    const registeredToolNames = (
+      (pi as { getAllTools?: () => Array<{ name: string }> }).getAllTools?.() ?? []
+    ).map((t) => t.name);
+    const clmResolution = detectClmProviderWithRegistry(registeredToolNames);
+    setSessionClmProvider(clmResolution);
+    if (isClmEnabled() && !clmSurfaceMounted) {
+      registerClmSurface(pi as unknown as Parameters<typeof registerClmSurface>[0]);
+      registerClmRuntimeHooks(pi);
+      clmSurfaceMounted = true;
+    }
+    if (clmResolution.polyreplClmActive) {
       try {
         const sm = (pi as { sessionManager?: { getBranch?: () => Array<{ customType?: string; data?: unknown }> } }).sessionManager;
         const entries = sm?.getBranch?.() ?? [];
@@ -160,66 +185,6 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // a ContextDocumentSnapshot and persists it to the live mirror (best-effort).
   // The handler returns the rendered snapshot's digest as a no-op to the event
   // bus; it does NOT modify the messages array (pi would otherwise restore it).
-  if (isClmEnabled()) {
-    pi.on("context", async (event: unknown, ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } | null }) => {
-      try {
-        const e = (event ?? {}) as { messages?: unknown };
-        const messages = Array.isArray(e.messages) ? (e.messages as Array<{ role: string; content?: unknown; timestamp?: number }>) : [];
-        if (messages.length === 0) return;
-        const sid = clmSessionId(ctx);
-        const prev = getClmSnapshotForSession(sid);
-        const revision = (prev?.revision ?? 0) + 1;
-        const snap = renderContextDocument(
-          messages.filter(isLiveContextMessage) as never,
-          { revision, documentSeed: digestMessages(messages as never).slice(0, 12) },
-        );
-        setClmSnapshotForSession(sid, snap);
-        // Persist to the real session-scoped mirror. Tests may inject a sink;
-        // production always writes atomically under .agent/clm/<session>/.
-        const testSink = (globalThis as { __clmMirrorWrite__?: (t: string) => Promise<void> }).__clmMirrorWrite__;
-        const projectRoot = ctx?.cwd ?? process.cwd();
-        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
-        if (testSink) await testSink(snap.text);
-        else await writeMirrorForSession({ sessionId: sid, baseDir, text: snap.text });
-      } catch (err) {
-        console.warn("polyrepl: context hook failed", err);
-      }
-    });
-
-    // RF-W4 + RF-W7: turn_end drains the per-session ClmEditBuffer via
-    // applyContextDocument AND appends a 'live-context-state' entry to the
-    // session so the state survives a reload.
-    pi.on("turn_end", async (event: unknown, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
-      try {
-        const eventSessionId = (event as { sessionId?: unknown } | null)?.sessionId;
-        const sid = clmSessionId(ctx, eventSessionId);
-        const projectRoot = process.cwd();
-        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
-        const flushed = await flushClmEdits(sid, {
-          write: (text) => writeMirrorForSession({ sessionId: sid, baseDir, text }),
-        });
-        if (flushed?.reason) console.warn("polyrepl: CLM edit batch was not committed", flushed.reason);
-        const snap = flushed?.snapshot ?? getClmSnapshotForSession(sid);
-        const state = {
-          ...initialLiveContextState(),
-          enabled: recallClmActive() !== "off",
-          revision: snap?.revision ?? 0,
-          sourceDigest: snap ? digestMessages(snap.messages as never) : undefined,
-          messages: snap?.messages,
-        };
-        // Debug-mode log rotation (P-08): best-effort, no-op on errors.
-        if (process.env.POLYREPL_DEBUG_LOG === "1") {
-          try { rotateDebugLogSync(defaultDebugLogPath(process.cwd())); } catch { /* ignore */ }
-        }
-        // Emit the persistence entry.
-        if (typeof (pi as { appendEntry?: (t: string, d: unknown) => void }).appendEntry === "function") {
-          (pi as { appendEntry: (t: string, d: unknown) => void }).appendEntry(LIVE_CONTEXT_STATE, state);
-        }
-      } catch (err) {
-        console.warn("polyrepl: turn_end hook failed", err);
-      }
-    });
-  }
 
   // Idempotent reinforcement: defaults can re-activate built-ins AFTER session_start;
   // before EVERY agent turn we guarantee the product state. RF-TOGGLE-IMMEDIATE:
@@ -269,8 +234,103 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // (`MinimalExtensionAPI`) accepts the looser `{name, execute}` shape that
   // the integration mocks rely on, so the call site uses an explicit cast
   // to bypass the contravariant-parameter check on the host method.
-  if (isClmEnabled()) {
-    installClmExtension(pi as unknown as Parameters<typeof installClmExtension>[0]);
+  // RF-CLMP-D1: decide as early as the host registry allows. During pi's own
+  // load the registry is not readable, so only the conflict-free early hook is
+  // installed and the CLM surface waits for session_start. In any host that
+  // exposes the registry at load (or a CLI extension already registered its
+  // tools), the decision is taken immediately.
+  installClmEarlyHooks(pi as unknown as Parameters<typeof installClmEarlyHooks>[0]);
+  const loadRegistry = readRegisteredToolNames(pi);
+  if (loadRegistry.length > 0) {
+    const loadResolution = detectClmProviderWithRegistry(loadRegistry);
+    setSessionClmProvider(loadResolution);
+    if (isClmEnabled()) {
+      registerClmSurface(pi as unknown as Parameters<typeof registerClmSurface>[0]);
+      registerClmRuntimeHooks(pi);
+      clmSurfaceMounted = true;
+    }
   }
 
+}
+
+/** True once the CLM surface (tools + command + hooks) has been registered. */
+let clmSurfaceMounted = false;
+
+/** The tool names the host currently exposes; empty when the registry is unavailable. */
+function readRegisteredToolNames(pi: ExtensionAPI): string[] {
+  try {
+    return (pi as { getAllTools?: () => Array<{ name: string }> }).getAllTools?.().map((t) => t.name) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * RF-CLMP-D1: the CLM runtime hooks (context render/mirror + turn_end flush).
+ * Installed at session_start only when polyrepl owns the CLM domain — so no
+ * duplicate interception is ever possible.
+ */
+function registerClmRuntimeHooks(pi: ExtensionAPI): void {
+  {
+    pi.on("context", async (event: unknown, ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } | null }) => {
+      try {
+        const e = (event ?? {}) as { messages?: unknown };
+        const messages = Array.isArray(e.messages) ? (e.messages as Array<{ role: string; content?: unknown; timestamp?: number }>) : [];
+        if (messages.length === 0) return;
+        const sid = clmSessionId(ctx);
+        const prev = getClmSnapshotForSession(sid);
+        const revision = (prev?.revision ?? 0) + 1;
+        const snap = renderContextDocument(
+          messages.filter(isLiveContextMessage) as never,
+          { revision, documentSeed: digestMessages(messages as never).slice(0, 12) },
+        );
+        setClmSnapshotForSession(sid, snap);
+        // Persist to the real session-scoped mirror. Tests may inject a sink;
+        // production always writes atomically under .agent/clm/<session>/.
+        const testSink = (globalThis as { __clmMirrorWrite__?: (t: string) => Promise<void> }).__clmMirrorWrite__;
+        const projectRoot = ctx?.cwd ?? process.cwd();
+        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
+        if (testSink) await testSink(snap.text);
+        else await writeMirrorForSession({ sessionId: sid, baseDir, text: snap.text });
+      } catch (err) {
+        console.warn("polyrepl: context hook failed", err);
+      }
+    });
+
+    // RF-W4 + RF-W7: turn_end drains the per-session ClmEditBuffer via
+    // applyContextDocument AND appends a 'live-context-state' entry to the
+    // session so the state survives a reload.
+    pi.on("turn_end", async (event: unknown, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+      try {
+        const eventSessionId = (event as { sessionId?: unknown } | null)?.sessionId;
+        const sid = clmSessionId(ctx, eventSessionId);
+        const projectRoot = process.cwd();
+        const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
+        const flushed = await flushClmEdits(sid, {
+          write: (text) => writeMirrorForSession({ sessionId: sid, baseDir, text }),
+        });
+        if (flushed?.reason) console.warn("polyrepl: CLM edit batch was not committed", flushed.reason);
+        const snap = flushed?.snapshot ?? getClmSnapshotForSession(sid);
+        const state = {
+          ...initialLiveContextState(),
+          // RF-CLMP-01: the persisted flag is NOT an independent source of truth —
+          // when pi-clm owns the domain the whole subsystem stays off.
+          enabled: detectClmProvider().polyreplClmActive,
+          revision: snap?.revision ?? 0,
+          sourceDigest: snap ? digestMessages(snap.messages as never) : undefined,
+          messages: snap?.messages,
+        };
+        // Debug-mode log rotation (P-08): best-effort, no-op on errors.
+        if (process.env.POLYREPL_DEBUG_LOG === "1") {
+          try { rotateDebugLogSync(defaultDebugLogPath(process.cwd())); } catch { /* ignore */ }
+        }
+        // Emit the persistence entry.
+        if (typeof (pi as { appendEntry?: (t: string, d: unknown) => void }).appendEntry === "function") {
+          (pi as { appendEntry: (t: string, d: unknown) => void }).appendEntry(LIVE_CONTEXT_STATE, state);
+        }
+      } catch (err) {
+        console.warn("polyrepl: turn_end hook failed", err);
+      }
+    });
+  }
 }

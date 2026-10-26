@@ -75,6 +75,8 @@ export interface LearnerPipelineInput {
   projectRoot: string;
   language: LearnerPipelineLanguage;
   code: string;
+  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  actionKind?: "script" | "tool";
   ok: boolean;
   error?: string;
   durationMs: number;
@@ -254,6 +256,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const reflection = formatReflection(await generateReflection(
     {
       input: input.code,
+      actionKind: input.actionKind,
       output: turnOutput,
       ok: input.ok,
       ...(input.ok ? {} : { error: input.error ?? "unknown" }),
@@ -291,6 +294,8 @@ export interface LearnerTurnRecordInput {
   projectRoot: string;
   language: LearnerPipelineLanguage;
   code: string;
+  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  actionKind?: "script" | "tool";
   ok: boolean;
   error?: string;
   durationMs: number;
@@ -320,7 +325,7 @@ export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<
       await runRecordTurnCli(
         input.projectRoot,
         input.situationSection,
-        actionTextForTurn(input.contextGeneral, input.code),
+        actionTextForTurn(input.contextGeneral, input.code, input.actionKind),
         turnScore,
         undefined,
         {

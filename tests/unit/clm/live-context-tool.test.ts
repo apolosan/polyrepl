@@ -2,7 +2,8 @@
 // Passo 8 in proposal: live_context tool exposes 'headers' / 'read' / 'edit' / 'add' / 'remove'.
 // Buffer caps at 100 ops/turn (F-03). Body must pass validateBodySafety (F-02).
 // Tool is no-op when POLYREPL_CLM is OFF.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { assumePiClmAbsent, cleanupPiClmAbsent } from "../../helpers/clm-absent.js";
 import { liveContextTool } from '../../../src/clm/live-context-tool.js';
 import type { MockMirror } from '../../../src/clm/test-types.js';
 
@@ -11,6 +12,8 @@ import { _resetClmSessionForTests, _setClmSnapshotForTests, getClmSnapshotForSes
 describe("clm/live-context-tool (Passo 8, F-02, F-03, D5)", () => {
   let mock: MockMirror;
   beforeEach(() => {
+    // RF-CLMP-D2: polyrepl's own CLM is only active on a pi WITHOUT pi-clm.
+    assumePiClmAbsent();
     mock = createMockMirror();
     process.env.POLYREPL_SESSION_ID = 'test-session';
     _resetClmSessionForTests('test-session');
@@ -20,6 +23,7 @@ describe("clm/live-context-tool (Passo 8, F-02, F-03, D5)", () => {
       blocks: [{ index: 0, id: 'b-0', role: 'user', protected: false, header: '[0]', body: 'x', source: { role: 'user', content: 'x' } }],
     });
   });
+  afterEach(() => cleanupPiClmAbsent());
 
   it("returns 'POLYREPL_CLM is off' when disabled", async () => {
     const prev = process.env.POLYREPL_CLM;

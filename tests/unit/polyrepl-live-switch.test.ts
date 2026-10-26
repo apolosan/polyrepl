@@ -26,6 +26,7 @@ import {
   resetLiveLanguageForTests,
 } from "../../src/tools/polyrepl.js";
 import { activateRepl, handleReplSubcommand, DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
+import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 function makeFakePi(opts?: { active?: string[] }) {
   const active = opts?.active ?? ["read", "bash", "polyrepl", "mcp_outro"];
@@ -68,6 +69,8 @@ describe("RF-LIVE-SWITCH: /polyrepl <lang> on|off changes live routing without r
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-live-"));
+    // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+    useReplScriptMode(tmpDir);
     originalCwd = process.cwd();
     process.chdir(tmpDir);
     // RF-CACHE: clear module-level cache so prior tests don't leak.
@@ -225,6 +228,9 @@ describe("RF-LIVE-SWITCH-v2: live routing survives ctx.cwd divergence + disk fai
   beforeEach(() => {
     tmpDirA = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-lsv2-A-"));
     tmpDirB = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-lsv2-B-"));
+    // TOOL-CALL MODE IS THE DEFAULT: this test exercises the REPL script path.
+    useReplScriptMode(tmpDirA);
+    useReplScriptMode(tmpDirB);
     originalCwd = process.cwd();
     process.chdir(tmpDirA);
     resetLiveLanguageForTests();

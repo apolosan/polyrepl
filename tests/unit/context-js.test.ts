@@ -211,19 +211,23 @@ describe("RF-74 (JS surface): envelope rendering", () => {
     dump: { ok: true, path: ".agent/snapshots/agent_state.js", bytes: 10, keyCount: 0 },
   };
 
-  it("RF-74: [CONTEXT] is omitted when undefined and ordered before [DUMP] when present", () => {
+  it("RF-74: [CONTEXT] is omitted when undefined and ordered before [END] when present", () => {
     expect(buildEnvelope(base)).not.toContain("## [CONTEXT]");
     const text = buildEnvelope({ ...base, context: "CTX-BODY" });
     expect(text).toContain("## [CONTEXT]");
     expect(text).toMatch(/## \[CONTEXT\]\n\x60\x60\x60text\nCTX-BODY/);
     expect(text.indexOf("## [REFLECTION]")).toBeLessThan(text.indexOf("## [CONTEXT]"));
-    expect(text.indexOf("## [CONTEXT]")).toBeLessThan(text.indexOf("## [DUMP]"));
+    // RF-UX-NODUMP: [DUMP] is retired — [CONTEXT] now precedes [END] directly.
+    expect(text.indexOf("## [CONTEXT]")).toBeLessThan(text.indexOf("## [END]"));
+    expect(text).not.toContain("## [DUMP]");
   });
 
-  it("RF-74: the JS collapsed preview reports the [CONTEXT] line count", () => {
+  it("RF-74: the JS collapsed preview surfaces the [CONTEXT] narrative", () => {
+    // RF-UX-CTX: the collapsed frame carries the narrative, not a line count.
     const text = buildEnvelope({ ...base, context: "line one\nline two" });
     const preview = buildCollapsedPreview(text, "js");
-    expect(preview.startsWith("## [JSREPL]")).toBe(true);
-    expect(preview).toContain("CONTEXT: 2 ln");
+    expect(preview).toContain("line one");
+    expect(preview).toContain("line two");
+    expect(preview).not.toContain("CONTEXT: 2 ln");
   });
 });

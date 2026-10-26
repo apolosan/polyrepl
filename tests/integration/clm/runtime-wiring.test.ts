@@ -15,11 +15,14 @@ import {
 } from "../../../src/clm/state.js";
 import polyreplExtension from "../../../src/index.js";
 import { isClmEnabled } from "../../../src/clm/config.js";
+import { assumePiClmAbsent, cleanupPiClmAbsent } from "../../helpers/clm-absent.js";
 
 // -----------------------------------------------------------------------------
 // Item 2: MirrorStore in ReplSession (constructor + cleanup).
 // -----------------------------------------------------------------------------
 describe("RF-W2: MirrorStore in ReplSession", () => {
+  beforeEach(() => assumePiClmAbsent());
+  afterEach(() => cleanupPiClmAbsent());
   const roots: string[] = [];
   function newRoot(): string {
     const r = fs.mkdtempSync(path.join(os.tmpdir(), "clm-rt-w2-"));

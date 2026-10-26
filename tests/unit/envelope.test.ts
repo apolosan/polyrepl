@@ -1,4 +1,6 @@
-// RF-06: per-turn audit envelope — markdown sections [ENV]/[STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END].
+// RF-06: per-turn audit envelope — markdown sections [ENV]/[STATE]/[INPUT]/[OUTPUT]/[END].
+// RF-UX-NODUMP (2026-10-25, explicit user instruction): the [DUMP] section was
+// retired from every REPL — snapshot bookkeeping proved nothing to the reader.
 // Each section is a heading + fenced body. [INPUT] uses ```lua for syntax
 // highlighting (via renderResult -> Markdown -> highlightCode); the rest use
 // ```text to keep output portable and to avoid the unsound Lua long-comment
@@ -10,7 +12,7 @@ const baseEnv = { lua: "Lua 5.5", rep: "lua5.5 -i", polyrepl: "0.1.0" };
 const baseDump = { ok: true as const, path: "/tmp/snap.lua", bytes: 1668, keyCount: 7 };
 
 describe("buildEnvelope (RF-06)", () => {
-  it("RF-06: produces six sections in canonical order: ENV, STATE, INPUT, OUTPUT, DUMP, END", () => {
+  it("RF-06: produces five sections in canonical order: ENV, STATE, INPUT, OUTPUT, END", () => {
     const env = buildEnvelope({
       env: baseEnv,
       stateKeys: ["a"],
@@ -27,9 +29,9 @@ describe("buildEnvelope (RF-06)", () => {
       output: "x\n",
       dump: baseDump,
     });
-    expect(sections.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
+    expect(sections.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "END"]);
     // every section header is present in canonical order
-    const order = ["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"].map((m) =>
+    const order = ["ENV", "STATE", "INPUT", "OUTPUT", "END"].map((m) =>
       env.indexOf(`## [${m}]`),
     );
     expect(order.every((i) => i >= 0)).toBe(true);
@@ -116,7 +118,7 @@ describe("buildEnvelope (RF-06)", () => {
     );
   });
 
-  it("RF-06: successful [DUMP] body records path, bytes and serialized-key count", () => {
+  it("RF-UX-NODUMP: a successful dump payload renders NO [DUMP] section", () => {
     const env = buildEnvelope({
       env: baseEnv,
       stateKeys: ["a"],
@@ -125,10 +127,11 @@ describe("buildEnvelope (RF-06)", () => {
       output: "",
       dump: baseDump,
     });
-    expect(env).toContain("```text\npath=/tmp/snap.lua bytes=1668 keys=7\n```");
+    expect(env).not.toContain("## [DUMP]");
+    expect(env).not.toContain("path=/tmp/snap.lua");
   });
 
-  it("RF-06: failed dump variant renders [DUMP] body as ERROR <reason>", () => {
+  it("RF-UX-NODUMP: a FAILED dump payload renders NO [DUMP] section either", () => {
     const env = buildEnvelope({
       env: baseEnv,
       stateKeys: ["a"],
@@ -137,7 +140,8 @@ describe("buildEnvelope (RF-06)", () => {
       output: "",
       dump: { ok: false, reason: "io.open nil" },
     });
-    expect(env).toContain("```text\nERROR io.open nil\n```");
+    expect(env).not.toContain("DUMP");
+    expect(env).not.toContain("ERROR io.open nil");
   });
 
   it("RF-06: stateKeys are NEVER truncated (every AGENT_STATE key surfaces in [STATE])", () => {
@@ -154,7 +158,7 @@ describe("buildEnvelope (RF-06)", () => {
     expect(env).toContain("k49");
   });
 
-  it("RF-06: buildEnvelopeSections returns six typed entries with lang hints", () => {
+  it("RF-06: buildEnvelopeSections returns five typed entries with lang hints", () => {
     const sections = buildEnvelopeSections({
       env: baseEnv,
       stateKeys: ["a"],
@@ -163,10 +167,10 @@ describe("buildEnvelope (RF-06)", () => {
       output: "y",
       dump: baseDump,
     });
-    expect(sections).toHaveLength(6);
+    expect(sections).toHaveLength(5);
     expect(sections[2]).toMatchObject({ label: "INPUT", lang: "lua" });
     expect(sections[3]).toMatchObject({ label: "OUTPUT", lang: "text" });
-    expect(sections[5]).toMatchObject({ label: "END" });
+    expect(sections[4]).toMatchObject({ label: "END" });
   });
 });
 describe("RF-59: collapsed envelope preview — whole-frame few-line summary (TUI ctrl+o)", () => {
@@ -245,7 +249,7 @@ describe("RF-66: one-shot [HELPERS] envelope section (knowledge from luarepl its
       helpers: "fs.read_file - Read a file (head/tail)\nsh.run - run shell command",
     });
     expect(sections.map((s) => s.label)).toEqual([
-      "ENV", "HELPERS", "STATE", "INPUT", "OUTPUT", "DUMP", "END",
+      "ENV", "HELPERS", "STATE", "INPUT", "OUTPUT", "END",
     ]);
   });
 
@@ -264,7 +268,7 @@ describe("RF-66: one-shot [HELPERS] envelope section (knowledge from luarepl its
     expect(env).toContain("lua=" + baseEnv.lua + " rep=" + baseEnv.rep + " polyrepl=" + baseEnv.polyrepl);
   });
 
-  it("RF-66: helpers omitted -> exactly six sections, no HELPERS (backward compatible)", () => {
+  it("RF-66: helpers omitted -> exactly five sections, no HELPERS (backward compatible)", () => {
     const sections = buildEnvelopeSections({
       env: baseEnv,
       stateKeys: ["a"],
@@ -273,7 +277,7 @@ describe("RF-66: one-shot [HELPERS] envelope section (knowledge from luarepl its
       output: "value: 1\n",
       dump: baseDump,
     });
-    expect(sections.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]);
+    expect(sections.map((s) => s.label)).toEqual(["ENV", "STATE", "INPUT", "OUTPUT", "END"]);
   });
 
   it("RF-66: empty helpers string renders the section with a minimal notice, never a fence with no body", () => {
@@ -301,10 +305,10 @@ describe("RF-74: [CONTEXT] envelope section — rolling session context (sub-LLM
     dump: baseDump,
   };
 
-  it("RF-74: context present -> section order ENV, STATE, INPUT, OUTPUT, REFLECTION, CONTEXT, DUMP, END", () => {
+  it("RF-74: context present -> section order ENV, STATE, INPUT, OUTPUT, REFLECTION, CONTEXT, END", () => {
     const sections = buildEnvelopeSections({ ...base, context: "GENERAL-CTX-901: exploring the repo" });
     expect(sections.map((s) => s.label)).toEqual([
-      "ENV", "STATE", "INPUT", "OUTPUT", "REFLECTION", "CONTEXT", "DUMP", "END",
+      "ENV", "STATE", "INPUT", "OUTPUT", "REFLECTION", "CONTEXT", "END",
     ]);
   });
 
@@ -321,14 +325,19 @@ describe("RF-74: [CONTEXT] envelope section — rolling session context (sub-LLM
   it("RF-74: context omitted when undefined (backward compatible)", () => {
     const sections = buildEnvelopeSections(base);
     expect(sections.map((s) => s.label)).toEqual([
-      "ENV", "STATE", "INPUT", "OUTPUT", "REFLECTION", "DUMP", "END",
+      "ENV", "STATE", "INPUT", "OUTPUT", "REFLECTION", "END",
     ]);
   });
 
-  it("RF-74: collapsed preview surfaces the CONTEXT line count", () => {
+  it("RF-74: collapsed preview surfaces the CONTEXT narrative (not a line count)", () => {
+    // RF-UX-CTX: the collapsed frame is what the agent READS. It must carry the
+    // [CONTEXT] narrative, not a count of its lines - the compact output alone
+    // has to be enough to understand the turn.
     const env = buildEnvelope({ ...base, context: "line one\nline two" });
     const out = buildCollapsedPreview(env);
-    expect(out).toMatch(/CONTEXT:\s*2\s*ln/);
+    expect(out).toContain("line one");
+    expect(out).toContain("line two");
+    expect(out).not.toMatch(/CONTEXT:\s*\d+\s*ln/);
   });
 });
 
@@ -390,7 +399,7 @@ describe("RF-93: collapsed preview header names the active REPL tool", () => {
     expect(out).not.toContain("## [PYREPL]");
   });
 
-  it("RF-93: the rest of the summary (env, state, counts, DUMP, expand hint) is identical regardless of language", () => {
+  it("RF-93: the rest of the summary (env, state, counts, expand hint) is identical regardless of language", () => {
     const lua = buildCollapsedPreview(sample, "lua");
     const py = buildCollapsedPreview(sample, "python");
     // strip the first non-empty line (the only header that differs) and compare body
@@ -426,12 +435,12 @@ describe("buildEnvelope — REFLECTION closing notice (RF-77)", () => {
     expect(refl!.body.indexOf("[what]")).toBeLessThan(refl!.body.indexOf(REFLECTION_NOTICE));
   });
 
-  it("RF-77: notice is rendered exactly once, after [REFLECTION] header and before [DUMP]", () => {
+  it("RF-77: notice is rendered exactly once, after [REFLECTION] header and before [END]", () => {
     const env = buildEnvelope({ ...baseInput, reflection: "action: ok" });
     expect(env.split(REFLECTION_NOTICE).length - 1).toBe(1);
     const noticePos = env.indexOf(REFLECTION_NOTICE);
     expect(noticePos).toBeGreaterThan(env.indexOf("## [REFLECTION]"));
-    expect(noticePos).toBeLessThan(env.indexOf("## [DUMP]"));
+    expect(noticePos).toBeLessThan(env.indexOf("## [END]"));
   });
 
   it("RF-77: no REFLECTION section -> no notice anywhere in the envelope", () => {
@@ -485,9 +494,11 @@ describe("RF-330-b: envelope section labels are localized at render time", () =>
       dump: baseDump,
     });
     // Canonical English labels MUST still appear (no regression).
-    for (const label of ["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]) {
+    // RF-UX-NODUMP: [DUMP] is retired — it is deliberately absent.
+    for (const label of ["ENV", "STATE", "INPUT", "OUTPUT", "END"]) {
       expect(env, `missing canonical [${label}]`).toContain(`## [${label}]`);
     }
+    expect(env).not.toContain("## [DUMP]");
   });
 
   it("RF-330-b: pt-br render emits localized label headers (e.g. AMBIENTE)", () => {
@@ -526,7 +537,7 @@ describe("RF-330-b: envelope section labels are localized at render time", () =>
       // The canonical labels in `section.label` MUST stay English so the parser
       // keeps working. Only the rendered `## [HEADER]` line is localized.
       expect(sections.map((s) => s.label)).toEqual([
-        "ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END",
+        "ENV", "STATE", "INPUT", "OUTPUT", "END",
       ]);
     } finally {
       resetLiveLocaleForTests();
@@ -621,15 +632,30 @@ describe("RF-330-b: parser still recognizes localized labels (canonical reverse-
         context: "ctx",
       });
       const preview = buildCollapsedPreview(env, "python");
-      // Collapsed preview should still surface env + state summary + counts +
-      // expand hint, even though the source envelope is in pt-br.
-      expect(preview).toContain("lua=Lua 5.5");
-      expect(preview).toMatch(/AGENT_VERSION=\d+/);
+      // The source envelope is in pt-br, so the CONTEXT section renders as
+      // "## [CONTEXTO]". The preview shows the narrative ONLY if the parser
+      // resolved that localized header back to canonical CONTEXT - which is
+      // exactly what this test guards.
+      expect(preview).toContain("ctx");
       expect(preview).toContain("ctrl+o to expand");
+      // The metadata summary is the FALLBACK path (no narrative) - it must
+      // still surface env + state + counts for a context-less envelope.
+      const noCtx = buildEnvelope({
+        env: baseEnv,
+        stateKeys: ["a"],
+        agentVersion: 1,
+        input: "print('x')",
+        output: "x\n",
+        dump: baseDump,
+        reflection: "action: ok",
+      });
+      const fallback = buildCollapsedPreview(noCtx, "python");
+      expect(fallback).toContain("lua=Lua 5.5");
+      expect(fallback).toMatch(/AGENT_VERSION=\d+/);
       // INPUT/OUTPUT line counts should still be parsed (they come from the
       // section bodies, which are language-independent).
-      expect(preview).toMatch(/INPUT: \d+ ln/);
-      expect(preview).toMatch(/OUTPUT: \d+ ln/);
+      expect(fallback).toMatch(/INPUT: \d+ ln/);
+      expect(fallback).toMatch(/OUTPUT: \d+ ln/);
     } finally {
       resetLiveLocaleForTests();
     }

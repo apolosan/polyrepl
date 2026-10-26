@@ -6,11 +6,18 @@
 // call installClmExtension(pi) (gated on isClmEnabled()) so that the three
 // CLM tools and the /polyrepl clm command are registered with pi.
 
-import { afterEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import polyreplExtension from "../../../src/index.js";
+import { resetClmProviderCacheForTests } from "../../../src/clm/provider.js";
+import { assumePiClmAbsent, cleanupPiClmAbsent } from "../../helpers/clm-absent.js";
 
 afterEach(() => {
   delete process.env.POLYREPL_CLM;
+  delete process.env.POLYREPL_CLM_PROVIDER;
+  resetClmProviderCacheForTests();
 });
 
 // -----------------------------------------------------------------------------
@@ -43,6 +50,15 @@ function makeSpyPi() {
 }
 
 describe("RF-W-CLM: installClmExtension is wired into polyreplExtension", () => {
+  // RF-CLMP-01/D2: these cases assert the "polyrepl owns the CLM domain" path, so
+  // the machine is made to look like a pi WITHOUT pi-clm installed (the agent
+  // directory points at an empty temp dir) and the provider is pinned explicitly.
+  beforeEach(() => {
+    assumePiClmAbsent();
+    process.env.POLYREPL_CLM_PROVIDER = "polyrepl";
+    resetClmProviderCacheForTests();
+  });
+  afterEach(() => cleanupPiClmAbsent());
   it("RF-W-CLM-1: registers live_context_annotate tool when CLM is ON", () => {
     const spy = makeSpyPi();
     polyreplExtension(spy.pi);
@@ -98,5 +114,109 @@ describe("RF-W-CLM: installClmExtension is gated on isClmEnabled()", () => {
     polyreplExtension(spy.pi);
     const toolNames = spy.tools.map((t) => t.name);
     expect(toolNames).not.toContain("live_context");
+  });
+});
+
+// -----------------------------------------------------------------------------
+// RF-CLMP-I: the CLM domain has a single owner. When the external pi-clm
+// extension owns it, polyrepl registers NOTHING CLM-related (its live_context*
+// tools would collide with pi-clm's and the pi loader would exit 1).
+// -----------------------------------------------------------------------------
+describe("RF-CLMP-I: pi-clm owns the CLM domain", () => {
+  let cwd: string;
+  let originalCwd: string;
+
+  beforeEach(() => {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), "clm-provider-"));
+    originalCwd = process.cwd();
+    process.chdir(cwd);
+    assumePiClmAbsent();
+  });
+  afterEach(() => {
+    process.chdir(originalCwd);
+    fs.rmSync(cwd, { recursive: true, force: true });
+    cleanupPiClmAbsent();
+    delete process.env.POLYREPL_CLM_PROVIDER;
+    resetClmProviderCacheForTests();
+  });
+
+  function makeHandlerPi() {
+    const tools: Array<{ name: string }> = [];
+    const commands: string[] = [];
+    const handlers = new Map<string, (args: string | undefined, ctx: unknown) => Promise<void>>();
+    const hooks = new Map<string, Array<(p: unknown) => Promise<unknown> | unknown>>();
+    const pi: any = {
+      registerTool: (t: { name: string }) => { tools.push({ name: t.name }); },
+      registerCommand: (name: string, def: { handler: (args: string | undefined, ctx: unknown) => Promise<void> }) => {
+        commands.push(name);
+        handlers.set(name, def.handler);
+      },
+      on: (event: string, handler: (p: unknown) => Promise<unknown> | unknown) => {
+        const arr = hooks.get(event) ?? [];
+        arr.push(handler);
+        hooks.set(event, arr);
+      },
+      sessionManager: { getBranch: () => [] },
+      getActiveTools: () => tools.map((t) => t.name),
+      getAllTools: () => tools.map((t) => ({ name: t.name, sourceInfo: { source: "extension" } })),
+      setActiveTools: (_names: string[]) => undefined,
+    };
+    return { pi, tools, commands, hooks, handlers };
+  }
+
+  it("RF-CLMP-I.1: no live_context* tool is registered when pi-clm owns the domain", () => {
+    process.env.POLYREPL_CLM_PROVIDER = "pi-clm";
+    resetClmProviderCacheForTests();
+    const { pi, tools } = makeHandlerPi();
+    polyreplExtension(pi);
+    expect(tools.map((t) => t.name).filter((n) => n.startsWith("live_context"))).toEqual([]);
+  });
+
+  it("RF-CLMP-I.2: the CLM command is not registered when pi-clm owns the domain", () => {
+    process.env.POLYREPL_CLM_PROVIDER = "pi-clm";
+    resetClmProviderCacheForTests();
+    const { pi, commands } = makeHandlerPi();
+    polyreplExtension(pi);
+    expect(commands).not.toContain("clm");
+    expect(commands).toContain("polyrepl");
+  });
+
+  it("RF-CLMP-I.3: the CLM hooks are not installed when pi-clm owns the domain", () => {
+    process.env.POLYREPL_CLM_PROVIDER = "pi-clm";
+    resetClmProviderCacheForTests();
+    const { pi, hooks } = makeHandlerPi();
+    polyreplExtension(pi);
+    // "context", "session_before_compact" and "session_end" are CLM-exclusive.
+    expect(hooks.get("context")).toBeUndefined();
+    expect(hooks.get("session_before_compact")).toBeUndefined();
+    expect(hooks.get("session_end")).toBeUndefined();
+  });
+
+  it("RF-CLMP-I.4: /polyrepl clm stays registered and reports the delegation", async () => {
+    process.env.POLYREPL_CLM_PROVIDER = "pi-clm";
+    resetClmProviderCacheForTests();
+    const { pi, handlers } = makeHandlerPi();
+    polyreplExtension(pi);
+    const notifications: string[] = [];
+    const handler = handlers.get("polyrepl");
+    expect(handler, "the /polyrepl command must stay registered").toBeDefined();
+    await handler!("clm status", { ui: { notify: (m: string) => notifications.push(m) } });
+    expect(notifications.join("\n")).toMatch(/pi-clm/);
+    expect(notifications.join("\n")).toMatch(/delegat/i);
+  });
+
+  it("RF-CLMP-I.5: with polyrepl owning the domain the CLM tools, command and hooks ARE registered", () => {
+    process.env.POLYREPL_CLM_PROVIDER = "polyrepl";
+    resetClmProviderCacheForTests();
+    const { pi, tools, commands, hooks } = makeHandlerPi();
+    polyreplExtension(pi);
+    const names = tools.map((t) => t.name);
+    expect(names).toContain("live_context");
+    expect(names).toContain("live_context_annotate");
+    expect(names).toContain("live_context_recall");
+    expect(commands).toContain("clm");
+    expect(hooks.get("context")).toBeDefined();
+    expect(hooks.get("session_before_compact")).toBeDefined();
+    expect(hooks.get("session_end")).toBeDefined();
   });
 });

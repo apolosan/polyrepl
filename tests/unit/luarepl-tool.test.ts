@@ -48,11 +48,8 @@ const envelope = [
   "hello, world",
   "\x60\x60\x60",
   "",
-  "## [DUMP]",
-  "\x60\x60\x60text",
-  "path=/tmp/snap.lua bytes=512 keys=3",
-  "\x60\x60\x60",
-  "",
+  // RF-UX-NODUMP: the [DUMP] block was retired — the fixture mirrors the
+  // envelope buildEnvelope actually produces today.
   "## [END]",
 ].join("\n");
 
@@ -74,7 +71,7 @@ describe("luarepl tool — TUI rendering (RNF-19)", () => {
     expect(component).toBeInstanceOf(Markdown);
   });
 
-  it("RNF-19: renderResult surfaces all six envelope section headings", () => {
+  it("RNF-19: renderResult surfaces all five envelope section headings", () => {
     const component = luareplTool.renderResult(
       {
         content: [{ type: "text", text: envelope }],
@@ -84,9 +81,11 @@ describe("luarepl tool — TUI rendering (RNF-19)", () => {
       theme,
     );
     const flat = stripAnsi(component.render(120).join("\n"));
-    for (const label of ["ENV", "STATE", "INPUT", "OUTPUT", "DUMP", "END"]) {
+    // RF-UX-NODUMP: [DUMP] is retired — the rest of the canonical labels must stay.
+    for (const label of ["ENV", "STATE", "INPUT", "OUTPUT", "END"]) {
       expect(flat).toContain(label);
     }
+    expect(flat).not.toContain("[DUMP]");
   });
 
   it("RNF-19: renderResult preserves the Lua source after highlighting (ANSI-stripped)", () => {
@@ -197,7 +196,6 @@ describe("RF-45: renderResult honors ToolRenderResultOptions.expanded", () => {
       "## [STATE]", "\x60\x60\x60text", "k: 1", "\x60\x60\x60",
       "## [INPUT]", "\x60\x60\x60lua", "print(1)", "\x60\x60\x60",
       "## [OUTPUT]", "\x60\x60\x60text", "1", "\x60\x60\x60",
-      "## [DUMP]", "\x60\x60\x60text", "ok", "\x60\x60\x60",
       "## [END]",
     ].join("\n");
     const comp = luareplTool.renderResult(

@@ -205,8 +205,11 @@ describe("RF-CONF-06 — identical label sequence for the six ENV shapes", () =>
       expect(labels).toEqual([...ENVELOPE_CANONICAL_LABELS]);
     });
   }
-  it("a JS-shaped payload with dump renders [DUMP] (the removed RF-POLY-02-JS hole)", () => {
+  it("a JS-shaped payload with dump renders NO [DUMP] (RF-UX-NODUMP)", () => {
+    // The [DUMP] section is retired on every backend, JS included — the dump
+    // payload is accepted by buildEnvelope but never rendered.
     const env = buildEnvelope({ ...full, env: envs[2]![1] } as never);
-    expect(env).toContain("## [DUMP]");
+    expect(env).not.toContain("## [DUMP]");
+    expect(env).toContain("## [END]");
   });
 });

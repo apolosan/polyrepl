@@ -74,6 +74,21 @@ export type ContextLlmQuery = (prompt: string) => Promise<string>;
 
 const NOTICE_NO_LLM = "(context unavailable — sub-LLM not active this turn)";
 
+/**
+ * RF-UX-CTX: is this [CONTEXT] body a DEGRADATION NOTICE rather than a
+ * narrative? The learner pipeline falls back to the notice when the sub-LLM
+ * could not produce a context (RF-76). A notice must NOT be promoted to the
+ * collapsed preview's main content — it carries no information about the
+ * action, so the frame keeps its metadata summary instead.
+ *
+ * Every notice shape starts with "(context " (unavailable / merge failed);
+ * a real narrative is prose and never wrapped in parentheses.
+ */
+export function isContextDegradationNotice(body: string): boolean {
+  const text = body.trim();
+  return text.startsWith("(context ") && text.endsWith(")");
+}
+
 function cap(text: string, max: number): string {
   return text.length <= max
     ? text

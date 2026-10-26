@@ -44,6 +44,21 @@ export interface MinimalExtensionAPI {
  * from src/index.ts after the existing polyrepl extension to layer CLM on top.
  */
 export function installClmExtension(pi: MinimalExtensionAPI): void {
+  registerClmSurface(pi);
+  installClmEarlyHooks(pi);
+}
+
+/**
+ * RF-CLMP-D1: the CLM SURFACE (the 3 tools + the `clm` command + the hooks that
+ * intercept the session).
+ *
+ * It is registered at `session_start` — NOT at extension load — so the pi loader
+ * can never see a tool-name collision: the CLM ownership is decided against the
+ * LIVE registry, where the other extension's tools are already registered. The
+ * decision is therefore dynamic and identity-agnostic: a fork of pi-clm under any
+ * name is recognized by the tool names it registers.
+ */
+export function registerClmSurface(pi: MinimalExtensionAPI): void {
   // 1. Register the 3 tools (IT-1).
   pi.registerTool(liveContextTool);
   pi.registerTool(liveContextAnnotateTool);
@@ -98,26 +113,6 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
     };
   });
 
-  // 6. session_start hook: recover state, load settings.
-  pi.on("session_start", async (event: { sessionId?: string; snapshot?: ContextDocumentSnapshot }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
-    const sid = clmSessionId(ctx, event?.sessionId);
-    const settings = loadSettings();
-    const report = recoverSessionState(sid);
-    if (report.status === "ok" && report.state) {
-      const loaded = loadSessionState(sid);
-      // Integrity check: if the rehydrated snapshot has block header mismatches,
-      // record an observation.
-      if (event?.snapshot?.blocks) {
-        const mismatches = detectBlockMismatches(event.snapshot.blocks);
-        if (mismatches.length > 0) {
-          recordObservation(sid, `integrity: ${mismatches.length} block mismatch(es)`);
-        }
-      }
-      return { continuity: getContinuityMetric(sid), state: loaded, settings };
-    }
-    return { continuity: { status: report.status, revision: 0, lastSaved: 0 }, settings };
-  });
-
   // 7. session_end hook: persist state.
   pi.on("session_end", async (event: { sessionId?: string; state?: any }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
     const sid = clmSessionId(ctx, event?.sessionId);
@@ -155,6 +150,36 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
 
   // 9. Pre-register a no-op agent_start hook so dispatchHook doesn't warn.
   registerHook("agent_start", () => undefined);
+}
+
+/**
+ * RF-CLMP-D1: the EARLY hook — the `session_start` continuity/recovery handler.
+ *
+ * It is registered at extension LOAD time (it registers no tool and no command, so
+ * it can never collide) and it must fire for the very first session, which a
+ * session_start-time registration could not do.
+ */
+export function installClmEarlyHooks(pi: MinimalExtensionAPI): void {
+  // 6. session_start hook: recover state, load settings.
+  pi.on("session_start", async (event: { sessionId?: string; snapshot?: ContextDocumentSnapshot }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+    const sid = clmSessionId(ctx, event?.sessionId);
+    const settings = loadSettings();
+    const report = recoverSessionState(sid);
+    if (report.status === "ok" && report.state) {
+      const loaded = loadSessionState(sid);
+      // Integrity check: if the rehydrated snapshot has block header mismatches,
+      // record an observation.
+      if (event?.snapshot?.blocks) {
+        const mismatches = detectBlockMismatches(event.snapshot.blocks);
+        if (mismatches.length > 0) {
+          recordObservation(sid, `integrity: ${mismatches.length} block mismatch(es)`);
+        }
+      }
+      return { continuity: getContinuityMetric(sid), state: loaded, settings };
+    }
+    return { continuity: { status: report.status, revision: 0, lastSaved: 0 }, settings };
+  });
+
 }
 
 /**

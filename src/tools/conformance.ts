@@ -85,7 +85,7 @@ export function backendGuidelines(language: ConformanceLanguage): string[] {
     `Native MCP is available in-script: ${s.mcp}; discovery is free, but exactly ONE tools/call per polyrepl invocation (RF-NMCP-020).`,
     "Inspect before dumping: type / length / sliced previews; [OUTPUT] is the only thing that enters the model context.",
     "timeout_ms: 100..1800000 (per-backend default); raise it for a long script instead of retrying a timed-out turn — the work already ran.",
-    "Every turn renders the same sections (ENV, MCP, HELPERS, SITUATION, LEARNING, STATE, INPUT, RECOMMENDED_ACTIONS, OUTPUT, REFLECTION, CONTEXT, DUMP, END); [DUMP] reports the AGENT_STATE snapshot.",
+    "Every turn renders the same sections (ENV, MCP, HELPERS, SITUATION, LEARNING, STATE, INPUT, RECOMMENDED_ACTIONS, OUTPUT, REFLECTION, CONTEXT, END) — the AGENT_STATE snapshot is journaled, not rendered (RF-UX-NODUMP).",
   ];
 }
 

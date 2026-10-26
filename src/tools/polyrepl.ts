@@ -58,6 +58,13 @@ import { shellreplTool } from "./shellrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
+// RF-1100/RF-1103: onlyTool mode — the model's action may be a TOOL CALL instead of a
+// script. The flag is read fresh on every invocation (the state file is the single
+// source of truth, RF-631 discipline); the payload grammar and the seam live in
+// `src/repl/turn-payload.ts`.
+import { recallOnlyTool } from "../repl/only-tool-flag.js";
+import { buildDoctorReport, classifyOnlyToolDispatch } from "../repl/only-tool-dispatch.js";
+import { parseToolCall, renderToolCall, type ToolTurn } from "../repl/turn-payload.js";
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
 import { t } from "../i18n/index.js";
 // RF-188: static ESM imports — `require()` is undefined in ESM strict mode
@@ -447,7 +454,12 @@ export const polyreplTool = {
   // RF-325: locale-reactive getter — pi re-reads the tool definition whenever it
   // builds the system prompt, so a locale switch takes effect on the next turn.
   get description(): string {
-    return t("tool.description");
+    // RF-1112/RF-1113: the description is the MODE-AWARE contract the model reads.
+    // TOOL-CALL MODE is the default, so the tool-call contract is the primary one;
+    // the legacy REPL contract is shown only after `/polyrepl onlyTool off`. The
+    // session root (not the process cwd) decides the mode — a session opened in
+    // another directory must read its own state.
+    return recallOnlyTool() ? t("tool.description.onlyTool") : t("tool.description");
   },
   // RF-325: locale-reactive getter — returns the localized guidelines array on
   // every access. Keys tool.guideline.1..N must exist in every catalog.
@@ -482,7 +494,23 @@ export const polyreplTool = {
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
-    ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } },
+    ctx?: {
+      cwd?: string;
+      sessionManager?: { getSessionId?: () => unknown };
+      /** Tools the host lets a tool call (RF-1104: the only discovery source). */
+      tools?: ReadonlyArray<{ name: string }>;
+      /** The host's full registry when it exposes one (RF-ANY-06: family hints). */
+      getAllTools?: () => ReadonlyArray<{ name: string; sourceInfo?: { source?: string } }>;
+      /** Run another tool through the host pipeline (RF-1103). */
+      executeTool?: (
+        name: string,
+        args: unknown,
+        options?: { signal?: AbortSignal },
+      ) => Promise<{
+        result?: { content?: ReadonlyArray<{ type?: string; text?: string }> };
+        isError?: boolean;
+      }>;
+    },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     const projectRoot = ctx?.cwd ?? process.cwd();
     const hinted = recallLanguage(projectRoot);
@@ -523,36 +551,143 @@ export const polyreplTool = {
       // No code change to envelope semantics here.
     }
 
+    // RF-1103/RF-1104: onlyTool mode — the action is a TOOL CALL, not a script.
+    // The mode is read fresh; the REPL path below is untouched.
+    const onlyTool = recallOnlyTool(projectRoot);
+    const delegateParams: {
+      code: string;
+      timeout_ms?: number;
+      __toolTurn?: ToolTurn;
+    } = { code: params.code, timeout_ms: params.timeout_ms };
+
+    let toolTurn: ToolTurn | undefined;
+    let toolCallSpec: ReturnType<typeof parseToolCall> | undefined = undefined;
+    if (onlyTool && params.code.trim() === "@doctor") {
+      // RF-ANY-19: session health report — a SUCCESS tool turn that executes no
+      // target tool (reachability only; doctor never runs a third-party tool).
+      const allTools = typeof ctx?.getAllTools === "function" ? ctx.getAllTools() : undefined;
+      delegateParams.__toolTurn = {
+        tool: "@doctor",
+        argsJson: "{}",
+        inputText: "@doctor",
+        outputText: buildDoctorReport({
+          executeToolAvailable: typeof ctx?.executeTool === "function",
+          callable: (ctx?.tools ?? []).map((t) => t.name),
+          allTools,
+        }),
+        isError: false,
+        durationMs: 0,
+      };
+      delegateParams.code = "";
+    } else if (onlyTool) {
+      toolCallSpec = parseToolCall(params.code);
+      if (!toolCallSpec) {
+        // A script in TOOL-CALL MODE is reported as a FAILED TURN (an error envelope),
+        // not as a thrown error — the same surface a failed script has always had. The
+        // routing still happens; NOTHING is executed.
+        delegateParams.__toolTurn = {
+          tool: "(rejected)",
+          argsJson: "{}",
+          inputText: params.code,
+          outputText:
+            "TOOL-CALL MODE (the default): `code` must be a tool call — first line " +
+            '`@tool <name> {"arg":value}` (or a JSON object {"tool":"<name>","args":{...}}). ' +
+            "A script is not accepted in this mode; `/polyrepl onlyTool off` restores the REPL script mode.",
+          isError: true,
+          durationMs: 0,
+        };
+        delegateParams.code = "";
+      } else {
+        // RF-ONLYTOOL-ANY-06/07/09/11/12 (docs/ONLY_TOOL_MODE_BUILTIN.md §6 P3):
+        // pre-flight classification instead of throws. A failure becomes an
+        // in-envelope FAILED TURN (bounded, actionable) and `toolCallSpec` is
+        // cleared so neither the MCP budget opens nor the pipeline executes.
+        const failure = classifyOnlyToolDispatch({
+          tool: toolCallSpec.tool,
+          callable: (ctx?.tools ?? []).map((t) => t.name),
+          allTools: typeof ctx?.getAllTools === "function" ? ctx.getAllTools() : undefined,
+          executeToolAvailable: typeof ctx?.executeTool === "function",
+        });
+        if (failure !== undefined) {
+          delegateParams.__toolTurn = {
+            tool: toolCallSpec.tool,
+            argsJson: JSON.stringify(toolCallSpec.args ?? {}),
+            inputText: renderToolCall(toolCallSpec.tool, toolCallSpec.args ?? {}),
+            outputText: failure,
+            isError: true,
+            durationMs: 0,
+          };
+          delegateParams.code = "";
+          toolCallSpec = undefined;
+        }
+      }
+    }
+
     // Forward to the underlying tool; AbortSignal passes through.
     // RF-NMCP-020: one polyrepl invocation = one MCP tool execution. The
     // budget opens INSIDE the serialized section (never while queued) and is
     // closed in a finally block, so a failed/timed-out turn cannot leak it.
-    const delegateResult = (await serializeSession(
-      projectRoot,
-      async () => {
-        const turn = beginMcpTurn({ projectRoot });
-        try {
-          return await (delegate.execute as any)(
-            _toolCallId,
-            { code: params.code, timeout_ms: params.timeout_ms } as { code: string; timeout_ms?: number },
-            signal,
-            _onUpdate,
-            ctx as any,
-          );
-        } finally {
-          endMcpTurn(turn);
-        }
-      },
-      { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
-    )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
-    // Thread the chosen language into result.details so renderResult can
-    // render the correct collapsed preview header WITHOUT any detection:
-    // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
-    // that already decided the routing.
-    return {
-      content: delegateResult.content,
-      details: { ...delegateResult.details, polyreplLanguage: language },
-    };
+    //
+    // RF-1103/RNF-1108: in onlyTool mode the nested call runs BEFORE the
+    // session queue is taken — inside the MCP turn budget (the broker consumes
+    // exactly one `tools/call` per invocation) but OUTSIDE `serializeSession`.
+    // Holding the queue while a nested call runs would deadlock a nested
+    // polyrepl call: the queue waits on the previous tail with NO wait timeout.
+    const toolBudget = onlyTool && toolCallSpec ? beginMcpTurn({ projectRoot }) : null;
+    try {
+      if (onlyTool && toolCallSpec) {
+        const spec = toolCallSpec;
+        const startedAt = Date.now();
+        const outcome = await ctx!.executeTool!(spec.tool, spec.args, { signal });
+        const blocks = outcome?.result?.content ?? [];
+        const outputText = blocks
+          .filter((c) => c.type === "text")
+          .map((c) => c.text ?? "")
+          .join("\n");
+        toolTurn = {
+          tool: spec.tool,
+          argsJson: JSON.stringify(spec.args),
+          inputText: renderToolCall(spec.tool, spec.args),
+          outputText,
+          isError: outcome?.isError === true,
+          durationMs: Date.now() - startedAt,
+        };
+        delegateParams.__toolTurn = toolTurn;
+        delegateParams.code = "";
+      }
+      const delegateResult = (await serializeSession(
+        projectRoot,
+        async () => {
+          const turn = beginMcpTurn({ projectRoot });
+          try {
+            return await (delegate.execute as any)(
+              _toolCallId,
+              delegateParams,
+              signal,
+              _onUpdate,
+              ctx as any,
+            );
+          } finally {
+            endMcpTurn(turn);
+          }
+        },
+        { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
+      )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+      // Thread the chosen language into result.details so renderResult can
+      // render the correct collapsed preview header WITHOUT any detection:
+      // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
+      // that already decided the routing.
+      return {
+        content: delegateResult.content,
+        details: {
+          ...delegateResult.details,
+          polyreplLanguage: language,
+          ...(toolTurn ? { polyreplMode: "tool", toolName: toolTurn.tool } : {}),
+        },
+      };
+    } finally {
+      if (toolBudget) endMcpTurn(toolBudget);
+    }
   },
 
   renderCall(_args: { code?: string; language?: PolyreplLanguage }, _theme: Theme): Component {

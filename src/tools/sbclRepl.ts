@@ -3,7 +3,7 @@
 // which keeps a long-lived `sbcl --script` process open across tool calls.
 //
 // RF-LP-91: emits the standard envelope (`## [LISPREPL]` + [ENV]/[HELPERS]/
-// [STATE]/[INPUT]/[OUTPUT]/[DUMP]/[END]) so the polyrepl renderer, the
+// [STATE]/[INPUT]/[OUTPUT]/[END] — [DUMP] retired by RF-UX-NODUMP) so the polyrepl renderer, the
 // collapsed preview header, and the agent's view of the turn are all
 // consistent with the other backends (Lua/Python/JS). Prior to this fix the
 // tool returned raw text and the collapsed preview rendered as `[LUAREPL]`,
@@ -31,6 +31,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
@@ -143,12 +145,22 @@ export const sbclReplTool = {
     // RF-CONF-12: publish the MCP socket contract before the session spawns (env inheritance).
     ensureMcpBroker(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 30000, 100), 1_800_000);
+    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    const payload = readTurnPayload(params);
+    const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
+
     const { getSbclSession } = await import("../repl/sbcl-session.js");
     const session = getSbclSession(projectRoot);
     const startedAt = Date.now();
     let r: import("../repl/sbcl-session.js").SbclExecuteResult;
     try {
-      r = await session.execute(params.code, timeoutMs, signal);
+      r = payload.kind === "tool"
+        ? {
+            ok: !payload.tool.isError,
+            value: payload.tool.outputText,
+            error: payload.tool.isError ? payload.tool.outputText : undefined,
+          }
+        : await session.execute(payload.code, timeoutMs, signal);
     } catch (e) {
       // Even on infrastructure failures, render an envelope so the renderer
       // shows the correct ## [LISPREPL] header (instead of falling back to
@@ -166,7 +178,7 @@ export const sbclReplTool = {
         env: { lang: "lisp", node: process.version.replace(/^v/, ""), rep: "sbcl", polyrepl: getPolyreplVersion() },
         stateKeys: [],
         agentVersion: currentAgentVersion(projectRoot),
-        input: params.code,
+        input: turnInput,
         output: `SBCL session error: ${e instanceof Error ? e.message : String(e)}. Is sbcl on PATH?`,
         dump: { ok: false as const, reason: "session error" },
       });
@@ -183,7 +195,8 @@ export const sbclReplTool = {
     const stateKeys = readAgentStateKeys(snapshotPath);
     const prevStateKeys = lastStateKeys.get(projectRoot);
     const dumpMeta = readSnapshotMeta(snapshotPath);
-    // RF-CONF-01: [DUMP] is rendered on every turn, success or failure.
+    // RF-UX-NODUMP: the dump payload is still computed and PASSED every turn
+    // (accepted input across the six backends); buildEnvelope renders no [DUMP].
     if (r.ok) bumpAgentVersion(projectRoot);
     const dumpSection = r.ok
       ? (dumpMeta && dumpMeta.bytes > 0
@@ -196,7 +209,8 @@ export const sbclReplTool = {
     const pipeline = await runLearnerPipeline({
       projectRoot,
       language: "lisp",
-      code: params.code,
+      code: turnInput,
+      actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: r.ok,
       ...(r.ok ? {} : { error: r.error ?? "unknown" }),
       durationMs,
@@ -221,11 +235,12 @@ export const sbclReplTool = {
       env: { lang: "lisp", node: process.version.replace(/^v/, ""), rep: "sbcl", polyrepl: getPolyreplVersion() },
       stateKeys,
       agentVersion: currentAgentVersion(projectRoot),
-      input: params.code,
+      input: turnInput,
       output: pipeline.turnOutput,
       // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
       // per session (shared gate re-armed on session_start / session_compact).
-      helpers: consumeHelpersSection() ? readHelpersCatalog() : undefined,
+      // RF-1114: a tool-mode turn must not consume the one-shot [HELPERS] gate.
+      helpers: payload.kind === "tool" ? undefined : consumeHelpersSection() ? readHelpersCatalog() : undefined,
       learning: pipeline.learningSections.learning,
       situation: pipeline.learningSections.situation,
       recommendedActions: pipeline.learningSections.recommendedActions,
@@ -237,7 +252,7 @@ export const sbclReplTool = {
     await recordLearnerTurn({
       projectRoot,
       language: "lisp",
-      code: params.code,
+      code: turnInput,
       ok: r.ok,
       ...(r.ok ? {} : { error: r.error ?? "unknown" }),
       durationMs,
