@@ -80,6 +80,13 @@ export interface ToggleResult {
   level?: "info" | "warning";
 }
 
+/**
+ * TOOLSURF-F06: subdomains the router handles but the menu intentionally does
+ * NOT advertise. `caps` / `learn` are RF-510 read-only diagnostics (no state
+ * write); they stay discoverable through this export instead of the menu.
+ */
+export const HIDDEN_POLYREPL_SUBDOMAINS: ReadonlyArray<string> = ["caps", "learn"];
+
 export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
 import { handleTypesafeaiSubcommand, isTypesafeaiEnabled } from "./typesafeai-toggle.js";
@@ -162,8 +169,15 @@ export function applyToolActivationGuard(
      * from the product default.
      */
     ignoreBuiltinOptIn?: boolean;
+    /**
+     * jev D19(A): the slash-command path passes `false` so an explicit
+     * `/polyrepl off` sticks (RF-911a) — the handler never re-adds polyrepl.
+     * Per-turn hooks leave the default `true` so the L3 lockout invariant
+     * (re-add + notice when the set would be empty) still holds there.
+     */
+    allowLockoutReadd?: boolean;
   },
-): void {
+): string | undefined {
   const root = projectRoot ?? process.cwd();
   const toolActive = recallToolActive(root);
   const builtinPref = recallBuiltinUserPref(root);
@@ -214,8 +228,7 @@ export function applyToolActivationGuard(
   }
 
   // polyrepl is OFF — L3 lockout prevention: builtins + extensions are ON
-  // unless the user explicitly turned that family off (honoring the choice,
-  // even if it means a zero-tools state — the user asked for it).
+  // unless the user explicitly turned that family off (honoring the choice).
   if (builtinPref === false) {
     deactivateBuiltins(api);
   } else {
@@ -226,6 +239,19 @@ export function applyToolActivationGuard(
   } else {
     activateExtensions(api);
   }
+  // TOOLSURF-F01: the all-families-off case. When the user turned polyrepl
+  // off AND explicitly turned both families off, the set above ends up EMPTY
+  // and the agent loses its only action surface. Re-add polyrepl so the set
+  // is never empty — WITHOUT persisting intent (no rememberToolActive call),
+  // so `/polyrepl on` is still required to mark the tool active again. The
+  // returned string is the localized user-visible notice (tool.lockoutReadded);
+  // before_agent_start surfaces it via ui.notify; the slash-command path
+  // passes allowLockoutReadd:false (jev D19(A)) so an explicit off sticks.
+  if (opts?.allowLockoutReadd !== false && api.getActiveTools().length === 0) {
+    api.setActiveTools(["polyrepl"]);
+    return t("tool.lockoutReadded", undefined, recallLocale(root));
+  }
+  return undefined;
 }
 
 // RF-189 + RF-TOGGLE-IMMEDIATE: hard gate for the tool_call hook. Returns a
@@ -394,9 +420,6 @@ export function buildMenu(api: BuiltinToggleApi): string {
       { label: t("menu.status.typesafeai"), value: yn(typesafeaiOn) },
     ],
     [
-      { label: t("menu.status.clm"), value: clmMode },
-    ],
-    [
       // Mixed format matches polyrepl-menu-js.test.ts regex expectations:
       //   - Builtins row: "3 active/total" (prose, from `menu.status.activeOfTotal`)
       //   - Extensions row: "2/2" (inline slash, compact)
@@ -446,6 +469,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
     { token: t("menu.cmd.binaries"), detail: t("menu.cmd.binaries.detail") },
     { token: t("menu.cmd.toolOnOff"), detail: t("menu.cmd.toolOnOff.detail") },
+    { token: t("menu.cmd.panel"), detail: t("menu.cmd.panel.detail") },
   ];
 
   // RNF-818: each command line begins with `[ ] ` (uniform TODO style, decorative).
@@ -584,6 +608,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         const statusKey = "polyrepl-binaries";
         try {
           const out = await handleBinariesSubcommand(parts.slice(1), {
+            projectRoot: (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd(),
             onProgress: (event) => {
               const pct = event.fraction !== undefined ? ` ${(event.fraction * 100).toFixed(0)}%` : "";
               uiCtx?.ui?.setStatus?.(statusKey, `${event.tool}: ${event.phase}${pct} — ${event.message}`);
@@ -753,7 +778,10 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           // explicit builtin/extension preferences on `on`) is visible before
           // the next agent turn starts.
           if (r.changed) {
-            applyToolActivationGuard(api, toolRoot);
+            // jev D19(A): an explicit /polyrepl off must stick (RF-911a) —
+            // never re-add polyrepl here. The L3 re-add + notice live in
+            // before_agent_start (src/index.ts), which keeps the default.
+            applyToolActivationGuard(api, toolRoot, { allowLockoutReadd: false });
           }
           notify(r.message, r.changed ? "info" : "info");
         } catch (e) {

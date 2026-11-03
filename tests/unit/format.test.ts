@@ -1,6 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { annotateTruncation, buildToolText } from "../../src/tools/format.js";
 import { rememberLocale, resetLiveLocaleForTests } from "../../src/i18n/index.js";
+
+// F-REPLCORE-05 (test-isolation leak, infrastructure-only fix): the RF-DUMP-ERROR-LOCALE
+// battery below calls `rememberLocale(locale)` WITHOUT a root on purpose — `t()` resolves
+// the live locale through `recallLocale()` on `process.cwd()`, so a tmp root would not be
+// observed and the assertions would stop exercising the locale switch. The price was that
+// every run rewrote the repository's PERSISTED locale in `.agent/polyrepl-state.json`.
+// Contained here instead: the file is snapshotted before the battery and restored after it.
+// NOT ONE ASSERTION CHANGES (exception id c: infrastructure-only, no behavioral change).
+const PERSISTED_STATE = path.join(process.cwd(), ".agent", "polyrepl-state.json");
+let persistedSnapshot: string | null = null;
+
+beforeAll(() => {
+  try {
+    persistedSnapshot = fs.readFileSync(PERSISTED_STATE, "utf8");
+  } catch {
+    persistedSnapshot = null; // the file did not exist: the battery must not leave one behind
+  }
+});
+
+afterAll(() => {
+  try {
+    if (persistedSnapshot === null) fs.rmSync(PERSISTED_STATE, { force: true });
+    else fs.writeFileSync(PERSISTED_STATE, persistedSnapshot);
+  } catch {
+    /* an isolation helper must never fail the battery */
+  }
+});
 
 // RF-04: print-gating — truncamento 50KB/2000 linhas com anotação de contagens
 // e caminho do arquivo completo.

@@ -104,15 +104,34 @@ export function renderToolCall(tool: string, args: unknown): string {
   return `${tool}(${JSON.stringify(obj)})`;
 }
 
+export interface ToolTurnResultOptions {
+  /**
+   * RF-ANY-18b: render the failure text ONCE. The shell backend already does this
+   * (it feeds the tool text as `output` and keeps `error` empty); the other five
+   * backends went through this helper with `error === outputText`, so
+   * `buildToolText` emitted `TEXT\n[DUMP][ERROR] TEXT` — the same text twice, plus
+   * a misleading trailer. Opted in at the envelope build sites only, so the
+   * default shape (both channels carrying the text) stays the pinned helper
+   * contract of RF-1102e.
+   */
+  singleRender?: boolean;
+}
+
 /**
  * Adapt an executed tool call to the session's `TurnResult` union, so every consumer
  * downstream (truncation, journal, reflection, envelope) keeps working unchanged.
  */
-export function toolTurnResult(turn: ToolTurn): TurnResult {
+export function toolTurnResult(turn: ToolTurn, opts: ToolTurnResultOptions = {}): TurnResult {
   if (turn.isError) {
+    const failureText = turn.outputText !== "" ? turn.outputText : `tool ${turn.tool} failed`;
+    if (opts.singleRender === true) {
+      // The text IS the output: an empty error channel is what stops buildToolText
+      // from appending it a second time behind [DUMP][ERROR].
+      return { ok: false, output: failureText, error: "" };
+    }
     return {
       ok: false,
-      error: turn.outputText !== "" ? turn.outputText : `tool ${turn.tool} failed`,
+      error: failureText,
       output: turn.outputText,
     };
   }

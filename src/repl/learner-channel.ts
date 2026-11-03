@@ -40,6 +40,12 @@ export interface LearnerWorkerOptions {
   runtimeDir: string;
   cwd: string;
   env?: NodeJS.ProcessEnv;
+  /**
+   * Lane tag: workers are partitioned by lane so the background recommend
+   * lane can never block (or be blocked by) the record-turn lane. Requests
+   * without a lane share the default lane (the record-turn path).
+   */
+  lane?: string;
 }
 
 /** The pipe to the child. Policy-free on purpose. */
@@ -208,7 +214,8 @@ export function spawnLearnerWorker(options: LearnerWorkerOptions): LearnerWorker
 /**
  * Create a channel. Policy: lazy spawn, strictly one request in flight (correlated line for line),
  * timeout poisons the worker, abort releases the slot without killing it, protocol noise fails that
- * request only.
+ * request only. Stale lines from a superseded worker are dropped. Workers are partitioned by
+ * `lane` so the background recommend lane can never block the record-turn lane.
  */
 export function createLearnerChannel(opts: LearnerChannelOptions = {}): LearnerTurnChannel {
   const options = resolveOptions(opts);
@@ -248,8 +255,14 @@ export function createLearnerChannel(opts: LearnerChannelOptions = {}): LearnerT
     if (worker && !worker.dead) return worker;
     const spawned = options.spawnWorker(options);
     worker = spawned;
-    spawned.onLine((line) => settle(decodeLearnerResponse(line), "release"));
+    spawned.onLine((line) => {
+      // Drop lines from a superseded worker: after poison + respawn, a buffered
+      // line from the dead child must never resolve the next request.
+      if (worker !== spawned) return;
+      settle(decodeLearnerResponse(line), "release");
+    });
     spawned.onExit((reason) => {
+      if (worker !== spawned) return;
       const detail = reason.startsWith("worker exited") ? reason : `worker exited: ${reason}`;
       settle({ ok: false, reason: detail }, "poison");
       worker = null;
@@ -269,6 +282,9 @@ export function createLearnerChannel(opts: LearnerChannelOptions = {}): LearnerT
         Math.max(1, timeoutMs ?? options.defaultTimeoutMs),
       );
       timer.unref?.();
+      // D50: an aborted request releases the slot (the scheduler that owns a
+      // dedicated channel disposes it on abort-settle, so abandoned work is
+      // still stopped — without changing the shared channel's contract.
       const onAbort = (): void => settle({ ok: false, reason: "aborted" }, "release");
       signal?.addEventListener("abort", onAbort, { once: true });
       const cleanup = (): void => signal?.removeEventListener("abort", onAbort);
@@ -295,6 +311,14 @@ export function createLearnerChannel(opts: LearnerChannelOptions = {}): LearnerT
       });
     },
     dispose() {
+      // Always kill the worker, even with nothing pending: otherwise an
+      // abandoned job keeps running after its caller stopped waiting.
+      try {
+        if (worker) worker.dispose();
+      } catch {
+        /* already gone */
+      }
+      worker = null;
       settle({ ok: false, reason: "disposed" }, "poison");
     },
   };
@@ -304,7 +328,7 @@ export function createLearnerChannel(opts: LearnerChannelOptions = {}): LearnerT
 const channels = new Map<string, LearnerTurnChannel>();
 
 function channelKey(options: LearnerWorkerOptions): string {
-  return [options.command, (options.argvPrefix ?? []).join(" "), options.runtimeDir, options.cwd].join("\u0000");
+  return [options.command, (options.argvPrefix ?? []).join(" "), options.runtimeDir, options.cwd, options.lane ?? ""].join("\u0000");
 }
 
 /** Resolve (or create) the session-wide channel for this interpreter/project pair. */

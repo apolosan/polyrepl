@@ -122,17 +122,22 @@ function interpolate(template: string, vars?: Record<string, string | number>): 
  *   1. explicit `locale` arg (one-shot override, no persistence — RF-184 style)
  *   2. active locale (recallLocale with default root)
  *   3. en-us (the baseline)
- *   4. visible `[key]` marker (never throws, never returns empty — debuggable)
+ *   4. literal `vars` string when passed (jev D20: mirrors the test double)
+ *   5. visible `[key]` marker (never throws, never returns empty — debuggable)
  */
 export function t(
   key: string,
-  vars?: Record<string, string | number>,
+  vars?: Record<string, string | number> | string,
   locale?: LocaleId,
 ): string {
+  // jev D20: a plain-string second arg is a literal fallback, returned when
+  // the key exists in neither catalog. Record vars keep interpolation.
+  const fallback = typeof vars === "string" ? vars : undefined;
+  const params = typeof vars === "string" ? undefined : vars;
   const active = locale ?? recallLocale();
   const fromActive = CATALOGS[active]?.[key];
-  if (typeof fromActive === "string") return interpolate(fromActive, vars);
+  if (typeof fromActive === "string") return interpolate(fromActive, params);
   const fromEn = CATALOGS["en-us"][key];
-  if (typeof fromEn === "string") return interpolate(fromEn, vars);
-  return `[${key}]`;
+  if (typeof fromEn === "string") return interpolate(fromEn, params);
+  return fallback ?? `[${key}]`;
 }

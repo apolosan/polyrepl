@@ -221,8 +221,8 @@ def system_one_safe(state: Any, questions: Any) -> Any:
     try:
         from helpers import jev_redact as _redact
         state = _redact.redact_state(state)
-    except ImportError:
-        pass  # redact module missing — degraded mode (no redaction), still fail-open at SDK
+    except ImportError as e:
+        raise JevUnavailable(f"redact module missing: {e}") from e
     except Exception as e:
         raise JevUnavailable(f"redaction failed: {e}") from e
 

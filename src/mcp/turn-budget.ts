@@ -30,6 +30,8 @@ import { randomUUID } from "node:crypto";
 
 /** RF-NMCP-020: hard allowance per polyrepl execution. */
 export const MCP_CALLS_PER_TURN = 1;
+/** Env-var prefix for per-family allowances (F-SUBSYS-P3-01 safe part). */
+export const TURN_FAMILY_ALLOWANCE_ENV_PREFIX = "POLYREPL_TURN_ALLOWANCE_";
 /** Marker suffix; the turn id is the base name. */
 export const TURN_MARKER_SUFFIX = ".used";
 /** Orphan markers (crashed hosts) are swept after this TTL. */
@@ -68,6 +70,18 @@ function unavailableMessage(reason: string): string {
     `MCP call budget unavailable for this polyrepl execution (${reason}); the tool was not executed. ` +
     "Retry on the next polyrepl execution."
   );
+}
+
+export function turnFamilyAllowance(family: string): number {
+  const key = `${TURN_FAMILY_ALLOWANCE_ENV_PREFIX}${family.toUpperCase()}`;
+  const raw = process.env[key];
+  if (raw === undefined) {
+    if (family.toLowerCase() === "mcp") return MCP_CALLS_PER_TURN;
+    return Number.POSITIVE_INFINITY;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return Number.POSITIVE_INFINITY;
+  return parsed;
 }
 
 /** `<projectRoot>/.agent/mcp/turns` — shared by every process of the project. */
@@ -110,10 +124,16 @@ export function endMcpTurn(turn: McpTurnBudget): void {
   if (!active || (active as McpTurnBudget) !== turn) return;
   active.depth -= 1;
   if (active.depth > 0) return;
-  const marker = turnMarkerPath(active);
+  const markerDir = active.dir;
+  const id = active.id;
   active = null;
   try {
-    fs.rmSync(marker, { force: true });
+    const entries = fs.readdirSync(markerDir);
+    for (const entry of entries) {
+      if (entry === id + TURN_MARKER_SUFFIX || entry.startsWith(id + ".")) {
+        fs.rmSync(path.join(markerDir, entry), { force: true });
+      }
+    }
   } catch {
     /* cleanup is best-effort — never break the turn */
   }
@@ -158,11 +178,20 @@ function pruneStaleMarkers(dir: string): void {
  * Fails CLOSED when the ledger cannot be written: a policy limit that silently
  * degrades to unlimited is worse than a refused call.
  */
-export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurnConsume {
+export function consumeTurnCall(family: string = "mcp", explicitTurn?: McpTurnBudget | null): McpTurnConsume {
   // RF-CONF-10: the broker receives the turn with the request (one process serves several
   // pi sessions), so an explicit turn wins over the module state and the process env.
   const turn = explicitTurn ?? active ?? envTurn();
   if (!turn) return { ok: true };
+  const normalizedFamily = family || "mcp";
+  const isMcp = normalizedFamily.toLowerCase() === "mcp";
+  const allowance = turnFamilyAllowance(normalizedFamily);
+
+  // Unconfigured families are unlimited and touch no ledger (public contract unchanged).
+  if (!Number.isFinite(allowance)) {
+    return { ok: true };
+  }
+
   // The directory failure must NOT be confused with "the marker already exists":
   // mkdirSync on a path that is a FILE also reports EEXIST, and that is an
   // unavailable ledger (fail closed), not an exhausted budget.
@@ -176,12 +205,62 @@ export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurn
     };
   }
   pruneStaleMarkers(turn.dir);
+
+  if (isMcp) {
+    try {
+      fs.writeFileSync(turnMarkerPath(turn), turn.id, { flag: "wx", mode: 0o600 });
+      return { ok: true };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        return {
+          ok: false,
+          reason: "exhausted",
+          message:
+            `MCP call budget exhausted: this polyrepl execution allows exactly ${allowance} MCP tool call. ` +
+            "Wait for the next polyrepl execution before calling another MCP tool.",
+        };
+      }
+      return {
+        ok: false,
+        reason: "unavailable",
+        message: unavailableMessage(err instanceof Error ? err.message : String(err)),
+      };
+    }
+  }
+
+  // Generic family: indexed markers so the allowance can exceed one.
+  const prefix = `${turn.id}.${normalizedFamily}.`;
+  let used = 0;
   try {
-    fs.writeFileSync(turnMarkerPath(turn), turn.id, { flag: "wx", mode: 0o600 });
+    const entries = fs.readdirSync(turn.dir);
+    for (const entry of entries) {
+      if (entry.startsWith(prefix) && entry.endsWith(TURN_MARKER_SUFFIX)) used += 1;
+    }
+  } catch {
+    /* ignore */
+  }
+  if (used >= allowance) {
+    return {
+      ok: false,
+      reason: "exhausted",
+      message:
+        `${normalizedFamily} call budget exhausted: this polyrepl execution allows exactly ${allowance} ${normalizedFamily} tool call(s). ` +
+        "Wait for the next polyrepl execution before calling another tool.",
+    };
+  }
+  const marker = path.join(turn.dir, `${prefix}${used}${TURN_MARKER_SUFFIX}`);
+  try {
+    fs.writeFileSync(marker, turn.id, { flag: "wx", mode: 0o600 });
     return { ok: true };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-      return { ok: false, reason: "exhausted", message: exhaustedMessage() };
+      return {
+        ok: false,
+        reason: "exhausted",
+        message:
+          `${normalizedFamily} call budget exhausted: this polyrepl execution allows exactly ${allowance} ${normalizedFamily} tool call(s). ` +
+          "Wait for the next polyrepl execution before calling another tool.",
+      };
     }
     return {
       ok: false,
@@ -190,3 +269,27 @@ export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurn
     };
   }
 }
+
+export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurnConsume {
+  return consumeTurnCall("mcp", explicitTurn);
+}
+
+// ---------------------------------------------------------------------------
+// F-SUBSYS-P3-01 (safe part): generic, family-agnostic aliases so other tool
+// families can opt into the SAME per-turn budget without a new module. The
+// actual call-site integration in src/tools/** is NOT DONE here: those files
+// are owned by other agents and changing them would alter the public tool
+// contract (see deliverable). The marker file / on-disk ledger is already
+// family-agnostic (turns/<id>.used).
+// ---------------------------------------------------------------------------
+export const TOOL_CALLS_PER_TURN = MCP_CALLS_PER_TURN;
+export const beginToolTurn = beginMcpTurn;
+export const endToolTurn = endMcpTurn;
+export const currentToolTurn = currentMcpTurn;
+export const consumeToolTurnCall = consumeMcpTurnCall;
+export const resetToolTurnForTests = resetMcpTurnForTests;
+export const beginTurn = beginMcpTurn;
+export const endTurn = endMcpTurn;
+export const currentTurn = currentMcpTurn;
+// consumeTurnCall is defined above (family-aware).
+export const resetTurnForTests = resetMcpTurnForTests;

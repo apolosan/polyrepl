@@ -27,6 +27,7 @@ export const ptBr: Record<string, string> = {
   "menu.status.clmProtected": "Blocos protegidos do CLM",
   "menu.status.clmRoles": "Distribuição de papéis CLM",
   "menu.status.typesafeai": "Kill switch do typesafeai",
+  "typesafeai.prompt.apiKey": "Digite TYPESAFE_API_KEY: ",
   "menu.status.builtins": "Ferramentas nativas ativas",
   "menu.status.extensions": "Ferramentas de outras extensões ativas",
   "menu.status.locale": "Idioma da interface",
@@ -53,6 +54,8 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.lisp.detail": "Alterna o backend da polyrepl tool para Common Lisp via SBCL.",
   "menu.cmd.language": "language [<id>]",
   "menu.cmd.language.detail": "Lista as locales de UI disponíveis, ou troca para <id> (pt-br | en-us).",
+  "menu.cmd.panel": "panel [status|commands|toggles|settings]",
+  "menu.cmd.panel.detail": "Abre o painel de controle interativo (volta a este menu quando headless).",
   "menu.cmd.toolOnOff": "on | off | ativar | desativar",
   "menu.cmd.toolOnOff.detail": "Alterna a polyrepl tool dentro/fora do conjunto ativo (guard de lockout mantém builtins/extensions).",
   "menu.cmd.onlyTool": "onlyTool on|off",
@@ -134,6 +137,7 @@ export const ptBr: Record<string, string> = {
   "tool.alreadyInactive": "polyrepl tool: já inativa — sem alteração (idempotente).",
   "tool.active": "polyrepl tool: ATIVA (readicionada ao conjunto ativo; {total} ferramentas ativas).",
   "tool.inactive": "polyrepl tool: INATIVA (removida do conjunto ativo; a guarda L3 reativará nativos+extensões no before_agent_start). {total} ferramentas ativas.",
+  "tool.lockoutReadded": "polyrepl readicionado: o conjunto ativo de ferramentas estava vazio (prevenção de lockout). Intenções preservadas — rode /polyrepl on para restaurá-lo.",
 
   // Command description (RF-324)
   "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language|learning|typesafeai ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro). O aprendizado não-supervisionado (telemetria + captura de padrões + consolidação) está INATIVO por padrão e é alternado via '/polyrepl learning on|off'.",
@@ -149,6 +153,14 @@ export const ptBr: Record<string, string> = {
   "tool.guideline.6": "polyrepl timeout_ms é parametrizável: mínimo 100 ms, padrão 120000 ms (2 min), máximo 1800000 ms (30 min). Aumente quando o script for mais longo que o padrão (ex.: npm install, cargo build, pipelines de várias etapas).",
   "tool.guideline.7": "polyrepl roteia por ESTADO: a dica persistida em `.agent/polyrepl-state.json` (definida APENAS por `/polyrepl <lang> on|off`) é a ÚNICA fonte da verdade. DEFAULT_REPL ('shell' no Linux, 'python' nas demais plataformas) é o fallback quando não há dica (RF-140, emendado em 2026-10-15). O parâmetro `language` por chamada foi REMOVIDO do schema (revisão estrita RF-184); chamadores legados que passem `language` são silenciosamente ignorados — agentes e sub-agentes NÃO devem executar Lua quando a dica é Python, e NÃO devem executar Python quando a dica é Lua. Não há detecção por conteúdo: enviar sintaxe Lua para um REPL Python é um erro do agente, e o kernel Python retorna erro de sintaxe.",
   "tool.guideline.8": "Orientação de bibliotecas — use o polyrepl com a biblioteca certa: numpy=arrays, scipy=algoritmos, pandas=tabelas, scikit-learn=ML clássico, torch=deep learning, tensorflow/keras=DL+serving, sympy=simbólico, numba=JIT, langgraph=grafos de agente, matplotlib=figuras. Antes de escolher, chame helpers.libs.route('<tarefa>') e leia helpers.libs.guide('<nome>'); a referência completa é docs/LIBRARIES_REPORT.md. Para dados tabulares prefira os helper packs (helpers.df, helpers.duck, helpers.stats) a chamadas diretas.",
+  "tool.guideline.onlyTool.1": "Use polyrepl para TODA ação via CHAMADA DE FERRAMENTA: `code` é `@tool <nome> {json}` — nunca um script; o polyrepl executa a ferramenta pelo próprio pipeline do pi.",
+  "tool.guideline.onlyTool.2": "As ferramentas despacháveis estão listadas na descrição do polyrepl — chame só esses nomes; o polyrepl oculta do modelo toda outra ferramenta declarada.",
+  "tool.guideline.onlyTool.3": "Respeite o schema do alvo: o polyrepl repassa `args` sem alterações, então cada nome e tipo de argumento obrigatório deve satisfazer os parâmetros da ferramenta.",
+  "tool.guideline.onlyTool.4": "Envie `@doctor` como `code` do polyrepl para o relatório de saúde da sessão e o registro completo; o polyrepl não executa nenhuma ferramenta alvo no turno doctor.",
+  "tool.guideline.onlyTool.5": "Use a disciplina de saída do polyrepl: a chamada aninhada cai em [OUTPUT] com a chamada em [INPUT]; imprima só o necessário.",
+  "tool.guideline.onlyTool.6": "polyrepl timeout_ms continua parametrizável no modo ferramenta (mínimo 100 ms, padrão 120000 ms, máximo 1800000 ms); aumente quando o alvo for lento.",
+  "tool.guideline.onlyTool.7": "O modo ferramenta do polyrepl é dirigido por ESTADO: a flag `__polyrepl_only_tool__` em `.agent/polyrepl-state.json` seleciona este contrato; `/polyrepl onlyTool off` restaura scripts.",
+  "tool.guideline.onlyTool.8": "Orientação de bibliotecas para código despachado — quando o polyrepl despacha uma ferramenta de código que usa biblioteca, use a certa: numpy=arrays, scipy=algoritmos, pandas=tabelas, scikit-learn=ML clássico, torch=deep learning, tensorflow/keras=DL+serving, sympy=simbólico, numba=JIT, langgraph=grafos de agente, matplotlib=figuras. Antes de escolher, chame helpers.libs.route('<tarefa>') e leia helpers.libs.guide('<nome>'); a referência completa é docs/LIBRARIES_REPORT.md. Para dados tabulares prefira os helper packs (helpers.df, helpers.duck, helpers.stats) a chamadas diretas.",
 
   // Helpers preamble (RF-344)
   "helpers.preamble.python.intro": "Prefira os ajudantes (helpers) à stdlib pura do Python -- economizam tokens, aplicam guardas de segurança e detectam erros cedo.",

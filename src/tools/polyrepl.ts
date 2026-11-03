@@ -64,6 +64,12 @@ import { DEFAULT_REPL } from "./repl-toggle.js";
 // `src/repl/turn-payload.ts`.
 import { recallOnlyTool } from "../repl/only-tool-flag.js";
 import { buildDoctorReport, classifyOnlyToolDispatch } from "../repl/only-tool-dispatch.js";
+// RF-ONLYTOOL-ANY-22/23/27 (JEV ruling, pane wM:p1B: lazy activation at dispatch time;
+// list from loadout.registered only, bounded 20 names / 600 chars). Pure helpers —
+// no fs, no process, no cycle back into this tool module.
+import { getToolRegistryApi } from "../repl/builtin-guard.js";
+import { familyOf, planActivation } from "../repl/only-tool-activation.js";
+import { summarizeTools } from "../repl/only-tool-loadout.js";
 import { parseToolCall, renderToolCall, type ToolTurn } from "../repl/turn-payload.js";
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
 import { t } from "../i18n/index.js";
@@ -448,22 +454,50 @@ export function recallExtensionUserPref(projectRoot?: string): boolean | null {
 
 
 /** RF-99: the SINGLE tool registered with pi. One tool, two backends. */
+// RF-ONLYTOOL-ANY-27/28 (JEV ruling, pane wM:p1B): last bounded dispatchable-list
+// block stored by the prepareLoadout host hook. The description getter appends it
+// from this in-module cache — the getter never calls host APIs, so older pi hosts
+// that ignore prepareLoadout still get the static catalog text. Live-probe:
+// `onlyTool: "read" is not exposed by this host`.
+let lastOnlyToolListBlock = "";
+
+/** Test isolation helper — clears the stored loadout snapshot. */
+export function resetOnlyToolLoadoutSnapshotForTests(): void {
+  lastOnlyToolListBlock = "";
+}
+
 export const polyreplTool = {
   name: "polyrepl",
   label: "Polyrepl",
   // RF-325: locale-reactive getter — pi re-reads the tool definition whenever it
   // builds the system prompt, so a locale switch takes effect on the next turn.
   get description(): string {
-    // RF-1112/RF-1113: the description is the MODE-AWARE contract the model reads.
-    // TOOL-CALL MODE is the default, so the tool-call contract is the primary one;
-    // the legacy REPL contract is shown only after `/polyrepl onlyTool off`. The
-    // session root (not the process cwd) decides the mode — a session opened in
-    // another directory must read its own state.
-    return recallOnlyTool() ? t("tool.description.onlyTool") : t("tool.description");
+    // RF-1112/RF-1113 + RF-ONLYTOOL-ANY-28: the description is the MODE-AWARE contract
+    // the model reads. The session root (not the process cwd) decides the mode — a
+    // session opened in another directory must read its own state. The list block
+    // comes from the prepareLoadout snapshot above, never from a host call here.
+    const onlyTool = recallOnlyTool();
+    const base = onlyTool ? t("tool.description.onlyTool") : t("tool.description");
+    return onlyTool && lastOnlyToolListBlock !== "" ? base + lastOnlyToolListBlock : base;
   },
-  // RF-325: locale-reactive getter — returns the localized guidelines array on
-  // every access. Keys tool.guideline.1..N must exist in every catalog.
+  // RF-325 + RF-ONLYTOOL-ANY-28: mode-aware guidelines (JEV ruling, pane wM:p1B).
+  // onlyTool mode states the TOOL-CALL contract; script mode keeps the 8 keys above
+  // EXACTLY as shipped. EVERY entry names polyrepl (pinned by
+  // tests/integration/registration.test.ts). Keys tool.guideline.onlyTool.1..8 exist
+  // in both catalogs (RF-ONLYTOOL-ANY-29).
   get promptGuidelines(): string[] {
+    if (recallOnlyTool()) {
+      return [
+        t("tool.guideline.onlyTool.1"),
+        t("tool.guideline.onlyTool.2"),
+        t("tool.guideline.onlyTool.3"),
+        t("tool.guideline.onlyTool.4"),
+        t("tool.guideline.onlyTool.5"),
+        t("tool.guideline.onlyTool.6"),
+        t("tool.guideline.onlyTool.7"),
+        t("tool.guideline.onlyTool.8"),
+      ];
+    }
     return [
       t("tool.guideline.1"),
       t("tool.guideline.2"),
@@ -474,6 +508,50 @@ export const polyreplTool = {
       t("tool.guideline.7"),
       t("tool.guideline.8"),
     ];
+  },
+  // RF-ONLYTOOL-ANY-27 (JEV ruling, pane wM:p1B: hide every declared tool except
+  // polyrepl; list from loadout.registered only, bounded 20 names / 600 chars).
+  // The host calls this when present and ignores it on older pi. ONLY in onlyTool
+  // mode (read from the session root like the description getter) — otherwise
+  // undefined, so script mode keeps the static contract untouched.
+  prepareLoadout(loadout: {
+    declared: ReadonlyArray<{ name: string }>;
+    callable: ReadonlyArray<{ name: string }>;
+    registered: ReadonlyArray<{
+      name: string;
+      parameters?: unknown;
+      sourceInfo?: { source?: string };
+    }>;
+    getExposure?: (name: string) => unknown;
+    getNamespace?: (name: string) => string | undefined;
+    getPromptGuidelines?: (name: string) => readonly string[];
+  }):
+    | { descriptions?: Record<string, string>; hiddenDeclarations?: readonly string[] }
+    | undefined {
+    if (!recallOnlyTool()) return undefined;
+    const hiddenDeclarations = loadout.declared.map((d) => d.name).filter((n) => n !== "polyrepl");
+    // Family classification comes from the injected registry's sourceInfo.source;
+    // loadout.registered's own sourceInfo (same host facts) and getNamespace cover
+    // hosts whose injected snapshot lags the declared set.
+    const injected = getToolRegistryApi()?.getAllTools();
+    const registered = loadout.registered;
+    const familyOfName = (name: string) => {
+      if (injected) {
+        const fromInjected = familyOf(injected, name);
+        if (fromInjected !== undefined) return fromInjected;
+      }
+      const entry = registered.find((e) => e.name === name);
+      const source = entry?.sourceInfo?.source ?? loadout.getNamespace?.(name);
+      if (source === "builtin") return "builtin" as const;
+      if (source === "extension" || source === "sdk") return "extension" as const;
+      return entry !== undefined ? ("generic" as const) : undefined;
+    };
+    // polyrepl can never dispatch to itself — listing it would invite self-recursion.
+    const dispatchable = registered.filter((entry) => entry.name !== "polyrepl");
+    const { lines } = summarizeTools({ registered: dispatchable, familyOf: familyOfName });
+    const base = t("tool.description.onlyTool");
+    lastOnlyToolListBlock = lines.length > 0 ? `\n\nDispatchable tools:\n${lines.join("\n")}` : "";
+    return { descriptions: { polyrepl: base + lastOnlyToolListBlock }, hiddenDeclarations };
   },
   parameters: Type.Object({
     code: Type.String({ description: "Script to execute on the active REPL backend." }),
@@ -598,15 +676,37 @@ export const polyreplTool = {
         };
         delegateParams.code = "";
       } else {
-        // RF-ONLYTOOL-ANY-06/07/09/11/12 (docs/ONLY_TOOL_MODE_BUILTIN.md §6 P3):
-        // pre-flight classification instead of throws. A failure becomes an
-        // in-envelope FAILED TURN (bounded, actionable) and `toolCallSpec` is
-        // cleared so neither the MCP budget opens nor the pipeline executes.
+        // RF-ONLYTOOL-ANY-06/07/09/11/12 + RF-ONLYTOOL-ANY-22/23 (JEV ruling, pane wM:p1B:
+        // lazy activation at dispatch time; the builtin/extension veto is
+        // declaration-only, never reachability): pre-flight classification instead of
+        // throws. The registry prefers the injected extension API (pi 1.5.0 exposes no
+        // ctx.getAllTools); the ctx fallback stays harmless. A registered-but-inactive
+        // target activates its family IN MEMORY ONLY before the nested call; unknown
+        // targets keep the bounded in-envelope error path. Live-probe: `onlyTool:
+        // "read" is not exposed by this host`. A failure becomes an in-envelope FAILED
+        // TURN (bounded, actionable) and `toolCallSpec` is cleared so neither the MCP
+        // budget opens nor the pipeline executes.
+        const executeToolAvailable = typeof ctx?.executeTool === "function";
+        const api = getToolRegistryApi();
+        const registry =
+          api?.getAllTools() ??
+          (typeof ctx?.getAllTools === "function" ? ctx.getAllTools() : undefined) ??
+          [];
+        const callableNames = (ctx?.tools ?? []).map((t) => t.name);
+        if (executeToolAvailable && api) {
+          const plan = planActivation({ target: toolCallSpec.tool, callable: callableNames, registry });
+          if (plan && plan.names.length > 0) {
+            api.setActiveTools([...new Set([...api.getActiveTools(), ...plan.names])]);
+            for (const name of plan.names) {
+              if (!callableNames.includes(name)) callableNames.push(name);
+            }
+          }
+        }
         const failure = classifyOnlyToolDispatch({
           tool: toolCallSpec.tool,
-          callable: (ctx?.tools ?? []).map((t) => t.name),
-          allTools: typeof ctx?.getAllTools === "function" ? ctx.getAllTools() : undefined,
-          executeToolAvailable: typeof ctx?.executeTool === "function",
+          callable: callableNames,
+          allTools: registry,
+          executeToolAvailable,
         });
         if (failure !== undefined) {
           delegateParams.__toolTurn = {

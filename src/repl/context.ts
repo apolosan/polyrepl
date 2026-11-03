@@ -19,6 +19,7 @@
 // - Memento: AGENT_STATE snapshot carries the context across processes.
 
 import { t, type LocaleId } from "../i18n/index.js";
+import { NarrativeDeadlineExceededError, type NarrativeDeadline } from "./narrative-deadline.js";
 // RF-74 (envelope integrity): the generated text is normalised with the SAME
 // fence-line + control-char strip the [SITUATION] path uses — a fence line inside
 // the body would close the [CONTEXT] fence early and swallow the following sections.
@@ -195,6 +196,12 @@ export function buildGeneralPrompt(
  * (RNF-23). Degradation (RF-76): no llmQuery or a failed specific analysis
  * yields null state + notice; a failed merge degrades the general to the
  * current specific with a notice (freshest state wins over stale history).
+ *
+ * D29: with no previous general the valid new specific is promoted LOCALLY
+ * (no merge call); a failed specific never becomes a valid general.
+ * D33: when `deadline` is present, no call starts once it expired and both
+ * calls run bounded by its remaining time; expiry degrades to the documented
+ * budget notice instead of throwing.
  */
 export async function generateContext(
   action: ActionEvidence,
@@ -205,14 +212,31 @@ export async function generateContext(
   language: ContextLanguage = "lua",
   /** RF-IO-15: UI locale forwarded to both prompt builders. Default = English. */
   uiLocale?: LocaleId,
+  /** D33: shared narrative deadline — bounds both subcalls, forbids late starts. */
+  deadline?: NarrativeDeadline,
 ): Promise<ContextResult> {
-  if (!llmQuery) {
-    return { state: null, merged: false, llmUsed: false, notice: NOTICE_NO_LLM };
+  if (!llmQuery || deadline?.expired()) {
+    return {
+      state: null,
+      merged: false,
+      llmUsed: false,
+      notice: !llmQuery ? NOTICE_NO_LLM : "(context unavailable — narrative budget exceeded)",
+    };
   }
+  const runQuery = (phase: string, prompt: string): Promise<string> =>
+    deadline ? deadline.run(phase, () => llmQuery(prompt)) : llmQuery(prompt);
   let specific: string;
   try {
-    specific = capContext(normalizeSituation((await llmQuery(buildSpecificPrompt(action, language, uiLocale))).trim()));
+    specific = capContext(normalizeSituation((await runQuery("context.specific", buildSpecificPrompt(action, language, uiLocale))).trim()));
   } catch (err) {
+    if (err instanceof NarrativeDeadlineExceededError) {
+      return {
+        state: null,
+        merged: false,
+        llmUsed: false,
+        notice: "(context unavailable — narrative budget exceeded)",
+      };
+    }
     const reason = err instanceof Error ? err.message : String(err);
     return {
       state: null,
@@ -225,12 +249,23 @@ export async function generateContext(
   let merged = false;
   let notice: string | undefined;
   if (prev) {
-    try {
-      general = capContext(normalizeSituation((await llmQuery(buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim()));
-      merged = true;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      notice = `(context merge failed — showing current action only: ${reason})`;
+    // D29: without a previous general the specific above is already the
+    // general — no merge call starts. A failed specific returned early, so a
+    // failed analysis can never be promoted to a valid general.
+    if (deadline?.expired()) {
+      notice = "(context merge failed — showing current action only: narrative budget exceeded)";
+    } else {
+      try {
+        general = capContext(normalizeSituation((await runQuery("context.merge", buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim()));
+        merged = true;
+      } catch (err) {
+        if (err instanceof NarrativeDeadlineExceededError) {
+          notice = "(context merge failed — showing current action only: narrative budget exceeded)";
+        } else {
+          const reason = err instanceof Error ? err.message : String(err);
+          notice = `(context merge failed — showing current action only: ${reason})`;
+        }
+      }
     }
   }
   return {

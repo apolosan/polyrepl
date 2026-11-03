@@ -668,10 +668,25 @@ export function autoProvisionToolchains(opts: { onNotice?: (message: string) => 
 }
 
 /** Test isolation: forget the in-flight promise. */
+/** State-file key written by scripts/postinstall.mjs (TOOLSURF-F07). */
+export const POSTINSTALL_MARKER_KEY = "__polyrepl_binaries_postinstall__";
+
+/** Best-effort read of the postinstall outcome marker (never throws). */
+function readPostinstallMarker(projectRoot: string, deps: ProvisionDeps): string | undefined {
+  try {
+    const file = join(projectRoot, ".agent", "polyrepl-state.json");
+    if (!deps.fs.existsSync(file)) return undefined;
+    const data = JSON.parse(deps.fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    const v = data[POSTINSTALL_MARKER_KEY];
+    return typeof v === "string" ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** `/polyrepl binaries install|status` implementation. */
 export async function handleBinariesSubcommand(
   sub: string[],
-  opts: { onProgress?: (event: ProvisionProgress) => void; deps?: Partial<ProvisionDeps> } = {},
+  opts: { onProgress?: (event: ProvisionProgress) => void; deps?: Partial<ProvisionDeps>; projectRoot?: string } = {},
 ): Promise<{ ok: boolean; message: string }> {
   const deps: ProvisionDeps = { ...defaultDeps(), ...(opts.deps ?? {}) };
   const action = (sub[0] ?? "").toLowerCase();
@@ -693,6 +708,9 @@ export async function handleBinariesSubcommand(
       );
       if (entry?.last_error) lines.push(`  last_error: ${entry.last_error}`);
     }
+    // TOOLSURF-F07: surface the install-hook outcome recorded by postinstall.
+    const marker = readPostinstallMarker(opts.projectRoot ?? process.cwd(), deps);
+    if (marker !== undefined) lines.push(`postinstall: ${marker}`);
     return { ok: true, message: lines.join("\n") };
   }
   if (action === "install" || action === "on" || action === "") {

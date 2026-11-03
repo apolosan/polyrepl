@@ -19,20 +19,14 @@ import { Type } from "typebox";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
+import { capModelText, describeError } from "./model-text-cap.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
-import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
-import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import {
   actionTextForTurn,
-  buildSituationBody,
-  buildRecommendedActionsBody,
-  runRecommendCli,
   runRecordTurnCli,
   parseReinforcementScore,
 } from "../repl/learning-v3.js";
-import { generateSituation, writeSituation } from "../repl/situation.js";
-import { learnerCliOptionsFor } from "../repl/learner-python.js";
 import {
   appendTelemetryIfLearning,
   buildTelemetryRecord,
@@ -42,18 +36,12 @@ import {
 import {
   buildJsContextReadSnippet,
   buildJsContextWriteSnippet,
-  generateContext,
   parseJsContextReadOutput,
-  type PreviousContext,
 } from "../repl/context.js";
-import { generateReflection, formatReflection } from "../repl/reflection.js";
-import { createJevScoreProvider } from "../repl/jev_score_provider.js";
-import { createJevPythonChannel } from "../repl/jev_python_channel.js";
-import { takeProactiveProposal, withProactiveProposal } from "../repl/learning-proactive.js";
-import { triggerSurfaceMark } from "../repl/learning-telemetry.js";
-import { recallLocale } from "../i18n/index.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
-import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
+import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
+import { runLearnerPipeline } from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
@@ -162,6 +150,8 @@ export const jsreplTool = {
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-CONF-04: pre-aborted signal -> fail fast, no bridge boot (parity with the other five).
     if (signal?.aborted) throw new Error("[CANCELLED] jsrepl turn aborted before start");
+    // D33/D36: turn-entry timestamp anchors the adaptive narrative budget + host-call budget.
+    const turnEntryMs = Date.now();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     // RF-typesafeai-credential-ts (JS surface): best-effort load of the
@@ -195,7 +185,7 @@ export const jsreplTool = {
       // RF-NMCP-005/006: the same host-call channel serves the native MCP surface.
       const mcpHost = createMcpHostCallHandler(getMcpManager(projectRoot));
       const result = payload.kind === "tool"
-        ? toolTurnResult(payload.tool)
+        ? toolTurnResult(payload.tool, { singleRender: true })
         : rlm || isMcpEnabled()
         ? await session.execWithHostCalls(
             payload.code,
@@ -205,7 +195,12 @@ export const jsreplTool = {
                 throw new Error(`Unknown HOST_CALL: ${req.kind}`);
               }
               if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
-              return rlm.llmQuery(req.prompt, { signal });
+              // D36: one aggregate host-call budget per turn — neither another
+              // call nor a retry resets it. Exhaustion is a call error, never
+              // a fabricated result.
+              const hostBudgetMs = hostCallBudgetMs(Date.now() - turnEntryMs);
+              if (hostBudgetMs <= 0) throw new Error("HOST_CALL llm_query budget exhausted for this turn (aggregate host-call budget spent)");
+              return rlm.llmQuery(req.prompt, { signal, timeoutMs: hostBudgetMs });
             },
             { timeoutMs, signal },
           )
@@ -222,116 +217,47 @@ export const jsreplTool = {
         : undefined;
 
       // Mirrors the pyrepl wiring. Returns null when the gate is closed (graceful
-      // degradation: generateContext/generateReflection fall back to NOTICE_NO_LLM).
-      // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
-      const llmQueryForTurn = narrativeQueryFor(rlm, signal);
-
-      const learningActive = recallLearningActive(projectRoot);
-      // RF-2015 (JS surface): the learner CLI is a PYTHON module; the JS session's
-      // interpreter is `node`. Resolved once per project root, before both CLI calls.
-      let learnerPython: { pythonBin?: string; argvPrefix?: string[] } = {};
-      const { card: learningCard } = readLearningState(projectRoot);
-      // RF-CONF-13 (RF-751): same proposal gate as Lua/Python and the shared learner pipeline.
-      const proactiveProposal = takeProactiveProposal(learningCard, { active: learningActive });
-      if (proactiveProposal) {
-        const requested = triggerSurfaceMark({
-          projectRoot,
-          extensionRoot: extensionRootPath,
-          signature: proactiveProposal.sig,
-        });
-        appendEvent(journalPath, {
-          event: "proactive_surfaced",
-          outcome: requested ? "requested" : "unavailable",
-          sig: proactiveProposal.sig,
-          source: "ts",
-        });
-      }
-
+      // D25: the shared narrative orchestration owns the context chain (running
+      // in parallel with reflection) under one adaptive per-turn deadline.
+      // Degradation never breaks the turn (Fallback).
       const turnOutput = buildToolText(result, null);
-
-      // RF-72..RF-76 (JS surface): [CONTEXT] pipeline — read the previous general from
-      // AGENT_STATE, run the specific (+merge) sub-LLM analyses and write the new state
-      // back BEFORE the snapshot dump so AGENT_STATE.context persists (Memento).
-      // Degradation: the previous general is preserved; an explicit notice is shown when
-      // none exists. The pipeline NEVER breaks the turn (Fallback).
-      let prevCtx: PreviousContext | null = null;
-      try {
-        const read = await session.execute(buildJsContextReadSnippet(), { timeoutMs: 5000 });
-        if (read.ok) prevCtx = parseJsContextReadOutput(read.output);
-      } catch {
-        prevCtx = null;
-      }
-      const contextResult = await generateContext(
-        {
-          input: turnInput,
-          output: turnOutput,
-          ok: result.ok,
-          ...(result.ok ? {} : { error: result.error }),
-          durationMs,
+      const pipeline = await runLearnerPipeline({
+        projectRoot,
+        turnEntryMs,
+        language: "js",
+        code: turnInput,
+        actionKind: payload.kind === "tool" ? "tool" : undefined,
+        ok: result.ok,
+        ...(result.ok ? {} : { error: result.error }),
+        durationMs,
+        rawOutput: result.output,
+        ...(result.ok ? { returns: result.returns } : {}),
+        // RF-68: best-known current keys (the snapshot below has not run yet).
+        stateKeys: lastStateKeys.get(projectRoot) ?? [],
+        prevStateKeys: lastStateKeys.get(projectRoot),
+        dumpOk: true,
+        ctx: ctx ?? {},
+        ...(signal ? { signal } : {}),
+        readContext: async () => {
+          try {
+            const read = await session.execute(buildJsContextReadSnippet(), { timeoutMs: 5000 });
+            return read.ok ? parseJsContextReadOutput(read.output) : null;
+          } catch {
+            return null;
+          }
         },
-        prevCtx,
-        llmQueryForTurn,
-        undefined,
-        "js", // RF-94: language hint — makes the prompt language-aware
-        recallLocale(), // RF-IO-15: UI locale
-      );
-      if (contextResult.state) {
-        try {
-          await session.execute(buildJsContextWriteSnippet(contextResult.state), { timeoutMs: 5000 });
-        } catch (err) {
-          appendEvent(journalPath, {
-            event: "context_write_failed",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      appendEvent(journalPath, {
-        event: "context",
-        merged: contextResult.merged,
-        llmUsed: contextResult.llmUsed,
-        ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+        writeContext: async (state) => {
+          await session.execute(buildJsContextWriteSnippet(state), { timeoutMs: 5000 });
+        },
       });
-      const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
+      const contextSection = pipeline.contextSection;
       const { keys: stateKeys, dump } = await persistSnapshotSafe(session, timeoutMs);
 
-      // RF-2003/RF-2008: situation capture + recommendations refresh (learner ON only).
-      if (learningActive) {
-        const situationResult = await generateSituation(
-          { envBody: "", contextGeneral: contextSection, language: "js", ok: result.ok },
-          llmQueryForTurn,
-          recallLocale(),
-        );
-        if (situationResult.state) {
-          try {
-            writeSituation(projectRoot, situationResult.state);
-          } catch (err) {
-            appendEvent(journalPath, { event: "situation_write_failed", error: err instanceof Error ? err.message : String(err) });
-          }
-        }
-        appendEvent(journalPath, { event: "situation", llmUsed: situationResult.llmUsed, ...(situationResult.notice ? { notice: situationResult.notice } : {}) });
-        // RF-2015 (JS surface): the learner CLI is a PYTHON module. The JS session's
-        // interpreter is `node`, so it must never be forwarded here — resolve the
-        // Python that carries the learning deps (see src/repl/learner-python.ts).
-        learnerPython = await learnerCliOptionsFor(projectRoot, {
-          onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
-        });
-        // RF-LEARN-WARM-02: awaits the WARM learner channel (one child per session). The legacy
-        // execFileSync path survives only as the documented degradation.
-        await runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
-          ...learnerPython,
-          ...(signal ? { signal } : {}),
-          onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
-        });
-      }
-      const situationSection = learningActive ? buildSituationBody(projectRoot) : undefined;
-      const recommendedActionsSection = learningActive ? buildRecommendedActionsBody(projectRoot) : undefined;
-      const learningSections = learningSectionsFor({
-        active: learningActive,
-        card: withProactiveProposal(learningCard, proactiveProposal),
-        situationBody: situationSection,
-        recommendedActionsBody: recommendedActionsSection,
-        projectRoot,
-      });
+      // D25: [LEARNING] / [SITUATION] / [RECOMMENDED_ACTIONS] bodies come from
+      // the shared pipeline (proposal, situation capture and refresh all live
+      // there now, under the adaptive per-turn deadline).
+      const learningActive = pipeline.learningActive;
+      const learningSections = pipeline.learningSections;
 
       const env = {
         lang: "js" as const,
@@ -340,31 +266,7 @@ export const jsreplTool = {
         polyrepl: JSREPL_VERSION,
       };
 
-      const reflection = formatReflection(await generateReflection(
-        {
-          input: turnInput,
-          actionKind: payload.kind === "tool" ? "tool" : undefined,
-          output: turnOutput,
-          ok: result.ok,
-          ...(result.ok ? {} : { error: result.error }),
-          stateKeys,
-          prevStateKeys: lastStateKeys.get(projectRoot),
-          durationMs,
-          scriptBytes: Buffer.byteLength(turnInput),
-          outputBytes: Buffer.byteLength(result.output),
-          truncated: false,
-          dumpOk: dump.ok,
-        },
-        llmQueryForTurn,
-        "js",
-        recallLocale(),
-        // RF-typesafeai-any-repl: the Jev gate/escalate/score snippets are PYTHON. The node
-        // session evaluated them as JavaScript and every turn degraded to
-        // "(Jev unavailable: empty_output)"; the dedicated Python channel fixes the parity.
-        createJevPythonChannel(),
-        // RF-typesafeai-toggle-reflect: [reinforcement] sourced from Jev when on.
-        createJevScoreProvider(createJevPythonChannel()),
-      ));
+      const reflection = pipeline.reflection;
 
       const envelope = buildEnvelope({
         mcp: mcpSectionForTurn(projectRoot),
@@ -392,12 +294,12 @@ export const jsreplTool = {
         if (turnScore !== undefined) {
           await runRecordTurnCli(
             projectRoot,
-            situationSection,
-            actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, turnInput),
+            pipeline.situationFresh,
+            actionTextForTurn(pipeline.contextGeneral, turnInput),
             turnScore,
             undefined,
             {
-            ...learnerPython,
+            ...pipeline.learnerPython,
             ...(signal ? { signal } : {}),
             onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
           });
@@ -444,23 +346,8 @@ export const jsreplTool = {
         dumpOk: dump.ok,
       });
 
-      if (!result.ok) {
-        // jsrepl contract (RF-797): error turns RETURN a structured result — never
-        // throw — so the model always gets the envelope with the failure inside.
-        return {
-          content: [{ type: "text" as const, text: envelope }],
-          details: {
-            polyreplLanguage: "js" as const,
-            ok: false,
-            status: "error" as const,
-            durationMs,
-            stateKeys,
-            error: true,
-            envelope,
-          },
-        };
-      }
-
+      // RF-04 + F-REPLCORE-06: the 50KB / 2000-line gate runs BEFORE the failure
+      // return too — a failed turn must not bypass the cap the success path honors.
       const truncation = truncateHead(envelope, {
         maxLines: DEFAULT_MAX_LINES,
         maxBytes: DEFAULT_MAX_BYTES,
@@ -473,6 +360,30 @@ export const jsreplTool = {
         writeFileSync(fullPath, envelope, "utf8");
       }
       const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
+      if (!result.ok) {
+        // jsrepl contract (RF-797): error turns RETURN a structured result — never
+        // throw — so the model always gets the envelope with the failure inside.
+        // RF-ANY-18b: the failure text is rendered once (empty error channel).
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: buildToolText({ ok: false, output: baseOutput, error: "" }, truncation, fullPath),
+            },
+          ],
+          details: {
+            polyreplLanguage: "js" as const,
+            ok: false,
+            status: "error" as const,
+            durationMs,
+            stateKeys,
+            error: true,
+            truncated: truncation.truncated === true,
+            ...(fullPath ? { fullPath } : {}),
+            envelope,
+          },
+        };
+      }
       const text = buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
       return {
         content: [{ type: "text" as const, text }],
@@ -496,9 +407,20 @@ export const jsreplTool = {
         backend: "js",
         error: e instanceof Error ? e.message : String(e),
       });
+      // F-REPLCORE-06/07: the boot-failure text is clamped (<=500 chars) and
+      // truncated like every other model-facing text. Its SHAPE (raw text, not an
+      // envelope) is the open contract question tracked by F-REPLCORE-02.
+      const capped = capModelText(`JSREPL: turn failed: ${describeError(e)}`, projectRoot);
       return {
-        content: [{ type: "text" as const, text: `JSREPL: turn failed: ${(e as Error).message}` }],
-        details: { polyreplLanguage: "js" as const, ok: false, status: "error", error: true },
+        content: [{ type: "text" as const, text: capped.text }],
+        details: {
+          polyreplLanguage: "js" as const,
+          ok: false,
+          status: "error",
+          error: true,
+          ...(capped.truncated ? { truncated: true } : {}),
+          ...(capped.fullPath ? { fullPath: capped.fullPath } : {}),
+        },
       };
     }
   },

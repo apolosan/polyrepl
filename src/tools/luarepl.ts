@@ -20,50 +20,38 @@ import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
-import { generateReflection, formatReflection } from "../repl/reflection.js";
-import { createJevScoreProvider } from "../repl/jev_score_provider.js";
-import { createJevPythonChannel } from "../repl/jev_python_channel.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
-import { recallLocale } from "../i18n/index.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
-import { learningSectionsFor, readLearningState } from "../repl/learning-status.js";
-import { recallLearningActive, recallLearningTopK } from "../repl/learning-flag.js";
-import { takeProactiveProposal, withProactiveProposal } from "../repl/learning-proactive.js";
 import {
   actionTextForTurn,
-  buildSituationBody,
-  buildRecommendedActionsBody,
   parseReinforcementScore,
-  runRecommendCli,
   runRecordTurnCli,
 } from "../repl/learning-v3.js";
-import { generateSituation, writeSituation } from "../repl/situation.js";
 import {
   appendTelemetryIfLearning,
   buildTelemetryRecord,
   resolveSessionId,
   triggerConsolidationIfLearning,
-  triggerSurfaceMark,
 } from "../repl/learning-telemetry.js";
-import { learnerCliOptionsFor } from "../repl/learner-python.js";
 
 import {
   buildContextReadSnippet,
   buildContextWriteSnippet,
-  generateContext,
   parseContextReadOutput,
-  type PreviousContext,
 } from "../repl/context.js";
 import {
   buildContextRegisterSnippet,
   deriveContextFromScript,
 } from "../repl/context-store.js";
 import { appendEvent } from "../repl/journal.js";
-import { ReplSession } from "../repl/session.js";
-import { buildSessionRlm, narrativeQueryFor } from "../repl/rlm-wiring.js";
+import { ReplSession, TurnSessionPool } from "../repl/session.js";
+import { buildSessionRlm } from "../repl/rlm-wiring.js";
+import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
+import { runLearnerPipeline } from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { capModelText } from "./model-text-cap.js";
 import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
 // RF-96: alias to the single package version (POLYREPL_VERSION in src/version.ts).
@@ -75,7 +63,13 @@ export const LUAREPL_VERSION: string = getPolyreplVersion();
 // extension would resolve on its own. resolveExtensionRoot fails loudly when it
 // cannot find the package root.
 const extensionRootPath = resolveExtensionRoot();
-const sessions = new Map<string, ReplSession>();
+/** D38/D39: managed rollover pool — one ready/pre-warm slot per root.
+ *  Fresh session per turn (RF-03): the used interpreter is never reused;
+ *  the replacement pre-warms in the background and its tree termination
+ *  is confirmed before the pool entry is evicted. */
+const sessionPool = new TurnSessionPool({
+  createSession: (projectRoot) => new ReplSession(projectRoot),
+});
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — real state-diff evidence for the reflection prompt. */
 const lastStateKeys = new Map<string, string[]>();
 /** RF-580: per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
@@ -86,20 +80,14 @@ const learningTurnCounters = new Map<string, number>();
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
 export { setHelpersSectionVisible, consumeHelpersSection } from "../repl/helpers-gate.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
-/** Tests: clear singletons (kill any live subprocesses) between tmpdirs. */
-export function resetSessionsForTests(): void {
-  for (const s of sessions.values()) s.kill();
-  sessions.clear();
+/** Tests: clear singletons (kill any live subprocesses) between tmpdirs.
+ *  Awaits the bounded termination of every tracked session (D39). */
+export async function resetSessionsForTests(): Promise<void> {
+  await sessionPool.reset();
   lastStateKeys.clear();
 }
 async function getSession(projectRoot: string): Promise<ReplSession> {
-  let session = sessions.get(projectRoot);
-  if (!session) {
-    session = new ReplSession(projectRoot);
-    await session.start();
-    sessions.set(projectRoot, session);
-  }
-  return session;
+  return (await sessionPool.getSession(projectRoot)) as ReplSession;
 }
 interface LuareplDetails {
   status?: "ok" | "error";
@@ -151,6 +139,8 @@ export const luareplTool = {
     if (signal?.aborted) {
       throw new Error("[CANCELLED] luarepl turn aborted before start");
     }
+    // D33/D36: turn-entry timestamp anchors the adaptive narrative budget + host-call budget.
+    const turnEntryMs = Date.now();
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: invariant — no agent turn runs with builtins active. Thread the
     // session root so the guard reads the SAME state the command wrote.
@@ -166,8 +156,14 @@ export const luareplTool = {
     try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
 
     const t0 = Date.now();
-    const session = await getSession(projectRoot);
+    // F-REPLCORE-02a (jev D5): the interpreter bootstrap lives INSIDE the try that
+    // owns the session cleanup, so a failed start still runs the `finally`. The
+    // throw contract is unchanged — a boot failure keeps escaping as an exception
+    // (F-REPLCORE-02 unification is jev D4/D7: not implemented).
+    let bootstrap: ReplSession | undefined;
     try {
+      bootstrap = await getSession(projectRoot);
+      const session = bootstrap;
     // RF-66/RF-67: catalog text comes from the Lua helper registry itself
     let helpersCatalog: string | undefined;
     const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
@@ -191,7 +187,7 @@ export const luareplTool = {
     let result: Awaited<ReturnType<typeof session.execute>>;
     try {
       result = payload.kind === "tool"
-        ? toolTurnResult(payload.tool)
+        ? toolTurnResult(payload.tool, { singleRender: true })
         : rlm || isMcpEnabled()
         ? await session.execWithHostCalls(
             payload.code,
@@ -201,7 +197,12 @@ export const luareplTool = {
                 throw new Error(`Unknown HOST_CALL: ${req.kind}`);
               }
               if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
-              return rlm.llmQuery(req.prompt, { signal });
+              // D36: one aggregate host-call budget per turn — neither another
+              // call nor a retry resets it. Exhaustion is a call error, never
+              // a fabricated result.
+              const hostBudgetMs = hostCallBudgetMs(Date.now() - turnEntryMs);
+              if (hostBudgetMs <= 0) throw new Error("HOST_CALL llm_query budget exhausted for this turn (aggregate host-call budget spent)");
+              return rlm.llmQuery(req.prompt, { signal, timeoutMs: hostBudgetMs });
             },
             { timeoutMs, signal },
           )
@@ -217,50 +218,41 @@ export const luareplTool = {
       throw err;
     }
     const durationMs = Date.now() - t0;
-    // RF-72..RF-76: [CONTEXT] pipeline — read previous general from AGENT_STATE,
-    // run the specific (+merge) sub-LLM analyses and write the new state back
-    // BEFORE the snapshot dump so AGENT_STATE.context persists (Memento).
-    // Degradation: previous general preserved; explicit notice when none exists.
-    // The pipeline NEVER breaks the turn (Fallback).
     const journalPath = `${projectRoot}/.agent/events.log`;
-    let prevCtx: PreviousContext | null = null;
-    try {
-      const read = await session.execute(buildContextReadSnippet(), { timeoutMs: 5000 });
-      if (read.ok) prevCtx = parseContextReadOutput(read.output);
-    } catch {
-      prevCtx = null;
-    }
-    const contextResult = await generateContext(
-      {
-        input: turnInput,
-        output: buildToolText(result, null),
-        ok: result.ok,
-        ...(result.ok ? {} : { error: result.error }),
-        durationMs,
+    // D25: the shared narrative orchestration owns the context chain (running
+    // in parallel with reflection) under one adaptive per-turn deadline. The
+    // snapshot dump below still runs after the pipeline, so the freshly
+    // written AGENT_STATE.context persists (Memento).
+    const pipeline = await runLearnerPipeline({
+      projectRoot,
+      turnEntryMs,
+      language: "lua",
+      code: turnInput,
+      actionKind: payload.kind === "tool" ? "tool" : undefined,
+      ok: result.ok,
+      ...(result.ok ? {} : { error: result.error }),
+      durationMs,
+      rawOutput: result.output,
+      ...(result.ok ? { returns: result.returns } : {}),
+      // RF-68: best-known current keys (the snapshot below has not run yet).
+      stateKeys: lastStateKeys.get(projectRoot) ?? [],
+      prevStateKeys,
+      dumpOk: true,
+      ctx: ctx ?? {},
+      ...(signal ? { signal } : {}),
+      readContext: async () => {
+        try {
+          const read = await session.execute(buildContextReadSnippet(), { timeoutMs: 5000 });
+          return read.ok ? parseContextReadOutput(read.output) : null;
+        } catch {
+          return null;
+        }
       },
-      prevCtx,
-      narrativeQueryFor(rlm, signal),
-      undefined,
-      "lua", // RF-94: language hint
-      recallLocale(), // RF-IO-15: UI locale
-    );
-    if (contextResult.state) {
-      try {
-        await session.execute(buildContextWriteSnippet(contextResult.state), { timeoutMs: 5000 });
-      } catch (err) {
-        appendEvent(journalPath, {
-          event: "context_write_failed",
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-    appendEvent(journalPath, {
-      event: "context",
-      merged: contextResult.merged,
-      llmUsed: contextResult.llmUsed,
-      ...(contextResult.notice ? { notice: contextResult.notice } : {})
+      writeContext: async (state) => {
+        await session.execute(buildContextWriteSnippet(state), { timeoutMs: 5000 });
+      },
     });
-    const contextSection = contextResult.state?.general ?? prevCtx?.general ?? contextResult.notice;
+    const contextSection = pipeline.contextSection;
     // RF-207/208/209: register the execution context in AGENT_STATE under a
     // mnemonic key derived from the action's intent. Match-based update:
     // a similar existing entry is updated in place (no duplicate). The body
@@ -307,86 +299,12 @@ export const luareplTool = {
     // the previous `.slice(0, 20)` hid audit data. No arbitrary cap.
     const stateKeys = dump.ok ? ((dump.keys as string[]) ?? []) : [];
     if (dump.ok) lastStateKeys.set(projectRoot, stateKeys);
-    // RF-2003 / RF-2006 / RF-2008 / RF-2015-lua / RNF-2011 / RNF-205: drive the v3
-    // unsupervised-learning pipeline from the Lua tool's execute path, mirroring
-    // pyrepl.ts so the autoencoder + X-Means/k-NN clustering pass runs on every
-    // Lua turn when the learner is ON. luarepl does NOT own a Python session, so
-    // the learner CLI is launched under the interpreter resolved by
-    // learner-python.ts (PYREPL_PYTHON -> uv -> python3 chain). A missing
-    // learner never breaks the turn (graceful degradation).
-    const learningActive = recallLearningActive(projectRoot);
-    const { card: learningCard } = readLearningState(projectRoot);
-    // S3 (parity with pyrepl.ts): the [LEARNING] proposal is recorded once before
-    // render so it is never re-proposed in the same session.
-    const proposal = takeProactiveProposal(learningCard, { active: learningActive });
-    if (proposal) {
-      const requested = triggerSurfaceMark({
-        projectRoot,
-        extensionRoot: extensionRootPath,
-        signature: proposal.sig,
-      });
-      appendEvent(journalPath, {
-        event: "proactive_surfaced",
-        outcome: requested ? "requested" : "unavailable",
-        sig: proposal.sig,
-        source: "ts",
-      });
-    }
-    if (learningActive) {
-      // (1) Generate the situation interpretation (sub-LLM, <= 2000 chars).
-      const situationResult = await generateSituation(
-        { envBody: "", contextGeneral: contextSection, language: "lua", ok: result.ok },
-        narrativeQueryFor(rlm, signal),
-        recallLocale(),
-      );
-      if (situationResult.state) {
-        try { writeSituation(projectRoot, situationResult.state); }
-        catch (err) {
-          appendEvent(journalPath, {
-            event: "situation_write_failed",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      appendEvent(journalPath, {
-        event: "situation",
-        llmUsed: situationResult.llmUsed,
-        ...(situationResult.notice ? { notice: situationResult.notice } : {}),
-      });
-    }
-    // RF-2015: learner CLI interpreter resolution (hoisted out of the learningActive
-    // block so the RF-2004 record-turn path below can reuse the SAME interpreter).
-    let learnerOpts: { pythonBin?: string; argvPrefix?: string[] } = {};
-    if (learningActive) {
-      // (2) RF-2006/RF-2007: refresh the recommendations before the envelope
-      //     renders, so the [RECOMMENDED_ACTIONS] section always reflects the
-      //     latest pair universe (autoencoder + X-Means/k-NN pass).
-      learnerOpts = await learnerCliOptionsFor(projectRoot, {
-        onDegrade: (reason) =>
-          appendEvent(journalPath, { event: "learner_python_degraded", reason }),
-      });
-      // RF-LEARN-WARM-02: warm learner channel (one child per session) instead of a cold CLI.
-      await runRecommendCli(projectRoot, buildSituationBody(projectRoot), recallLearningTopK(projectRoot), {
-        pythonBin: learnerOpts.pythonBin,
-        argvPrefix: learnerOpts.argvPrefix,
-        ...(signal ? { signal } : {}),
-        onError: (info) =>
-          appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
-      });
-    }
-    // Build [LEARNING] / [SITUATION] / [RECOMMENDED_ACTIONS] bodies (omitted when
-    // the learner is off or the corresponding file is absent).
-    const situationSection = learningActive ? buildSituationBody(projectRoot) : undefined;
-    const recommendedActionsSection = learningActive
-      ? buildRecommendedActionsBody(projectRoot)
-      : undefined;
-    const learningSections = learningSectionsFor({
-      active: learningActive,
-      card: withProactiveProposal(learningCard, proposal),
-      situationBody: situationSection,
-      recommendedActionsBody: recommendedActionsSection,
-      projectRoot,
-    });
+    // D25: [LEARNING] / [SITUATION] / [RECOMMENDED_ACTIONS] bodies come from
+    // the shared pipeline (proposal, situation capture and refresh all live
+    // there now, under the adaptive per-turn deadline).
+    const learningActive = pipeline.learningActive;
+    const learningSections = pipeline.learningSections;
+    const learnerOpts = pipeline.learnerPython;
     const envelope = buildEnvelope({
       mcp: mcpSectionForTurn(projectRoot),
       // RF-CONF-03: this tool is the Lua surface; pyrepl owns the Python ENV shape.
@@ -402,30 +320,7 @@ export const luareplTool = {
       recommendedActions: learningSections.recommendedActions,
       // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
       dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
-      reflection: formatReflection(await generateReflection({
-        input: turnInput,
-        actionKind: payload.kind === "tool" ? "tool" : undefined,
-        output: buildToolText(result, null),
-        ok: result.ok,
-        ...(result.ok ? {} : { error: result.error }),
-        stateKeys: dump.ok ? ((dump.keys as string[]) ?? []) : [],
-        prevStateKeys,
-        durationMs,
-        scriptBytes: Buffer.byteLength(turnInput),
-        outputBytes: Buffer.byteLength(result.output),
-        truncated: false,
-        dumpOk: !!(dump as { ok?: boolean }).ok,
-      }, narrativeQueryFor(rlm, signal), "lua", recallLocale(),
-        // RF-typesafeai-toggle-reflect (round 4): wire jevDeps so the Jev score
-        // overrides the sub-LLM's [reinforcement] line when /polyrepl typesafeai
-        // is on. We load the credential from disk first so process.env.TYPESAFE_API_KEY
-        // is visible to the Jev Python helper before the kernel call.
-        // RF-typesafeai-any-repl: the gate/escalate kernel and the score provider both run on
-        // the dedicated Python channel, so a Lua turn gets the same Jev behaviour as PYREPL.
-        createJevPythonChannel(),
-        createJevScoreProvider(createJevPythonChannel()),
-      )),
-
+      reflection: pipeline.reflection,
     });
     // RF-2004: register the (environment, action, SCORE) pair of this turn. The score is the
     // [reinforcement] [score:+/-N] value carried by the reflection; it is MANDATORY and is
@@ -436,8 +331,8 @@ export const luareplTool = {
       if (turnScore !== undefined) {
         await runRecordTurnCli(
           projectRoot,
-          situationSection,
-          actionTextForTurn(contextResult.state?.general ?? prevCtx?.general, turnInput),
+          pipeline.situationFresh,
+          actionTextForTurn(pipeline.contextGeneral, turnInput),
           turnScore,
           undefined,
           {
@@ -452,8 +347,10 @@ export const luareplTool = {
       }
     }
     if (!result.ok) {
-      // RF-07: error propagated as exception -> isError: true in the LLM
-      throw new Error(envelope);
+      // RF-07: error propagated as exception -> isError: true in the LLM.
+      // F-REPLCORE-06: the throw used to happen BEFORE the 50KB/2000-line gate,
+      // so a failed turn with a huge output reached the model untruncated.
+      throw new Error(capModelText(envelope, projectRoot).text);
     }
     // RF-580/581/582: AUTOMATIC learning telemetry for EVERY turn (independent of what the model
     // did) plus the DETACHED consolidation trigger. Failures here never affect the turn.
@@ -513,8 +410,21 @@ export const luareplTool = {
       },
     };
     } finally {
-      try { session.kill(); } catch {}
-      sessions.delete(projectRoot);
+      // D38: managed rollover — the snapshot above is already written
+      // (Memento order kept). Evict the used session, await the confirmed
+      // termination of its process tree, and provision the tracked pre-warm
+      // for the next turn. The completed turn's interpreter is NEVER reused.
+      if (bootstrap) {
+        try {
+          await sessionPool.rollover(projectRoot, bootstrap);
+        } catch {
+          /* termination is best-effort; the turn outcome stands */
+        }
+      }
+      // RF-REPLCORE-02a (jev D5): the cleanup guards the unassigned session —
+      // safe on an undefined bootstrap AND on a rolled-over session (terminate()
+      // already cleared its child, so this is a no-op safety net, never a second kill).
+      try { bootstrap?.kill(); } catch {}
     }
   },
   /**

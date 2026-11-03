@@ -14,7 +14,7 @@
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
-import { randomBytes } from "node:crypto";
+import * as crypto from "node:crypto";
 import type { McpManager, McpServerStatus } from "./manager.js";
 import type { McpTurnBudget } from "./turn-budget.js";
 import {
@@ -27,6 +27,7 @@ import {
   type FrameTurn,
 } from "./frame-codec.js";
 import { resolveSocketPath, safeUnlinkSocket } from "./socket-path.js";
+import { channelTokensMatch } from "./channel-auth.js";
 
 export type SocketTransition =
   | { event: "channel_started"; socketPath: string; pid: number }
@@ -52,6 +53,12 @@ export interface McpSocketServerOptions {
   unref?: boolean;
   /** RF-CONF-11: every lifecycle transition is observable. */
   onTransition?: (event: SocketTransition) => void;
+  /**
+   * RF-CONF-16: token comparator seam. Defaults to the constant-time shared
+   * helper; a test may inject its own to observe that EVERY frame goes through
+   * one fixed-length comparison (never a `!==` short-circuit).
+   */
+  compareToken?: (received: unknown, expected: string) => boolean;
 }
 
 interface ClientState {
@@ -81,7 +88,7 @@ export class McpSocketServer {
   constructor(options: McpSocketServerOptions) {
     this.options = options;
     this.socketPath = options.socketPath ?? resolveSocketPath(options.projectRoot);
-    this.token = options.token ?? randomBytes(16).toString("hex");
+    this.token = options.token ?? crypto.randomBytes(16).toString("hex");
     this.maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
   }
 
@@ -203,7 +210,11 @@ export class McpSocketServer {
       return;
     }
     const request = parsed.request;
-    if (request.token !== this.token) {
+    // Constant-time comparison via the shared helper (RF-CONF-16): one
+    // fixed-length comparison per frame, no short-circuit, no length leak.
+    // Replay protection is NOT added — see channel-auth.ts header.
+    const tokensMatch = this.options.compareToken ?? channelTokensMatch;
+    if (!tokensMatch(request.token, this.token)) {
       this.transition({ event: "channel_protocol", reason: "bad token" });
       this.reply(state, {
         id: request.id,
@@ -247,6 +258,10 @@ export class McpSocketServer {
       const { message, error_class } = classify(err);
       this.reply(state, { id: request.id, ok: false, error: message, error_class });
     }
+  }
+
+  async stop(reason = "stopped"): Promise<void> {
+    return this.close(reason);
   }
 
   async close(reason = "closed"): Promise<void> {

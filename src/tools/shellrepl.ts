@@ -43,6 +43,7 @@ import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { ShellBackend } from "../repl/backend-shell.js";
 import { getPolyreplVersion } from "../version.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { capModelText, describeError } from "./model-text-cap.js";
 import { backendGuidelines } from "./conformance.js";
 import { consumeUnsafeConfirm } from "../repl/unsafe-confirm.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
@@ -202,6 +203,8 @@ export const shellreplTool = {
     },
   ): Promise<AgentToolResult<Record<string, unknown>>> {
     if (signal?.aborted) throw new Error("[CANCELLED] shell turn aborted before start");
+    // D33/D36: turn-entry timestamp anchors the adaptive narrative budget + host-call budget.
+    const turnEntryMs = Date.now();
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
@@ -254,12 +257,23 @@ export const shellreplTool = {
         stateKeys: [],
         agentVersion: currentAgentVersion(projectRoot),
         input: turnInput,
-        output: `Shell session error: ${e instanceof Error ? e.message : String(e)}`,
+        // F-REPLCORE-07: an OS/interpreter message is clamped to the RF-ANY-11 bound.
+        output: `Shell session error: ${describeError(e)}`,
         dump: { ok: false as const, reason: "session error" },
       });
+      // F-REPLCORE-06: the infra-failure envelope is model-facing text and goes
+      // through the same 50KB/2000-line gate as every other turn.
+      const capped = capModelText(envelope, projectRoot);
       return {
-        content: [{ type: "text" as const, text: envelope }],
-        details: { backend: "shell", version: "?", ok: false, envelope } satisfies ShellTurnDetails,
+        content: [{ type: "text" as const, text: capped.text }],
+        details: {
+          backend: "shell",
+          version: "?",
+          ok: false,
+          ...(capped.truncated ? { truncated: true } : {}),
+          ...(capped.fullPath ? { fullPath: capped.fullPath } : {}),
+          envelope,
+        } satisfies ShellTurnDetails,
       };
     }
     const durationMs = Date.now() - t0;
@@ -331,6 +345,7 @@ export const shellreplTool = {
     // (JSON string in the shell session); degradation is always graceful.
     const pipeline = await runLearnerPipeline({
       projectRoot,
+      turnEntryMs,
       language: "shell",
       code: turnInput,
       actionKind: payload.kind === "tool" ? "tool" : undefined,
@@ -397,7 +412,7 @@ export const shellreplTool = {
       envelope,
       reflection: pipeline.reflection,
       ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
-      ...(pipeline.situationSection ? { situationSection: pipeline.situationSection } : {}),
+      ...(pipeline.situationFresh ? { situationSection: pipeline.situationFresh } : {}),
       learningActive: pipeline.learningActive,
       signal,
       learnerPython: pipeline.learnerPython,

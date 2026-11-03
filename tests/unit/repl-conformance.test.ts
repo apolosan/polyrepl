@@ -141,13 +141,19 @@ describe("RF-CONF-13 — unsupervised-learning parity (proactive proposal + shar
     "src/tools/pyrepl.ts",
   ];
   for (const rel of LEARNER_PATHS) {
-    it(`${rel}: takes, marks and journals the proposal`, () => {
-      const src = read(rel);
-      expect(src).toContain("takeProactiveProposal(");
-      expect(src).toContain("triggerSurfaceMark(");
-      expect(src).toContain('"proactive_surfaced"');
-      expect(src).toContain("withProactiveProposal(");
-    });
+    if (rel === "src/repl/learner-pipeline.ts") {
+      it(`${rel}: takes, marks and journals the proposal`, () => {
+        const src = read(rel);
+        expect(src).toContain("takeProactiveProposal(");
+        expect(src).toContain("triggerSurfaceMark(");
+        expect(src).toContain('"proactive_surfaced"');
+        expect(src).toContain("withProactiveProposal(");
+      });
+    } else {
+      it(`${rel}: delegates the proposal flow to the shared pipeline`, () => {
+        expect(read(rel)).toContain("runLearnerPipeline(");
+      });
+    }
   }
   it("the CLI-delegating backends reach the gate through the shared pipeline", () => {
     for (const rel of ["src/tools/shellrepl.ts", "src/tools/juliaRepl.ts", "src/tools/sbclRepl.ts"]) {

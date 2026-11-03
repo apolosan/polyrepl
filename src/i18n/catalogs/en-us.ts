@@ -26,6 +26,7 @@ export const enUs: Record<string, string> = {
   "menu.status.clmProtected": "CLM protected blocks",
   "menu.status.clmRoles": "CLM role breakdown",
   "menu.status.typesafeai": "Typesafeai kill switch",
+  "typesafeai.prompt.apiKey": "Enter TYPESAFE_API_KEY: ",
   "menu.status.builtins": "Built-in tools active",
   "menu.status.extensions": "Other-extension tools active",
   "menu.status.locale": "UI locale",
@@ -52,6 +53,8 @@ export const enUs: Record<string, string> = {
   "menu.cmd.lisp.detail": "Switch the polyrepl tool backend to Common Lisp via SBCL.",
   "menu.cmd.language": "language [<id>]",
   "menu.cmd.language.detail": "List available UI locales, or switch to <id> (pt-br | en-us).",
+  "menu.cmd.panel": "panel [status|commands|toggles|settings]",
+  "menu.cmd.panel.detail": "Open the interactive control panel (falls back to this menu when headless).",
   "menu.cmd.toolOnOff": "on | off | activate | deactivate",
   "menu.cmd.toolOnOff.detail": "Toggle the polyrepl tool in/out of the active set (lockout guard keeps builtins/extensions).",
   "menu.cmd.onlyTool": "onlyTool on|off",
@@ -132,6 +135,7 @@ export const enUs: Record<string, string> = {
   "tool.alreadyInactive": "polyrepl tool: already inactive — no change (idempotent).",
   "tool.active": "polyrepl tool: ACTIVE (re-added to active set; {total} tools active).",
   "tool.inactive": "polyrepl tool: INACTIVE (removed from active set; L3 guard will auto-activate builtins+extensions in before_agent_start). {total} tools active.",
+  "tool.lockoutReadded": "polyrepl re-added: the active tool set was empty (lockout prevention). Intent flags unchanged — run /polyrepl on to restore it.",
 
   // Command description (RF-324) — static at registration time; locale-reactive via getter on the wrapper object.
   "cmd.description": "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends. Subcommands: '/polyrepl builtin|extension|lua|python|language|learning|typesafeai activate|on|deactivate|off [locale]'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off). The unsupervised learner (telemetry + pattern capture + consolidation) is OFF by default and toggled via '/polyrepl learning on|off'.",
@@ -147,6 +151,14 @@ export const enUs: Record<string, string> = {
   "tool.guideline.6": "polyrepl timeout_ms is parametrizable: min 100 ms, default 120000 ms (2 min), max 1800000 ms (30 min). Raise this when the script is expected to take longer than the default (e.g. npm install, cargo build, multi-step pipelines).",
   "tool.guideline.7": "polyrepl routes by STATE: the persisted hint in `.agent/polyrepl-state.json` (set ONLY by `/polyrepl <lang> on|off`) is the SOLE source of truth. DEFAULT_REPL ('shell' on Linux, 'python' elsewhere) is the no-hint fallback (RF-140, amended 2026-10-15). The per-call `language` parameter is REMOVED from the schema (RF-184 strict revision); legacy callers passing 'language' are silently ignored — agents and sub-agents MUST NOT execute Lua when the persisted hint is Python, and MUST NOT execute Python when the hint is Lua. There is no content-based detection: sending Lua syntax to a Python-active REPL is the agent's mistake and the Python kernel returns a syntax error.",
   "tool.guideline.8": "Library orientation — use polyrepl with the right library: numpy=arrays, scipy=algorithms, pandas=tables, scikit-learn=classical ML, torch=deep learning, tensorflow/keras=DL+serving, sympy=symbolic, numba=JIT, langgraph=agent graphs, matplotlib=figures. Before choosing, call helpers.libs.route('<task>') and read helpers.libs.guide('<name>'); the full reference is docs/LIBRARIES_REPORT.md. For tabular work prefer the helper packs (helpers.df, helpers.duck, helpers.stats) over raw library calls.",
+  "tool.guideline.onlyTool.1": "Use polyrepl for EVERY action via a TOOL CALL: `code` is `@tool <name> {json}` — never a script; polyrepl runs the named tool through pi's own pipeline.",
+  "tool.guideline.onlyTool.2": "The dispatchable tools are listed in the polyrepl description — call only those names; polyrepl hides every other declared tool from the model.",
+  "tool.guideline.onlyTool.3": "Match the target schema: polyrepl passes `args` through verbatim, so every required argument name and type must satisfy the tool's own parameters.",
+  "tool.guideline.onlyTool.4": "Send `@doctor` as polyrepl `code` for the session health report and the full registry; polyrepl executes no target tool on a doctor turn.",
+  "tool.guideline.onlyTool.5": "Use polyrepl output discipline: the nested call lands in [OUTPUT] with its call in [INPUT]; print only what the turn needs.",
+  "tool.guideline.onlyTool.6": "polyrepl timeout_ms stays parametrizable in tool mode (min 100 ms, default 120000 ms, max 1800000 ms); raise it when the target is slow.",
+  "tool.guideline.onlyTool.7": "polyrepl tool mode is STATE-driven: the `__polyrepl_only_tool__` flag in `.agent/polyrepl-state.json` selects this contract; `/polyrepl onlyTool off` restores scripts.",
+  "tool.guideline.onlyTool.8": "Library orientation for dispatched code — when polyrepl dispatches a code tool that uses a library, use the right one: numpy=arrays, scipy=algorithms, pandas=tables, scikit-learn=classical ML, torch=deep learning, tensorflow/keras=DL+serving, sympy=symbolic, numba=JIT, langgraph=agent graphs, matplotlib=figures. Before choosing, call helpers.libs.route('<task>') and read helpers.libs.guide('<name>'); the full reference is docs/LIBRARIES_REPORT.md. For tabular work prefer the helper packs (helpers.df, helpers.duck, helpers.stats) over raw library calls.",
 
   // Helpers preamble (RF-344)
   "helpers.preamble.python.intro": "Prefer helpers over raw Python stdlib -- they save tokens, enforce safety guards, and catch errors early.",

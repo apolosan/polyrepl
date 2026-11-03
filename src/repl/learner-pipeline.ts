@@ -22,13 +22,18 @@
 // envelope).
 
 import { buildSessionRlm, narrativeQueryFor } from "./rlm-wiring.js";
+import {
+  createNarrativeDeadline,
+  narrativeEffectiveBudgetMs,
+  narrativeTotalMs,
+} from "./narrative-deadline.js";
 import { loadIntoEnv as loadCredentialIntoEnv } from "./credential_env.js";
 import {
   generateContext,
   type AgentContextState,
   type PreviousContext,
 } from "./context.js";
-import { generateSituation, writeSituation } from "./situation.js";
+import { generateSituation, writeSituation, SITUATION_EMPTY_ENV_NOTICE } from "./situation.js";
 import {
   learningSectionsFor,
   readLearningState,
@@ -36,17 +41,20 @@ import {
 } from "./learning-status.js";
 import { recallLearningActive, recallLearningTopK } from "./learning-flag.js";
 import { takeProactiveProposal, withProactiveProposal } from "./learning-proactive.js";
-import { generateReflection, formatReflection } from "./reflection.js";
+import { generateReflection, formatReflection, type JevScoreDeps, type JevScoreResult } from "./reflection.js";
 import { createJevScoreProvider } from "./jev_score_provider.js";
-import { createJevPythonChannel } from "./jev_python_channel.js";
+import { createJevPythonChannel, type JevPythonChannel } from "./jev_python_channel.js";
+import { learnerChannelFor, type LearnerTurnChannel } from "./learner-channel.js";
 import { learnerCliOptionsFor } from "./learner-python.js";
 import {
   actionTextForTurn,
   buildRecommendedActionsBody,
-  buildSituationBody,
   parseReinforcementScore,
+  pythonRootDir,
+  resolveLearnerCommand,
   runRecommendCli,
   runRecordTurnCli,
+  type LearnerCliFailure,
 } from "./learning-v3.js";
 import {
   appendTelemetryIfLearning,
@@ -60,8 +68,8 @@ import { buildToolText, type TurnResult } from "../tools/format.js";
 import { recallLocale } from "../i18n/index.js";
 import { resolveExtensionRoot } from "./extension-root.js";
 
-/** RF-JR-93 / RF-LP-93: backends served by this shared pipeline. */
-export type LearnerPipelineLanguage = "julia" | "lisp" | "shell";
+/** RF-JR-93 / RF-LP-93 + D25: backends served by this shared pipeline (all six REPLs). */
+export type LearnerPipelineLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
 /** Structural subset of the pi turn context these hooks need. */
 export interface LearnerPipelineContext {
@@ -83,9 +91,33 @@ export interface LearnerPipelineInput {
   rawOutput: string;
   stateKeys: string[];
   prevStateKeys?: string[];
+  /** Session return values rendered after the output (`=> v` lines). Defaults to []. */
+  returns?: string[];
   dumpOk: boolean;
   ctx: LearnerPipelineContext;
   signal?: AbortSignal;
+  /** D33: turn-entry timestamp (Date.now() at the top of the backend execute()).
+   * Anchors the 15 s ceiling and the host-call budget. Defaults to pipeline start. */
+  turnEntryMs?: number;
+  /** D28: environment body for [SITUATION]. Blank/omitted => no situation call. */
+  envBody?: string;
+  /** D33: configured narrative total (default: narrativeTotalMs() from env). */
+  narrativeTotalMs?: number;
+  /** Injectable clock (default: Date.now). Tests pin it. */
+  now?: () => number;
+  /** Injectable timers (default: real setTimeout/clearTimeout). Tests pin them. */
+  setTimeoutFn?: (fn: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+  /** Test seam: direct sub-LLM query. Production leaves it undefined (built from ctx). */
+  llmQuery?: (prompt: string) => Promise<string>;
+  /** Test/override seam for Jev scoring. undefined: build the real provider; null: none. */
+  jevScoreProvider?: JevScoreDeps | null;
+  /** Test/override seam for the Jev gate kernel. undefined: real channel; null: skip the gate. */
+  jevKernel?: JevPythonChannel | null;
+  /** RF-2015: backend-resolved learner interpreter (py passes its kernel python). */
+  learnerPython?: LearnerPythonOptions;
+  /** Test seam for the recommendations refresh channel (production resolves one). */
+  recommendChannel?: LearnerTurnChannel;
   /** Language-specific read of `AGENT_STATE.context` (base64 JSON frame). */
   readContext: () => Promise<PreviousContext | null>;
   /** Language-specific write of `AGENT_STATE.context`. */
@@ -103,7 +135,11 @@ export interface LearnerPipelineResult {
   /** Turn output formatted exactly as the envelope [OUTPUT] must show it. */
   turnOutput: string;
   learningActive: boolean;
-  learnerPython: { pythonBin?: string; argvPrefix?: string[] };
+  learnerPython: LearnerPythonOptions;
+  /** Fresh situation text produced this turn, or undefined when none was (D28). */
+  situationFresh?: string;
+  /** D33: effective narrative budget actually enforced (adaptive). */
+  narrativeBudgetMs: number;
 }
 
 /** Extension root resolved once (jsrepl parity: the learner CLI is a Python module). */
@@ -116,21 +152,155 @@ function extensionRootPath(): string {
 /** Per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
 const learningTurnCounters = new Map<string, number>();
 
-/** Test isolation helper — forget the per-session turn counters. */
+/** D30: superseded by D50 — the refresh no longer runs under an awaited
+ * narrative cap (it runs as a tracked background job with its own budget).
+ * Kept exported: existing tests import the value. */
+export const RECOMMEND_CAP_MS = 1_000;
+/** D30: the Jev score gets its own 1,000 ms cap (bounded by the deadline's remainder). */
+export const JEV_CAP_MS = 1_000;
+/**
+ * D50: independent budget for the background recommend. It is deliberately NOT
+ * the narrative budget: the crossing turn legitimately runs ~10 s of local
+ * AE + clustering work, so the shared 1 s narrative cap must never apply.
+ */
+export const RECOMMEND_BACKGROUND_BUDGET_MS = 30_000;
+
+/**
+ * D50: single-flight background recommend tracking, per project root. The job
+ * is fire-and-track: the turn never awaits it. A new request while one is in
+ * flight is dropped (coalesced), never queued behind abandoned work.
+ */
+const backgroundRecommends = new Map<string, Promise<void>>();
+/** Roots with at least one completed background recommend this process. */
+const recommendCompleted = new Set<string>();
+
+/** Backend-resolved learner-CLI interpreter (RF-2015: the one carrying the learning deps). */
+export interface LearnerPythonOptions {
+  pythonBin?: string;
+  argvPrefix?: string[];
+}
+
+/** Test isolation helper — forget the per-session turn counters and background recommend tracking. */
 export function resetLearnerPipelineForTests(): void {
   learningTurnCounters.clear();
+  backgroundRecommends.clear();
+  recommendCompleted.clear();
+}
+
+/**
+ * D50: start one tracked background recommend for this root, or drop the
+ * request when one is already in flight (coalesce, never queue). The worker
+ * runs on a dedicated lane channel, so it can never block — or be blocked
+ * by — the record-turn path. Returns true when a run actually started.
+ */
+function kickBackgroundRecommend(opts: {
+  projectRoot: string;
+  envText: string;
+  topK: number | undefined;
+  pythonBin?: string;
+  argvPrefix?: string[];
+  channel?: LearnerTurnChannel;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  onError: (info: LearnerCliFailure) => void;
+}): boolean {
+  const { projectRoot } = opts;
+  if (backgroundRecommends.has(projectRoot)) return false;
+  let channel: LearnerTurnChannel | undefined;
+  const run = async (): Promise<void> => {
+    let reported = false;
+    const reportError = (info: LearnerCliFailure): void => {
+      if (reported) return;
+      reported = true;
+      try {
+        opts.onError(info);
+      } catch {
+        /* observer must never break the pool */
+      }
+    };
+    try {
+      const { command, argvPrefix } = resolveLearnerCommand({
+        ...(opts.pythonBin !== undefined ? { pythonBin: opts.pythonBin } : {}),
+        ...(opts.argvPrefix !== undefined ? { argvPrefix: opts.argvPrefix } : {}),
+      });
+      let runtimeDir = "";
+      try {
+        runtimeDir = pythonRootDir();
+      } catch {
+        runtimeDir = "";
+      }
+      channel = opts.channel ?? learnerChannelFor({ command, argvPrefix, runtimeDir, cwd: projectRoot, lane: "recommend" });
+      await runRecommendCli(projectRoot, opts.envText, opts.topK, {
+        ...(opts.pythonBin !== undefined ? { pythonBin: opts.pythonBin } : {}),
+        ...(opts.argvPrefix !== undefined ? { argvPrefix: opts.argvPrefix } : {}),
+        channel,
+        timeoutMs: opts.timeoutMs,
+        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+        execute: () => {
+          throw new Error("background recommend: no sync fallback");
+        },
+        onError: reportError,
+      });
+      recommendCompleted.add(projectRoot);
+    } catch (err) {
+      reportError({
+        mode: "recommend",
+        command: "learner-channel",
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      // D50: an unsettled/abandoned worker must never serve the next request:
+      // drop the dedicated channel so the next run spawns fresh.
+      try {
+        channel?.dispose?.();
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  const done = run();
+  backgroundRecommends.set(projectRoot, done);
+  // Clearing is idempotent and safe if a reset raced the completion.
+  // The trailing catch is belt-and-braces: run() is total, but a floating
+  // rejection must never escape into the host (unhandled rejection).
+  void done
+    .finally(() => {
+      if (backgroundRecommends.get(projectRoot) === done) backgroundRecommends.delete(projectRoot);
+    })
+    .catch(() => {});
+  return true;
 }
 
 /**
  * Phase 1: run the [CONTEXT]/[SITUATION]/[RECOMMENDED_ACTIONS]/[LEARNING]
  * pipelines and generate the [REFLECTION], using the sub-LLM (RLM) when the
  * host provides a model and the JEV channel when typesafeai is enabled.
+ *
+ * D25 orchestration graph (one shared non-resetting deadline per turn):
+ *   [CONTEXT] specific -> general -> ([SITUATION] -> [RECOMMENDED_ACTIONS])
+ *   IN PARALLEL WITH [REFLECTION] (+ Jev scoring inside the reflection branch).
+ * D33: the budget is adaptive — effective = min(configured, max(0,
+ * 15_000 - elapsed - 500)); 0 means immediate fallback.
+ * Every state write is guarded against a post-expiry write; every failure
+ * degrades to the documented fallback instead of throwing.
  */
 export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<LearnerPipelineResult> {
   const journalPath = journalPathFor(input.projectRoot);
-  const rlm = buildSessionRlm(input.ctx ?? {}, input.projectRoot);
+  const now = input.now ?? Date.now;
+  const setTimeoutFn = input.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimeoutFn = input.clearTimeoutFn ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const turnEntryMs = input.turnEntryMs ?? now();
+  const configured = input.narrativeTotalMs ?? narrativeTotalMs();
+  const effective = narrativeEffectiveBudgetMs(configured, now() - turnEntryMs);
+  const deadline = createNarrativeDeadline({ totalMs: effective, now, setTimeoutFn, clearTimeoutFn });
   // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
-  const llmQueryForTurn = narrativeQueryFor(rlm, input.signal);
+  // The injected test seam skips the host registry; production builds it here.
+  const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
+  const rawBase = input.llmQuery ?? narrativeQueryFor(rlm, input.signal, deadline);
+  // Per-phase bound: every narrative sub-call runs under the shared deadline,
+  // which rejects before the call starts once expired (production queries are
+  // additionally self-bounding; the double enforcement is idempotent).
+  const boundedQuery = (phase: string): ((prompt: string) => Promise<string>) | undefined =>
+    rawBase ? (prompt: string) => deadline.run(phase, () => rawBase(prompt)) : undefined;
   const learningActive = recallLearningActive(input.projectRoot);
   const { card: learningCard } = readLearningState(input.projectRoot);
   // RF-CONF-13 (RF-751 parity): the proposal is taken once per session from the card, marked
@@ -151,66 +321,139 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   }
   const uiLocale = recallLocale(input.projectRoot);
   const turnResult: TurnResult = input.ok
-    ? { ok: true, output: input.rawOutput, returns: [] }
+    ? { ok: true, output: input.rawOutput, returns: input.returns ?? [] }
     : { ok: false, output: input.rawOutput, error: input.error ?? "unknown" };
   const turnOutput = buildToolText(turnResult, null);
 
-  // --- [CONTEXT] (Memento): read previous general, generate the new one, write it back.
-  let prevCtx: PreviousContext | null = null;
+  // RF-typesafeai-credential-ts: publish TYPESAFE_API_KEY before any JEV
+  // channel is created (idempotent; never breaks the turn on credential I/O).
   try {
-    prevCtx = await input.readContext();
+    loadCredentialIntoEnv();
   } catch {
-    prevCtx = null;
+    /* never break the turn on credential I/O */
   }
-  const contextResult = await generateContext(
-    {
-      input: input.code,
-      output: turnOutput,
-      ok: input.ok,
-      ...(input.ok ? {} : { error: input.error ?? "unknown" }),
-      durationMs: input.durationMs,
-    },
-    prevCtx,
-    llmQueryForTurn,
-    undefined,
-    input.language,
-    uiLocale,
-  );
-  if (contextResult.state) {
+
+  // D25 branch A — [CONTEXT] chain (specific -> general). Never throws:
+  // generateContext degrades internally and the write is expiry-guarded.
+  const contextChain = (async () => {
+    let prevCtx: PreviousContext | null = null;
     try {
-      await input.writeContext(contextResult.state);
-    } catch (err) {
-      appendEvent(journalPath, {
-        event: "context_write_failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
+      prevCtx = await input.readContext();
+    } catch {
+      prevCtx = null;
     }
-  }
-  appendEvent(journalPath, {
-    event: "context",
-    merged: contextResult.merged,
-    llmUsed: contextResult.llmUsed,
-    ...(contextResult.notice ? { notice: contextResult.notice } : {}),
-  });
+    const contextResult = await generateContext(
+      {
+        input: input.code,
+        output: turnOutput,
+        ok: input.ok,
+        ...(input.ok ? {} : { error: input.error ?? "unknown" }),
+        durationMs: input.durationMs,
+      },
+      prevCtx,
+      rawBase,
+      undefined,
+      input.language,
+      uiLocale,
+      deadline,
+    );
+    if (contextResult.state) {
+      if (!deadline.expired()) {
+        try {
+          await input.writeContext(contextResult.state);
+        } catch (err) {
+          appendEvent(journalPath, {
+            event: "context_write_failed",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      } else {
+        appendEvent(journalPath, { event: "context_write_skipped", reason: "narrative budget exceeded" });
+      }
+    }
+    appendEvent(journalPath, {
+      event: "context",
+      merged: contextResult.merged,
+      llmUsed: contextResult.llmUsed,
+      ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+    });
+    return { contextResult, prevCtx };
+  })();
+
+  // D25 branch B — [REFLECTION] (+ Jev scoring inside). Starts together with
+  // branch A; generateReflection never throws (fail-open notices inside).
+  const reflectionTask = (async (): Promise<string> => {
+    const kernel = input.jevKernel === null ? undefined : (input.jevKernel ?? createJevPythonChannel());
+    const rawProvider = input.jevScoreProvider === null
+      ? undefined
+      : (input.jevScoreProvider ?? createJevScoreProvider(createJevPythonChannel()));
+    // D30: the Jev score gets its own 1,000 ms cap bounded by the remainder.
+    // Fail open: expiry/degradation yields a null score (never fabricated) and
+    // the hybrid path keeps the LLM prose + LLM score.
+    const jevDeps: JevScoreDeps | undefined = rawProvider
+      ? {
+          scoreReflection: (inp) => deadline.run("reflection.jev", () => rawProvider.scoreReflection(inp), JEV_CAP_MS).catch(
+            (): JevScoreResult => ({ score: null, reason: "jev budget exceeded" }),
+          ),
+        }
+      : undefined;
+    return formatReflection(await generateReflection(
+      {
+        input: input.code,
+        actionKind: input.actionKind,
+        output: turnOutput,
+        ok: input.ok,
+        ...(input.ok ? {} : { error: input.error ?? "unknown" }),
+        stateKeys: input.stateKeys,
+        prevStateKeys: input.prevStateKeys,
+        durationMs: input.durationMs,
+        scriptBytes: Buffer.byteLength(input.code),
+        outputBytes: Buffer.byteLength(input.rawOutput),
+        truncated: false,
+        dumpOk: input.dumpOk,
+      },
+      boundedQuery("reflection.query"),
+      input.language,
+      uiLocale,
+      // RF-typesafeai-any-repl: the JEV gate/escalate/score snippets are PYTHON.
+      // Creating the channel is lazy; the warm worker only spawns on first use.
+      kernel,
+      jevDeps,
+    ));
+  })();
+
+  const [{ contextResult, prevCtx }, reflection] = await Promise.all([contextChain, reflectionTask]);
   const contextGeneral = contextResult.state?.general ?? prevCtx?.general;
   const contextSection = contextGeneral ?? contextResult.notice;
 
-  // --- [SITUATION] + recommendations refresh (learner ON only).
-  let learnerPython: { pythonBin?: string; argvPrefix?: string[] } = {};
-  if (learningActive) {
+  // --- [SITUATION] (learner ON only). D44: skip the call ONLY when both
+  // actual inputs are empty — the environment body AND the rolling context.
+  // A newly generated context already counts (never infer emptiness from
+  // "first turn"); it reaches the prompt as "Rolling context so far:".
+  const envText = (input.envBody ?? "").trim();
+  const hasEnv = envText !== "";
+  const hasContext = (contextGeneral ?? "").trim() !== "";
+  let freshSituation: string | undefined;
+  let situationSection: string | undefined;
+  if (learningActive && (hasEnv || hasContext)) {
     const situationResult = await generateSituation(
-      { envBody: "", contextGeneral, language: input.language, ok: input.ok },
-      llmQueryForTurn,
+      { envBody: envText, contextGeneral, language: input.language, ok: input.ok },
+      boundedQuery("situation.query"),
       uiLocale,
     );
     if (situationResult.state) {
-      try {
-        writeSituation(input.projectRoot, situationResult.state);
-      } catch (err) {
-        appendEvent(journalPath, {
-          event: "situation_write_failed",
-          error: err instanceof Error ? err.message : String(err),
-        });
+      if (!deadline.expired()) {
+        freshSituation = situationResult.state.text;
+        try {
+          writeSituation(input.projectRoot, situationResult.state);
+        } catch (err) {
+          appendEvent(journalPath, {
+            event: "situation_write_failed",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      } else {
+        appendEvent(journalPath, { event: "situation_write_skipped", reason: "narrative budget exceeded" });
       }
     }
     appendEvent(journalPath, {
@@ -218,20 +461,39 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       llmUsed: situationResult.llmUsed,
       ...(situationResult.notice ? { notice: situationResult.notice } : {}),
     });
-    // The learner CLI is a PYTHON module; the Julia/SBCL interpreters cannot run
-    // it, so resolve the Python interpreter that carries the learning deps.
-    learnerPython = await learnerCliOptionsFor(input.projectRoot, {
-      onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
-    });
-    // RF-LEARN-WARM-02: warm learner channel; the sync CLI remains the degradation path.
-    await runRecommendCli(input.projectRoot, buildSituationBody(input.projectRoot), recallLearningTopK(input.projectRoot), {
-      ...learnerPython,
-      ...(input.signal ? { signal: input.signal } : {}),
+    situationSection = freshSituation ?? situationResult.notice;
+  } else if (learningActive) {
+    situationSection = SITUATION_EMPTY_ENV_NOTICE;
+    appendEvent(journalPath, { event: "situation", llmUsed: false, notice: SITUATION_EMPTY_ENV_NOTICE });
+  }
+
+  // --- [RECOMMENDED_ACTIONS] refresh (learner ON + fresh situation only).
+  // D50: fire-and-track background refresh — never awaited by the turn. The
+  // section shows the latest completed background run, and is omitted when
+  // none completed yet (fail open instead of showing a stale or partial list).
+  // A new request while one is in flight is dropped (coalesced), never queued.
+  let learnerPython: LearnerPythonOptions = input.learnerPython ?? {};
+  if (learningActive && freshSituation !== undefined) {
+    // The learner CLI is a PYTHON module; backends without a Python session
+    // resolve the interpreter that carries the learning deps (RF-2015).
+    if (!input.learnerPython) {
+      learnerPython = await learnerCliOptionsFor(input.projectRoot, {
+        onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
+      });
+    }
+    kickBackgroundRecommend({
+      projectRoot: input.projectRoot,
+      envText: freshSituation,
+      topK: recallLearningTopK(input.projectRoot),
+      pythonBin: learnerPython.pythonBin,
+      argvPrefix: learnerPython.argvPrefix,
+      channel: input.recommendChannel,
+      timeoutMs: RECOMMEND_BACKGROUND_BUDGET_MS,
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
       onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
     });
   }
-  const situationSection = learningActive ? buildSituationBody(input.projectRoot) : undefined;
-  const recommendedActionsSection = learningActive
+  const recommendedActionsSection = recommendCompleted.has(input.projectRoot)
     ? buildRecommendedActionsBody(input.projectRoot)
     : undefined;
   const learningSections = learningSectionsFor({
@@ -241,41 +503,6 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     recommendedActionsBody: recommendedActionsSection,
     projectRoot: input.projectRoot,
   });
-
-  // RF-typesafeai-credential-ts: publish TYPESAFE_API_KEY from the credential
-  // store into process.env before the JEV channel is created, so a session
-  // that only used Julia/Lisp still reaches the Jev scorer. Idempotent; never
-  // breaks the turn on credential I/O.
-  try {
-    loadCredentialIntoEnv();
-  } catch {
-    /* never break the turn on credential I/O */
-  }
-
-  // --- [REFLECTION]: sub-LLM prose + JEV [reinforcement] when typesafeai is ON.
-  const reflection = formatReflection(await generateReflection(
-    {
-      input: input.code,
-      actionKind: input.actionKind,
-      output: turnOutput,
-      ok: input.ok,
-      ...(input.ok ? {} : { error: input.error ?? "unknown" }),
-      stateKeys: input.stateKeys,
-      prevStateKeys: input.prevStateKeys,
-      durationMs: input.durationMs,
-      scriptBytes: Buffer.byteLength(input.code),
-      outputBytes: Buffer.byteLength(input.rawOutput),
-      truncated: false,
-      dumpOk: input.dumpOk,
-    },
-    llmQueryForTurn,
-    input.language,
-    uiLocale,
-    // RF-typesafeai-any-repl: the JEV gate/escalate/score snippets are PYTHON.
-    // Creating the channel is lazy; the warm worker only spawns on first use.
-    createJevPythonChannel(),
-    createJevScoreProvider(createJevPythonChannel()),
-  ));
 
   return {
     contextSection,
@@ -287,6 +514,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     turnOutput,
     learningActive,
     learnerPython,
+    ...(freshSituation !== undefined ? { situationFresh: freshSituation } : {}),
+    narrativeBudgetMs: effective,
   };
 }
 

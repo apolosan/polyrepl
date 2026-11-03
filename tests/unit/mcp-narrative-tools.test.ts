@@ -169,28 +169,35 @@ describe("RF-NMCP-024: narrative sub-LLM calls are tool-less", () => {
     expect(captured[0]!.opts?.signal).toBe(controller.signal);
   });
 
-  it("RF-NMCP-024.8 (wiring invariant): every backend feeds its narrative generators narrativeQueryFor and keeps the host path tool-enabled", async () => {
+  it("RF-NMCP-024.8 (wiring invariant): backends delegate narrative to the shared pipeline, which feeds its generators narrativeQueryFor; host path stays tool-enabled", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const root = process.cwd();
-    const narrativeFiles = [
+    // Delegation: every backend hands the narrative phase to the shared pipeline.
+    for (const rel of [
       "src/tools/pyrepl.ts",
       "src/tools/jsrepl.ts",
-      "src/repl/learner-pipeline.ts",
       "src/tools/luarepl.ts",
-    ];
-    for (const rel of narrativeFiles) {
+      "src/tools/shellrepl.ts",
+      "src/tools/juliaRepl.ts",
+      "src/tools/sbclRepl.ts",
+    ]) {
       const src = fs.readFileSync(path.join(root, rel), "utf8");
-      expect(src, `${rel} must build its narrative query via narrativeQueryFor`).toContain(
-        "narrativeQueryFor(",
+      expect(src, `${rel} must delegate its narrative phase to runLearnerPipeline`).toContain(
+        "runLearnerPipeline(",
       );
-      // No raw tool-enabled narrative closure may survive (the host handler
-      // uses rlm.llmQuery(req.prompt, ...) — a different, host-owned shape).
-      expect(
-        src.includes("rlm.llmQuery(prompt, { signal })"),
-        `${rel}: inline tool-enabled narrative closure must be replaced by narrativeQueryFor`,
-      ).toBe(false);
     }
+    // Wiring: the shared pipeline builds the narrative query via narrativeQueryFor.
+    const pipe = fs.readFileSync(path.join(root, "src/repl/learner-pipeline.ts"), "utf8");
+    expect(pipe, "pipeline must build its narrative query via narrativeQueryFor").toContain(
+      "narrativeQueryFor(",
+    );
+    // No raw tool-enabled narrative closure may survive (the host handler
+    // uses rlm.llmQuery(req.prompt, ...) — a different, host-owned shape).
+    expect(
+      pipe.includes("rlm.llmQuery(prompt, { signal })"),
+      "pipeline: inline tool-enabled narrative closure must be replaced by narrativeQueryFor",
+    ).toBe(false);
     // The host-call handler of the three continuation-channel backends keeps
     // the tool-enabled default (RF-NMCP-008 surface for REPL scripts).
     for (const rel of ["src/tools/pyrepl.ts", "src/tools/jsrepl.ts", "src/tools/luarepl.ts"]) {

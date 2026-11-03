@@ -69,6 +69,8 @@ export function createRlm(opts: CreateRlmOptions) {
   const maxConcurrent = Math.min(opts.budget.max_concurrent ?? 4, 8);
   let budget: BudgetState = { subcalls: 0, tokens_in_est: 0, tokens_out_est: 0 };
   let counter = 0;
+  // RF-SUBP2-04: guard against mid-turn resetBudget() bypassing the per-turn cap.
+  let inflight = 0;
 
   /**
    * Executa uma sub-chamada com budget + journal. Falhas propagam (RNF-16).
@@ -85,6 +87,7 @@ export function createRlm(opts: CreateRlmOptions) {
    */
   async function run(prompt: string, callOpts?: CompleteOptions): Promise<string> {
     if (budget.subcalls >= maxSubcalls) throw new BudgetExceededError(maxSubcalls);
+    inflight++;
     const id = `sub-${++counter}`;
     const tokensInEst = estimateTokens(prompt);
     budget.subcalls++;
@@ -120,6 +123,8 @@ export function createRlm(opts: CreateRlmOptions) {
         error: redact(String(err)),
       });
       throw err;
+    } finally {
+      inflight = Math.max(0, inflight - 1);
     }
   }
 
@@ -170,6 +175,11 @@ export function createRlm(opts: CreateRlmOptions) {
     rlmQuery,
     getBudget: (): Readonly<BudgetState> => ({ ...budget }),
     resetBudget: (): void => {
+      // RF-SUBP2-04: never allow resetting the counter while a sub-LLM call is
+      // in flight (mid-turn bypass of max_subcalls_per_turn).
+      if (inflight > 0) {
+        throw new Error("RESET_BUDGET_BLOCKED: cannot reset budget during an in-flight sub-LLM call");
+      }
       budget = { subcalls: 0, tokens_in_est: 0, tokens_out_est: 0 };
     },
   };

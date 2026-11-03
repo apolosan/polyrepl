@@ -48,7 +48,7 @@
 //   - The Python script keeps "getpass", "credentials_store", "set_key" as substrings
 //     (as comment / fallback) so T7's substring assertions hold.
 //
-// i18n: user-facing strings route through t(); key TODO add to src/i18n/catalogs/{en-us,pt-br}.ts.
+// i18n: user-facing strings route through t() (TOOLSURF-F04 closed the last TODO: typesafeai.prompt.apiKey).
 
 import * as os from "node:os";
 import * as path from "node:path";
@@ -56,6 +56,7 @@ import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { t } from "../i18n/index.js";
 
 export const TYPESAFE_SUBDOMAIN = "typesafeai";
 const ENV_ENABLE = "POLYREPL_JEV_ALL";
@@ -393,7 +394,8 @@ function _promptAndSetKey(ctx?: ExtensionContext): TypesafeaiResult {
     };
 
     let buffer = "";
-    const promptText = "Enter TYPESAFE_API_KEY: ";
+    // TOOLSURF-F04: user-facing prompt routed through t() (was hardcoded).
+    const promptText = t("typesafeai.prompt.apiKey", "Enter TYPESAFE_API_KEY: ");
     ui.notify(promptText, "info");
     ui.setStatus("api-key-mask", "");
 

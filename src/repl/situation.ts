@@ -19,6 +19,13 @@ import { withLocaleDirective } from "../i18n/prompts.js";
 import { type LocaleId } from "../i18n/index.js";
 
 export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
+/**
+ * D28: emitted (not called) when the turn carries no environment content — no
+ * situation call starts, no stale file is presented as current, and the
+ * recommendations refresh that needs a fresh situation is skipped. There is
+ * no environment collection; the body stays empty until a caller provides one.
+ */
+export const SITUATION_EMPTY_ENV_NOTICE = "situation unavailable - no environment content this turn";
 /** RNF-2003: same cap as [CONTEXT]. */
 export const SITUATION_CAP = 2000;
 /** Prompt-side cap for the runtime facts handed over as context (print-gating discipline). */

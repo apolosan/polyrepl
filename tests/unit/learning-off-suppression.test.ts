@@ -251,13 +251,17 @@ describe("RNF-2010 single decision point in the tool wiring", () => {
   // RNF-2010: the leak came from the wiring deciding visibility on its own. The envelope fields must
   // come from exactly one decision function, and the flag must be read through one accessor.
   it("RNF-2010 pyrepl.ts routes every learning section through learningSectionsFor", () => {
+    // Delegation: the backend hands the narrative phase to the shared pipeline.
     const src = fs.readFileSync(path.join(process.cwd(), "src/tools/pyrepl.ts"), "utf8");
+    expect(src).toContain("runLearnerPipeline(");
     expect(src).not.toMatch(/learningBodyFor\s*\(/);
-    expect(src.match(/learningSectionsFor\s*\(/g) ?? []).toHaveLength(1);
-    expect(src).toContain("readLearningState(");
     expect(src).not.toMatch(/readLearningStatus\s*\(/);
     expect(src).toMatch(/learning:\s*learningSections\./);
     expect(src).toMatch(/situation:\s*learningSections\./);
     expect(src).toMatch(/recommendedActions:\s*learningSections\./);
+    // The single decision point lives in the shared pipeline.
+    const pipeline = fs.readFileSync(path.join(process.cwd(), "src/repl/learner-pipeline.ts"), "utf8");
+    expect(pipeline.match(/learningSectionsFor\s*\(/g) ?? []).toHaveLength(1);
+    expect(pipeline).toContain("readLearningState(");
   });
 });

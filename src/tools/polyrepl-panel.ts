@@ -125,6 +125,7 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.libraries", key: "menu.cmd.libraries" },
   { id: "cmd.binaries", key: "menu.cmd.binaries" },
   { id: "cmd.toolOnOff", key: "menu.cmd.toolOnOff" },
+  { id: "cmd.panel", key: "menu.cmd.panel" },
 ];
 
 const REPL_CHOICES: readonly string[] = ["lua", "python", "js", "julia", "lisp", "shell"];
@@ -234,12 +235,19 @@ export function buildPolyreplPanelModel(
   const yn = (value: boolean): string =>
     value ? `\u2713 ${t("menu.status.yes")}` : `\u2717 ${t("menu.status.no")}`;
 
+  // TOOLSURF-F03: delegation-aware CLM readouts (parity with the text menu in
+  // builtin-toggle.ts). When pi-clm owns the domain, show the delegated label
+  // instead of the raw persisted flag. Uses detectClmProvider() as-is.
+  const clmProvider = detectClmProvider();
+  const clmModeLabel =
+    clmProvider.owner === "pi-clm" ? t("menu.status.clmDelegated") : recallClmActive(root);
+
   const statusRows: PolyreplPanelRow[] = [
     { id: "status.repl", kind: "readout", label: t("menu.status.activeRepl"), value: repl },
     { id: "status.tool", kind: "readout", label: t("menu.status.tool"), value: yn(polyreplActive) },
     // RF-CLM-PANEL-STATUS-01..08: CLM context-management readouts.
-    { id: "status.clm.mode", kind: "readout", label: t("menu.status.clm"), value: recallClmActive(root) },
-    { id: "status.clm.tool", kind: "readout", label: t("menu.status.clmTool"), value: yn(recallClmActive(root) !== "off") },
+    { id: "status.clm.mode", kind: "readout", label: t("menu.status.clm"), value: clmModeLabel },
+    { id: "status.clm.tool", kind: "readout", label: t("menu.status.clmTool"), value: yn(clmProvider.polyreplClmActive) },
     { id: "status.clm.session", kind: "readout", label: t("menu.status.clmSession"), value: clmSessionId() },
     ...buildClmSnapshotReadouts(root),
     { id: "status.learning", kind: "readout", label: t("menu.status.learning"), value: yn(learningOn) },

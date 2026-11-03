@@ -18,6 +18,7 @@ import {
   registerPolyreplCommand,
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
+import { setToolRegistryApi } from "./repl/builtin-guard.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
 import { liveContextTool } from "./clm/live-context-tool.js";
 import { installClmEarlyHooks, registerClmSurface } from "./clm/wiring.js";
@@ -105,6 +106,16 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   setBuiltinGuard((root) => {
     applyRf12Baseline(pi, root);
     applyToolActivationGuard(pi, root);
+  });
+  // RF-ONLYTOOL-ANY-22/23 (JEV ruling, pane wM:p1B: lazy activation at dispatch time;
+  // pi 1.5.0 has no ctx.getAllTools, so the registry comes from the extension API).
+  // Injected ONCE at load; the only module-level bridge. Dispatch reads it via
+  // getToolRegistryApi() and activates in memory only — never persisted.
+  setToolRegistryApi({
+    getAllTools: () =>
+      pi.getAllTools() as unknown as Array<{ name: string; sourceInfo?: { source?: string } }>,
+    getActiveTools: () => pi.getActiveTools(),
+    setActiveTools: (names) => pi.setActiveTools(names),
   });
   pi.on("session_start", async (_event, _ctx) => {
     // RF-1113: the TOOL-mode flag is read from the SESSION's project root (the tool
@@ -194,7 +205,13 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   pi.on("before_agent_start", async (_event, ctx) => {
     const turnRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
     applyRf12Baseline(pi, turnRoot);
-    applyToolActivationGuard(pi, turnRoot);
+    // TOOLSURF-F01 follow-through: surface the lockout-prevention notice so
+    // the user sees why polyrepl is back in the active set. Best-effort: a
+    // missing ui.notify never breaks the turn.
+    const lockoutNotice = applyToolActivationGuard(pi, turnRoot);
+    if (typeof lockoutNotice === "string" && lockoutNotice.length > 0) {
+      (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.(lockoutNotice, "warning");
+    }
   });
 
   // RF-TOGGLE-IMMEDIATE (immediate enforcement): `/polyrepl off` removes the

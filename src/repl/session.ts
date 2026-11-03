@@ -6,7 +6,7 @@
 // process-group kill semantics are backend-aware while Lua stays byte-identical.
 // USER DECISION (2026-08-26): no rep.lua/luarepl — active interpreter is direct.
 import { t } from "../i18n/index.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -120,7 +120,15 @@ export class ReplSession {
    *  cwd = project root — the kernel the bridge launches inherits both. */
   async start(opts: Partial<SessionOptions> = {}): Promise<void> {
     this.killedByUser = false;
-    const interp = this.discovery ?? (await this.backend.discover({ overrideBin: opts.luaBin ?? process.env.LUAREPL_LUA, projectRoot: this.projectRoot }));
+    // RF-79 / D21: the override that reaches `discover()` must be the one the ACTIVE backend
+    // understands — `PYREPL_PYTHON` for python, `LUAREPL_LUA` otherwise. Threading only
+    // `LUAREPL_LUA` made a broken PYREPL_PYTHON invisible: discovery silently fell through to
+    // uv/system python3, the boot "succeeded" and the RF-79 failure never rejected.
+    // An explicit `opts.luaBin` (restart(), tests) still wins over the environment.
+    const envBin = this.backend.language === "python" ? process.env.PYREPL_PYTHON : process.env.LUAREPL_LUA;
+    const trimmedEnvBin = typeof envBin === "string" ? envBin.trim() : "";
+    const overrideBin = opts.luaBin ?? (trimmedEnvBin === "" ? undefined : trimmedEnvBin);
+    const interp = this.discovery ?? (await this.backend.discover({ overrideBin, projectRoot: this.projectRoot }));
     if (!this.discovery) this.discovery = interp;
     const isPy = this.backend.language === "python";
     const isJs = this.backend.language === "js";
@@ -387,7 +395,8 @@ export class ReplSession {
       for (const pid of session.pendingPids) session.killGroup(pid, "SIGKILL");
     });
   }
-  kill(): void {
+  /** Best-effort cleanup of the live mirror directory (shared by kill/terminate). */
+  private releaseMirrorStore(): void {
     // RF-W2.4: best-effort cleanup of the live mirror directory. Fire-and-forget;
     // a failure here must not delay the shutdown sequence.
     if (this.mirrorStore) {
@@ -397,6 +406,9 @@ export class ReplSession {
         console.warn("polyrepl: failed to cleanup CLM mirror store", e);
       });
     }
+  }
+  kill(): void {
+    this.releaseMirrorStore();
     this.killedByUser = true;
     if (this.child) {
       const pid = this.child.pid ?? 0;
@@ -420,6 +432,39 @@ export class ReplSession {
       })();
     }
     this.child = null;
+  }
+  /** D39: terminate the owned process tree and AWAIT its confirmed end.
+   *  Graceful shutdown first (the bridge tears its kernel down itself),
+   *  then group SIGKILL, then confirmation polling. Returns true when the
+   *  tree is confirmed gone within the bound. Never throws. */
+  async terminate(opts?: TerminateTreeOptions): Promise<boolean> {
+    this.releaseMirrorStore();
+    this.killedByUser = true;
+    const child = this.child;
+    this.child = null;
+    if (!child) return true;
+    const pid = child.pid ?? 0;
+    if (pid) this.pendingPids.add(pid);
+    const outcome = terminateProcessTree(child, {
+      graceful: this.backend.language === "python"
+        ? () => {
+            try {
+              child.stdin?.write(buildCmdShutdown() + "\n");
+            } catch {
+              /* already closed */
+            }
+          }
+        : undefined,
+      ...(opts ?? {}),
+    }).finally(() => {
+      if (pid) this.pendingPids.delete(pid);
+    });
+    this.terminating = outcome.then(() => undefined);
+    try {
+      return await outcome;
+    } catch {
+      return false;
+    }
   }
   /** M3b: raw protocol line into the bridge stdin (test hooks / control ops). */
   pythonCmdLine(line: string): void {
@@ -595,6 +640,14 @@ export class ReplSession {
     if (isPy) this.pyBridgeLines = [];
     const stdin = child.stdin;
     const stdout = child.stdout;
+    // RF-REPLCORE-08 / D22: a dead child's stdin reports EPIPE / ERR_STREAM_DESTROYED
+    // asynchronously. With no listener that becomes an uncaughtException and takes the
+    // worker down. Attach ONCE per child stream (never removed, so a late error during
+    // cleanup stays guarded); the turn's own `exit`/write-callback path reports the
+    // failure, so the stream-level error itself is swallowed.
+    if (stdin.listenerCount("error") === 0) {
+      stdin.on("error", () => { /* surfaced by the turn's failure path */ });
+    }
     // RF-ECHO: one cleanup closure so every resolve path strips the same way,
     // including the exact echoed input line (readline-backed REPLs echo it).
     const strip = (raw: string): string =>
@@ -793,7 +846,16 @@ export class ReplSession {
       child.once("exit", onExit);
       this.echoSkipped = false;
       this.pendingEchoLine = line.trimEnd();
-      stdin.write(line);
+      try {
+        stdin.write(line, (err) => {
+          // RF-REPLCORE-08 / D22: a write into a dead child fails asynchronously (EPIPE).
+          // Route it into the turn's normal failure path instead of an unhandled error.
+          if (err && !settled) onExit();
+        });
+      } catch {
+        // Synchronous variant (ERR_STREAM_DESTROYED): same normal failure path.
+        if (!settled) onExit();
+      }
     });
   }
 }
@@ -853,3 +915,413 @@ export function getHelpersPreamble(language: "lua" | "python" | "js" | "julia" |
 }
 
 
+
+// ============================================================================
+// Managed session rollover (D38/D39): fresh session per turn (RF-03) with a
+// pre-warmed replacement and CONFIRMED process-tree termination.
+//
+// The previous per-turn teardown was fire-and-forget (kill() assigns
+// this.terminating and returns); nothing awaited the bridge/kernel exit, so
+// every turn leaked an orphaned bridge.py + ipykernel pair. The rollover
+// below replaces it: evict the used session, await the confirmed end of its
+// process tree (bridge + kernel descendants), and provision exactly one
+// tracked pre-warm for the next turn. The completed turn's interpreter is
+// NEVER reused.
+// ============================================================================
+
+/** D39: idle bound for an unconsumed pre-warmed session (no leak when turns stop). */
+export const ROLLOVER_IDLE_MS = 120_000;
+/** Graceful-exit window before SIGKILL. Matches the historical kill() 3 s. */
+export const ROLLOVER_GRACE_MS = 3_000;
+/** Bound for confirmed tree termination. Rollover/shutdown never hang past this per session. */
+export const ROLLOVER_CONFIRM_MS = 10_000;
+/** Confirmation poll interval. */
+export const ROLLOVER_CONFIRM_POLL_MS = 50;
+/** Bound for awaiting in-flight pre-warm boots during shutdown (late arrivals self-terminate). */
+export const ROLLOVER_SHUTDOWN_SETTLE_MS = 5_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(cond: () => boolean, budgetMs: number, pollMs: number): Promise<boolean> {
+  const start = Date.now();
+  for (;;) {
+    if (cond()) return true;
+    if (Date.now() - start >= budgetMs) return cond();
+    await sleep(Math.min(pollMs, Math.max(0, budgetMs - (Date.now() - start))));
+  }
+}
+
+/** True when no live process has this pid (EPERM = alive but unpermitted). */
+function childGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== "EPERM";
+  }
+}
+
+/**
+ * True when the process group holds no members; null when pgrep is
+ * unavailable (caller falls back to the leader check). pgrep exits 1 on
+ * "no processes matched" — that IS the drained signal.
+ */
+function groupDrained(pgid: number): boolean | null {
+  try {
+    const out = execFileSync("pgrep", ["-g", String(pgid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return out.trim() === "";
+  } catch (err) {
+    return (err as { status?: unknown })?.status === 1 ? true : null;
+  }
+}
+
+/** Group SIGKILL + pkill belt (mirrors the exit-guard shape). Best-effort. */
+function killTree(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+  try {
+    execFileSync("pkill", ["-KILL", "-g", String(pid)], { stdio: "ignore" });
+  } catch {
+    /* best effort (pgrep/pkill absent, already gone) */
+  }
+}
+
+export interface TerminateTreeOptions {
+  /** Graceful shutdown hook (e.g. bridge shutdown command). Best-effort. */
+  graceful?: () => void;
+  /** Wait for natural exit before SIGKILL. Default ROLLOVER_GRACE_MS. */
+  graceMs?: number;
+  /** Bound for confirmed termination. Default ROLLOVER_CONFIRM_MS. */
+  confirmMs?: number;
+  /** Confirmation poll interval. Default ROLLOVER_CONFIRM_POLL_MS. */
+  pollMs?: number;
+}
+
+/**
+ * Terminate one process tree and AWAIT its confirmed end: graceful hook,
+ * bounded natural-exit wait, group SIGKILL, then leader + group-drain
+ * polling. Returns true when the tree is confirmed gone within the bound.
+ * Never throws; never hangs past grace + confirm.
+ */
+export async function terminateProcessTree(
+  child: ChildProcess | null | undefined,
+  opts: TerminateTreeOptions = {},
+): Promise<boolean> {
+  try {
+    if (!child) return true;
+    const pid = child.pid;
+    if (pid === undefined) return true;
+    if (child.exitCode !== null) return true;
+    try {
+      opts.graceful?.();
+    } catch {
+      /* best effort */
+    }
+    const pollMs = opts.pollMs ?? ROLLOVER_CONFIRM_POLL_MS;
+    await waitFor(() => child.exitCode !== null, opts.graceMs ?? ROLLOVER_GRACE_MS, pollMs);
+    if (child.exitCode === null) killTree(pid);
+    return await waitFor(
+      () => childGone(pid) && groupDrained(pid) !== false,
+      opts.confirmMs ?? ROLLOVER_CONFIRM_MS,
+      pollMs,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Structural session surface the rollover pool manages (ReplSession satisfies it). */
+export interface PooledSession {
+  start(): Promise<void>;
+  terminate(): Promise<boolean>;
+}
+
+/** Observable rollover lifecycle (audit + tests). Never thrown to callers. */
+export type RolloverEvent =
+  | { type: "consumed"; projectRoot: string; hit: "ready" | "prewarm" | "boot" }
+  | { type: "ready"; projectRoot: string }
+  | { type: "prewarm-failed"; projectRoot: string; error: string }
+  | { type: "retire-start"; projectRoot: string }
+  | { type: "retired"; projectRoot: string; confirmed: boolean }
+  | { type: "expired"; projectRoot: string }
+  | { type: "shutdown" };
+
+export interface TurnSessionPoolOptions {
+  /** Backend-specific construction (lua: plain ReplSession; python: + PythonBackend). */
+  createSession: (projectRoot: string) => PooledSession;
+  setTimeoutFn?: (fn: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+  /** Idle bound for an unconsumed pre-warm. Default ROLLOVER_IDLE_MS. */
+  idleMs?: number;
+  /** Observer for the rollover lifecycle (audit/tests). Must never throw. */
+  onEvent?: (event: RolloverEvent) => void;
+}
+
+interface PrewarmEntry {
+  epoch: number;
+  claimed: boolean;
+  outcome: Promise<{ session: PooledSession } | { error: unknown }>;
+}
+
+/**
+ * Managed rollover pool (D38/D39): exactly one hand-out per turn, exactly one
+ * tracked pre-warm between turns, confirmed termination before eviction.
+ *
+ * Identity rules (stale-cleanup protection by construction):
+ * - eviction from the hand-out map compares identity (never evicts a newer session);
+ * - termination operates on the captured session object and never re-reads the maps;
+ * - a pre-warm installs only for its own epoch (reset/shutdown bump it; late
+ *   arrivals self-terminate instead of leaking).
+ */
+export class TurnSessionPool {
+  private ready = new Map<string, { session: PooledSession; idleTimer: unknown }>();
+  private prewarm = new Map<string, PrewarmEntry>();
+  private retiring = new Set<PooledSession>();
+  /** Handed-out sessions: tracked (never evicted/killed by others) until rollover. */
+  private checkedOut = new Set<PooledSession>();
+  private epoch = 0;
+  private closed = false;
+  private readonly setTimeout: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimeout: (handle: unknown) => void;
+  private readonly idleMs: number;
+
+  constructor(private readonly opts: TurnSessionPoolOptions) {
+    this.setTimeout = opts.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    this.clearTimeout = opts.clearTimeoutFn ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.idleMs = opts.idleMs ?? ROLLOVER_IDLE_MS;
+  }
+
+  /** Test/audit seam: is this exact session object still tracked (ready, retiring, or handed out)? */
+  isTracked(projectRoot: string, session: PooledSession): boolean {
+    return this.ready.get(projectRoot)?.session === session
+      || this.retiring.has(session)
+      || this.checkedOut.has(session);
+  }
+
+  private emit(event: RolloverEvent): void {
+    try {
+      this.opts.onEvent?.(event);
+    } catch {
+      /* observers must never break the pool */
+    }
+  }
+
+  private clearTimer(handle: unknown): void {
+    try {
+      if (handle !== undefined) this.clearTimeout(handle);
+    } catch {
+      /* best effort */
+    }
+  }
+
+  /**
+   * Hand out a session for a turn: ready entry first (no boot wait), else an
+   * in-flight pre-warm (single-flight: only the first waiter consumes it),
+   * else a direct boot. A failed boot throws exactly as today and installs
+   * nothing. Never hands out the same session twice.
+   */
+  async getSession(projectRoot: string): Promise<PooledSession> {
+    if (this.closed) throw new Error(`session pool closed for ${projectRoot}`);
+    const hit = this.ready.get(projectRoot);
+    if (hit) {
+      this.ready.delete(projectRoot);
+      this.clearTimer(hit.idleTimer);
+      this.checkedOut.add(hit.session);
+      this.emit({ type: "consumed", projectRoot, hit: "ready" });
+      return hit.session;
+    }
+    const inflight = this.prewarm.get(projectRoot);
+    if (inflight) {
+      inflight.claimed = true;
+      this.prewarm.delete(projectRoot);
+      const outcome = await inflight.outcome;
+      if ("error" in outcome) throw outcome.error;
+      if (this.closed) {
+        void outcome.session.terminate().catch(() => false);
+        throw new Error(`session pool closed for ${projectRoot}`);
+      }
+      this.checkedOut.add(outcome.session);
+      this.emit({ type: "consumed", projectRoot, hit: "prewarm" });
+      return outcome.session;
+    }
+    const session = this.opts.createSession(projectRoot);
+    await session.start();
+    this.checkedOut.add(session);
+    this.emit({ type: "consumed", projectRoot, hit: "boot" });
+    return session;
+  }
+
+  /**
+   * End-of-turn rollover (D38): the snapshot is already written by the caller
+   * (order kept). Takes the used session out of the hand-out path, awaits the
+   * CONFIRMED termination of its process tree, then provisions exactly one
+   * tracked replacement pre-warm. Never reuses the completed turn's session.
+   */
+  async rollover(projectRoot: string, used: PooledSession): Promise<void> {
+    // (a) out of the hand-out path — identity-checked, never evicts a newer session.
+    // The used session also leaves circulation (checked-out set) for the retiring set.
+    const current = this.ready.get(projectRoot);
+    if (current?.session === used) {
+      this.ready.delete(projectRoot);
+      this.clearTimer(current.idleTimer);
+    }
+    this.checkedOut.delete(used);
+    if (this.closed) {
+      try {
+        await used.terminate();
+      } catch {
+        /* best effort */
+      }
+      return;
+    }
+    // (b) track the retiring session, terminate + confirm (captured object only).
+    this.retiring.add(used);
+    this.emit({ type: "retire-start", projectRoot });
+    // (c) provision the replacement up front so its boot overlaps termination.
+    this.ensurePrewarm(projectRoot);
+    let confirmed = false;
+    try {
+      confirmed = await used.terminate();
+    } catch {
+      confirmed = false;
+    }
+    this.retiring.delete(used);
+    this.emit({ type: "retired", projectRoot, confirmed });
+  }
+
+  /** Start one tracked pre-warm boot unless one is already in flight. Never throws. */
+  private ensurePrewarm(projectRoot: string): void {
+    if (this.closed || this.prewarm.has(projectRoot)) return;
+    const epoch = this.epoch;
+    const entry: PrewarmEntry = {
+      epoch,
+      claimed: false,
+      outcome: (async (): Promise<{ session: PooledSession } | { error: unknown }> => {
+        try {
+          const session = this.opts.createSession(projectRoot);
+          await session.start();
+          return { session };
+        } catch (error) {
+          return { error };
+        }
+      })(),
+    };
+    this.prewarm.set(projectRoot, entry);
+    void entry.outcome.then((result) => {
+      try {
+        if (entry.claimed) return;
+        if (this.prewarm.get(projectRoot) !== entry) {
+          this.dropArrival(result);
+          return;
+        }
+        this.prewarm.delete(projectRoot);
+        if ("error" in result) {
+          this.emit({
+            type: "prewarm-failed",
+            projectRoot,
+            error: result.error instanceof Error ? result.error.message : String(result.error),
+          });
+          return;
+        }
+        if (this.closed || entry.epoch !== this.epoch) {
+          this.dropArrival(result);
+          return;
+        }
+        const idleTimer = this.setTimeout(
+          () => this.expireIdle(projectRoot, result.session),
+          this.idleMs,
+        );
+        this.ready.set(projectRoot, { session: result.session, idleTimer });
+        this.emit({ type: "ready", projectRoot });
+      } catch {
+        /* never break */
+      }
+    });
+  }
+
+  /** Drop a superseded boot arrival (terminate immediately so it can never leak). */
+  private dropArrival(result: { session: PooledSession } | { error: unknown }): void {
+    if (!("error" in result)) {
+      void result.session.terminate().catch(() => false);
+    }
+  }
+
+  /** Idle expiry (D39): an unconsumed pre-warm is terminated after the idle bound. */
+  private expireIdle(projectRoot: string, session: PooledSession): void {
+    if (this.ready.get(projectRoot)?.session !== session) return;
+    this.ready.delete(projectRoot);
+    this.emit({ type: "expired", projectRoot });
+    void session.terminate().catch(() => false);
+  }
+
+  /**
+   * Best-effort reset (legacy test seam): tracking is cleared synchronously
+   * (isolation is immediate even for non-awaiting callers), then the bounded
+   * terminations are awaited. In-flight boots self-terminate on arrival
+   * (epoch bump). The pool stays open.
+   */
+  async reset(): Promise<void> {
+    this.epoch += 1;
+    const tracked: PooledSession[] = [];
+    for (const [, entry] of this.ready) {
+      this.clearTimer(entry.idleTimer);
+      tracked.push(entry.session);
+    }
+    this.ready.clear();
+    this.prewarm.clear();
+    this.checkedOut.clear();
+    await Promise.all(tracked.map((s) => s.terminate().catch(() => false)));
+  }
+
+  /**
+   * Awaitable shutdown: terminates + awaits the ready sessions and the pending
+   * pre-warms (in-flight boots are awaited within the settle bound; late
+   * arrivals self-terminate via the closed flag). Bounded by the per-session
+   * confirmation bound plus the settle bound — never hangs.
+   */
+  async shutdown(): Promise<void> {
+    this.closed = true;
+    this.epoch += 1;
+    const tracked: PooledSession[] = [];
+    for (const [, entry] of this.ready) {
+      this.clearTimer(entry.idleTimer);
+      tracked.push(entry.session);
+    }
+    this.ready.clear();
+    const inflight = [...this.prewarm.values()];
+    this.prewarm.clear();
+    this.checkedOut.clear();
+    const outcomes = await Promise.all(
+      inflight.map(async (entry) => {
+        let timer: unknown;
+        try {
+          return (await Promise.race([
+            entry.outcome,
+            new Promise<null>((resolve) => {
+              timer = this.setTimeout(() => resolve(null), ROLLOVER_SHUTDOWN_SETTLE_MS);
+            }),
+          ])) as { session: PooledSession } | { error: unknown } | null;
+        } finally {
+          if (timer !== undefined) this.clearTimer(timer);
+        }
+      }),
+    );
+    for (const outcome of outcomes) {
+      if (outcome !== null && !("error" in outcome)) tracked.push(outcome.session);
+    }
+    await Promise.all(tracked.map((s) => s.terminate().catch(() => false)));
+    this.emit({ type: "shutdown" });
+  }
+}

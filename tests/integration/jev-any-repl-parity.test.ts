@@ -49,28 +49,38 @@ const EVIDENCE = {
 };
 
 describe("RF-typesafeai-any-repl: source wiring of the Jev kernels", () => {
-  it("W1: luarepl.ts builds every Jev kernel from the Python channel (no undefined kernel left)", () => {
-    const source = fs.readFileSync(path.resolve("src/tools/luarepl.ts"), "utf-8");
-    const providerArgs = callArguments(source, "createJevScoreProvider");
+  it("W1: luarepl.ts delegates Jev wiring to the pipeline, which builds every Jev kernel from the Python channel", () => {
+    // Delegation: the backend hands the whole narrative phase to the shared pipeline.
+    const backend = fs.readFileSync(path.resolve("src/tools/luarepl.ts"), "utf-8");
+    expect(backend).toContain("runLearnerPipeline(");
+    // Wiring: every Jev kernel the pipeline constructs is the Python channel
+    // (gate/escalate kernel + score provider) — no undefined kernel left.
+    const pipeline = fs.readFileSync(path.resolve("src/repl/learner-pipeline.ts"), "utf-8");
+    expect(callArguments(pipeline, "createJevPythonChannel").length).toBeGreaterThanOrEqual(2);
+    const providerArgs = callArguments(pipeline, "createJevScoreProvider");
     expect(providerArgs.length).toBeGreaterThanOrEqual(1);
     for (const arg of providerArgs) {
       expect(arg).toContain("createJevPythonChannel");
       expect(arg.trim()).not.toBe("undefined");
     }
-    // reflection gate/escalate kernel + score provider (the dispatch kernel was
-    // removed together with the [SUBTASKS] feature on 2026-10-20).
-    expect(callArguments(source, "createJevPythonChannel").length).toBeGreaterThanOrEqual(2);
+    expect(pipeline).not.toMatch(/createJevScoreProvider\(\{\s*execute/);
   });
 
-  it("W2: jsrepl.ts builds every Jev kernel from the Python channel (not the node session)", () => {
-    const source = fs.readFileSync(path.resolve("src/tools/jsrepl.ts"), "utf-8");
-    const providerArgs = callArguments(source, "createJevScoreProvider");
+  it("W2: jsrepl.ts delegates Jev wiring to the pipeline, which builds every Jev kernel from the Python channel", () => {
+    // Delegation: the backend hands the whole narrative phase to the shared pipeline.
+    const backend = fs.readFileSync(path.resolve("src/tools/jsrepl.ts"), "utf-8");
+    expect(backend).toContain("runLearnerPipeline(");
+    // Wiring: every Jev kernel the pipeline constructs is the Python channel
+    // (never the node session, never undefined).
+    const pipeline = fs.readFileSync(path.resolve("src/repl/learner-pipeline.ts"), "utf-8");
+    expect(callArguments(pipeline, "createJevPythonChannel").length).toBeGreaterThanOrEqual(2);
+    const providerArgs = callArguments(pipeline, "createJevScoreProvider");
     expect(providerArgs.length).toBeGreaterThanOrEqual(1);
     for (const arg of providerArgs) {
       expect(arg).toContain("createJevPythonChannel");
       expect(arg).not.toContain("session.execute");
     }
-    expect(callArguments(source, "createJevPythonChannel").length).toBeGreaterThanOrEqual(2);
+    expect(pipeline).not.toMatch(/createJevScoreProvider\(\{\s*execute/);
   });
 });
 

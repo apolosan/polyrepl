@@ -47,16 +47,19 @@ export async function shutdownMcpManagers(): Promise<void> {
 }
 
 /** Default per-turn cap of native MCP calls issued by sub-LLMs. */
-export const DEFAULT_MAX_MCP_CALLS_PER_TURN = 16;
+export const DEFAULT_MAX_MCP_CALLS_PER_TURN = 1;
 
 /**
  * RF-NMCP-008/009 + RNF-NMCP-006: tool hooks for the sub-LLM backend.
  * Returns undefined when the layer is disabled so `createHostRegistryBackend`
  * keeps its legacy shape (no tools declared, no extra round trips).
  */
-export function buildSubLlmToolHooks(projectRoot: string): ToolLoopHooks | undefined {
+export function buildSubLlmToolHooks(
+  projectRoot: string,
+  opts?: { manager?: McpManager },
+): ToolLoopHooks | undefined {
   if (!isMcpEnabled()) return undefined;
-  const manager = getMcpManager(projectRoot);
+  const manager = opts?.manager ?? getMcpManager(projectRoot);
   let callsThisTurn = 0;
 
   return {

@@ -178,32 +178,51 @@ export function handleToolActivationSubcommand(
   const wantActive = action === "on" || action === "activate";
   const before = api.getActiveTools();
   const hadTool = before.includes("polyrepl");
+  // F-REPLCORE-04: the PERSISTED flag is the single source of truth (RF-TOGGLE-IMMEDIATE).
+  // Conjoining it with the live set (`hadTool && persistedActive`) produced three wrong
+  // answers: (A) tool absent + flag true → "already inactive" WITHOUT persisting the OFF,
+  // so the lockout guard re-added the tool next turn (the user's OFF was silently dropped);
+  // (C) tool present + flag false → "already inactive" while the set still held polyrepl;
+  // (E) tool present + flag false → /polyrepl on appended a SECOND polyrepl entry.
   const persistedActive = recallToolActive(projectRoot);
-  const isActiveNow = hadTool && persistedActive;
+  const alreadyPersisted = persistedActive === wantActive;
+  const alreadyInSet = wantActive ? hadTool : !hadTool;
 
-  // Idempotency: if state already matches, no-op + notify.
-  if (wantActive && isActiveNow) {
+  // Idempotency: only when BOTH the persisted flag and the live set already agree.
+  if (alreadyPersisted && alreadyInSet) {
     return {
       changed: false,
-      message: t("tool.alreadyActive"),
-    };
-  }
-  if (!wantActive && !isActiveNow) {
-    return {
-      changed: false,
-      message: t("tool.alreadyInactive"),
+      message: wantActive ? t("tool.alreadyActive") : t("tool.alreadyInactive"),
     };
   }
 
+  // Always persist the requested value, then reconcile the active set (de-duplicated).
   rememberToolActive(wantActive, projectRoot);
-  const next = wantActive
-    ? [...before, "polyrepl"]
-    : before.filter((tt) => tt !== "polyrepl");
-  api.setActiveTools(next);
+  const next = wantActive ? dedupeTools([...before, "polyrepl"]) : before.filter((tt) => tt !== "polyrepl");
+  const setChanged = !sameTools(before, next);
+  if (setChanged) api.setActiveTools(next);
   return {
     changed: true,
     message: wantActive
       ? t("tool.active", { total: next.length })
       : t("tool.inactive", { total: next.length }),
   };
+}
+
+/** Drop repeated names, keeping the FIRST occurrence (order of the live set). */
+function dedupeTools(names: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of names) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Positional equality: the active set is an ordered list, so order matters. */
+function sameTools(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((name, index) => name === b[index]);
 }

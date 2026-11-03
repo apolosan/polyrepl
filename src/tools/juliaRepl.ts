@@ -44,6 +44,7 @@ import {
 } from "../repl/context.js";
 import { runLearnerPipeline, recordLearnerTurn } from "../repl/learner-pipeline.js";
 import { buildToolText, type TruncationShape } from "./format.js";
+import { capModelText, describeError } from "./model-text-cap.js";
 import { getPolyreplVersion } from "../version.js";
 import { backendGuidelines } from "./conformance.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
@@ -140,6 +141,8 @@ export const juliaReplTool = {
     },
   ): Promise<AgentToolResult<Record<string, unknown>>> {
     if (signal?.aborted) throw new Error("[CANCELLED] julia turn aborted before start");
+    // D33/D36: turn-entry timestamp anchors the adaptive narrative budget + host-call budget.
+    const turnEntryMs = Date.now();
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
@@ -159,7 +162,10 @@ export const juliaReplTool = {
         ? {
             ok: !payload.tool.isError,
             value: payload.tool.outputText,
-            error: payload.tool.isError ? payload.tool.outputText : undefined,
+            // RF-ANY-18b: the failure text travels in `value` (the [OUTPUT] body);
+            // repeating it in `error` made buildToolText render it twice behind a
+            // [DUMP][ERROR] trailer. Empty channel == the shell contract.
+            error: payload.tool.isError ? "" : undefined,
           }
         : await session.execute(payload.code, timeoutMs, signal);
     } catch (e) {
@@ -180,11 +186,14 @@ export const juliaReplTool = {
         stateKeys: [],
         agentVersion: currentAgentVersion(projectRoot),
         input: turnInput,
-        output: `Julia session error: ${e instanceof Error ? e.message : String(e)}. Is julia on PATH?`,
+        output: `Julia session error: ${describeError(e)}. Is julia on PATH?`,
         dump: { ok: false as const, reason: "session error" },
       });
+      // F-REPLCORE-06: an infra-failure envelope is model-facing text too — it
+      // goes through the same 50KB/2000-line gate (and its message is clamped).
+      const capped = capModelText(envelope, projectRoot);
       return {
-        content: [{ type: "text" as const, text: envelope }],
+        content: [{ type: "text" as const, text: capped.text }],
         details: { backend: "julia", version: "1.10.0", ok: false, error: String(e), envelope },
       };
     }
@@ -203,12 +212,13 @@ export const juliaReplTool = {
       ? (dumpMeta && dumpMeta.bytes > 0
           ? { ok: true as const, path: snapshotPath, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
           : { ok: false as const, reason: "snapshot not present" })
-      : { ok: false as const, reason: r.error ?? "turn failed before snapshot" };
+      : { ok: false as const, reason: r.error || "turn failed before snapshot" };
 
     // RF-JR-93: learner + JEV pipeline (context, situation, recommendations,
     // learning, reflection). Degrades gracefully without a sub-LLM/JEV.
     const pipeline = await runLearnerPipeline({
       projectRoot,
+      turnEntryMs,
       language: "julia",
       code: turnInput,
       actionKind: payload.kind === "tool" ? "tool" : undefined,
@@ -261,7 +271,7 @@ export const juliaReplTool = {
       envelope,
       reflection: pipeline.reflection,
       ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
-      ...(pipeline.situationSection ? { situationSection: pipeline.situationSection } : {}),
+      ...(pipeline.situationFresh ? { situationSection: pipeline.situationFresh } : {}),
       learningActive: pipeline.learningActive,
       signal,
       learnerPython: pipeline.learnerPython,

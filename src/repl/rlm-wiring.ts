@@ -12,6 +12,7 @@
 // (notice-only fallback in generateContext/generateReflection).
 
 import { createHostRegistryBackend } from "../rlm/backend.js";
+import type { NarrativeDeadline } from "./narrative-deadline.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { appendEvent } from "./journal.js";
 import { buildSubLlmToolHooks } from "../mcp/runtime.js";
@@ -99,7 +100,7 @@ export function buildSessionRlm(
 
 /** RF-NMCP-025: default per-narrative-call provider deadline (ms). */
 export const NARRATIVE_TIMEOUT_DEFAULT_MS = 20_000;
-/** RF-NMCP-025: clamp bounds — 100 ms floor, 10-minute ceiling. */
+/** RF-NMCP-025: clamp bounds — 250 ms floor, 12 s ceiling (D27). */
 export const NARRATIVE_TIMEOUT_MIN_MS = 100;
 export const NARRATIVE_TIMEOUT_MAX_MS = 600_000;
 
@@ -112,11 +113,13 @@ export function narrativeTimeoutMs(
   env: Record<string, string | undefined> = process.env,
 ): number {
   const raw = env.POLYREPL_RLM_TIMEOUT_MS;
-  if (raw === undefined) return NARRATIVE_TIMEOUT_DEFAULT_MS;
+  if (raw === undefined || String(raw).trim() === "") return NARRATIVE_TIMEOUT_DEFAULT_MS;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed)) return NARRATIVE_TIMEOUT_DEFAULT_MS;
   const asInt = Math.trunc(parsed);
-  if (asInt < NARRATIVE_TIMEOUT_MIN_MS) return NARRATIVE_TIMEOUT_DEFAULT_MS;
+  // Baseline semantics: non-positive / junk -> default; positive below min -> min.
+  if (asInt <= 0) return NARRATIVE_TIMEOUT_DEFAULT_MS;
+  if (asInt < NARRATIVE_TIMEOUT_MIN_MS) return NARRATIVE_TIMEOUT_MIN_MS;
   return Math.min(asInt, NARRATIVE_TIMEOUT_MAX_MS);
 }
 
@@ -129,9 +132,35 @@ export function narrativeTimeoutMs(
 export function narrativeQueryFor(
   rlm: Rlm | null | undefined,
   signal?: AbortSignal,
+  deadline?: NarrativeDeadline,
 ): ((prompt: string) => Promise<string>) | undefined {
   if (!rlm) return undefined;
-  const timeoutMs = narrativeTimeoutMs();
+  const timeoutMs = deadline
+    ? Math.min(narrativeTimeoutMs(), deadline.remainingMs())
+    : narrativeTimeoutMs();
+
+  let combinedSignal: AbortSignal | undefined = signal;
+  if (deadline) {
+    const ds = deadline.signal;
+    if (signal) {
+      const AS = AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal };
+      if (typeof AS.any === "function") {
+        combinedSignal = AS.any([signal, ds]);
+      } else {
+        const c = new AbortController();
+        const abort = () => c.abort();
+        if (signal.aborted || ds.aborted) c.abort();
+        else {
+          signal.addEventListener("abort", abort, { once: true });
+          ds.addEventListener("abort", abort, { once: true });
+        }
+        combinedSignal = c.signal;
+      }
+    } else {
+      combinedSignal = ds;
+    }
+  }
+
   return (prompt: string) =>
-    rlm.llmQuery(prompt, { signal, useTools: false, timeoutMs });
+    rlm.llmQuery(prompt, { signal: combinedSignal, useTools: false, timeoutMs });
 }
