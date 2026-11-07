@@ -88,11 +88,13 @@ describe("RF-1113: the TOOL mode is visible in the tool definition the model rea
     expect(tool?.description).not.toContain("@tool");
   });
 
-  it("RF-1113d: with NO preference file the description states the grammar (TOOL is the default)", async () => {
+  it("RF-1113d: with NO preference file the description states the DEFAULT grammar (SCRIPT is the default)", async () => {
+    // RF-NARR-REG (§5.5): the shipped default is SCRIPT mode; the TOOL-CALL
+    // grammar is the explicit opt-in (RF-1113a).
     const { tool, handlers } = loadExtension();
     for (const handler of handlers.get("session_start") ?? []) await handler({}, { cwd });
     expect(tool?.name).toBe("polyrepl");
-    expect(tool?.description).toContain("@tool");
+    expect(tool?.description).not.toContain("@tool");
   });
 
   // @slow: loads the real pi resource loader (~hundreds of ms)

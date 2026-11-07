@@ -10,6 +10,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { polyreplTool } from "../../src/tools/polyrepl.js";
+import { rememberOnlyToolRoot } from "../../src/repl/only-tool-flag.js";
 
 interface FakeOutcome {
   result: { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
@@ -112,6 +113,9 @@ describe("RF-ONLYTOOL-ANY: dispatch failures are actionable envelope turns, neve
   });
 
   it("RF-ANY-15: the onlyTool description carries the three contract clauses (recovery, native fallback, doctor)", async () => {
+    // RF-NARR-REG (§5.5): the shipped default is SCRIPT mode; the tool-call
+    // description is the explicit opt-in, resolved from the SESSION root.
+    rememberOnlyToolRoot(root);
     const raw = (polyreplTool as unknown as { description: unknown }).description;
     const description = typeof raw === "function" ? String((raw as () => unknown)()) : String(raw);
     expect(description).toContain("/polyrepl extension on");

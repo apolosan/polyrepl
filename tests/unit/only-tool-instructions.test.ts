@@ -101,6 +101,7 @@ afterEach(() => {
 
 describe("RF-ONLYTOOL-ANY-27: prepareLoadout hides everything but polyrepl and lists registered tools", () => {
   it("RF-ONLYTOOL-ANY-27a: hiddenDeclarations holds every declared tool except polyrepl; description carries the list", () => {
+    enterMode(true);
     const prepare = getPrepareLoadout();
     expect(typeof prepare).toBe("function");
     if (typeof prepare !== "function") return;
@@ -137,6 +138,7 @@ describe("RF-ONLYTOOL-ANY-27: prepareLoadout hides everything but polyrepl and l
   });
 
   it("RF-ONLYTOOL-ANY-27b: the list comes ONLY from loadout.registered (declared-only names never leak; unregistered hand names never appear)", () => {
+    enterMode(true);
     const prepare = getPrepareLoadout();
     expect(typeof prepare).toBe("function");
     if (typeof prepare !== "function") return;
@@ -154,6 +156,7 @@ describe("RF-ONLYTOOL-ANY-27: prepareLoadout hides everything but polyrepl and l
   });
 
   it("RF-ONLYTOOL-ANY-27c: over 20 registered tools the list caps at 20 names with a +N more — @doctor tail that accounts for the rest", () => {
+    enterMode(true);
     const prepare = getPrepareLoadout();
     expect(typeof prepare).toBe("function");
     if (typeof prepare !== "function") return;
@@ -177,6 +180,7 @@ describe("RF-ONLYTOOL-ANY-27: prepareLoadout hides everything but polyrepl and l
   });
 
   it("RF-ONLYTOOL-ANY-27d: pathological long names stay bounded (list addition near the 600-char cap, never a registry dump)", () => {
+    enterMode(true);
     const prepare = getPrepareLoadout();
     expect(typeof prepare).toBe("function");
     if (typeof prepare !== "function") return;
@@ -195,6 +199,7 @@ describe("RF-ONLYTOOL-ANY-27: prepareLoadout hides everything but polyrepl and l
   });
 
   it("RF-ONLYTOOL-ANY-27e: the list is family-tagged and shows each tool's required argument names", () => {
+    enterMode(true);
     const prepare = getPrepareLoadout();
     expect(typeof prepare).toBe("function");
     if (typeof prepare !== "function") return;

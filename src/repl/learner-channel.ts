@@ -282,10 +282,12 @@ export function createLearnerChannel(opts: LearnerChannelOptions = {}): LearnerT
         Math.max(1, timeoutMs ?? options.defaultTimeoutMs),
       );
       timer.unref?.();
-      // D50: an aborted request releases the slot (the scheduler that owns a
-      // dedicated channel disposes it on abort-settle, so abandoned work is
-      // still stopped — without changing the shared channel's contract.
-      const onAbort = (): void => settle({ ok: false, reason: "aborted" }, "release");
+      // RF-NARR-REG: an aborted request POISONS the worker. Releasing the slot
+      // while the worker keeps running the abandoned job makes the NEXT request
+      // queue behind that abandoned work (one request in flight per channel) —
+      // exactly the "an aborted recommend makes the next request wait" defect.
+      // Poisoning disposes the worker, so the next request spawns a fresh one.
+      const onAbort = (): void => settle({ ok: false, reason: "aborted" }, "poison");
       signal?.addEventListener("abort", onAbort, { once: true });
       const cleanup = (): void => signal?.removeEventListener("abort", onAbort);
       pending = { resolve, timer, cleanup };

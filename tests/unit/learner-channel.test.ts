@@ -151,7 +151,7 @@ describe("RF-LEARN-WARM-01: warm learner channel lifecycle", () => {
     expect(await next).toEqual({ ok: true, result: { mode: "recommend" } });
   });
 
-  it("RF-LEARN-WARM-01.5: aborting one request releases the slot and keeps the warm worker alive", async () => {
+  it("RF-LEARN-WARM-01.5: aborting one request poisons the worker so no stale answer reaches the next one", async () => {
     resetLearnerChannelForTests();
     const { workers, spawned, channel } = harness();
     const controller = new AbortController();
@@ -159,11 +159,14 @@ describe("RF-LEARN-WARM-01: warm learner channel lifecycle", () => {
     const aborted = channel.request(RECOMMEND, { signal: controller.signal });
     controller.abort();
     expect(await aborted).toEqual({ ok: false, reason: "aborted" });
-    expect(workers[0]!.disposeCount()).toBe(0); // the shared worker is not punished for a cancel
+    // RF-NARR-REG (D50): the worker is POISONED on abort. The abandoned job keeps
+    // running on it and its late answer would be matched POSITIONALLY to the next
+    // request — a wrong result delivered as a valid one. The worker is not reused.
+    expect(workers[0]!.disposeCount()).toBe(1);
 
     const next = channel.request(RECOMMEND);
-    expect(spawned).toHaveLength(1); // still warm, and the queue is not deadlocked
-    workers[0]!.emit(JSON.stringify({ ok: true, result: { mode: "recommend" } }));
+    expect(spawned).toHaveLength(2); // fresh child — the queue is not deadlocked
+    workers[1]!.emit(JSON.stringify({ ok: true, result: { mode: "recommend" } }));
     expect(await next).toEqual({ ok: true, result: { mode: "recommend" } });
   });
 

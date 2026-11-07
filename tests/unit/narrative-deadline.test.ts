@@ -183,10 +183,11 @@ import { narrativeEffectiveBudgetMs, hostCallBudgetMs, TURN_CEILING_MS, NARRATIV
 describe("narrativeEffectiveBudgetMs (D33)", () => {
   it("configured 12000 elapsed 0 -> 12000", () => expect(narrativeEffectiveBudgetMs(12000, 0)).toBe(12000));
   it("elapsed 2000 -> 12000", () => expect(narrativeEffectiveBudgetMs(12000, 2000)).toBe(12000));
-  it("elapsed 2600 -> 11900 (15000 - 2600 - 500 = 11900, min(12000, 11900) = 11900)", () => expect(narrativeEffectiveBudgetMs(12000, 2600)).toBe(11900));
-  it("elapsed 3000 -> 11500", () => expect(narrativeEffectiveBudgetMs(12000, 3000)).toBe(11500));
-  it("elapsed 14500 -> 0", () => expect(narrativeEffectiveBudgetMs(12000, 14500)).toBe(0));
-  it("elapsed 20000 -> 0", () => expect(narrativeEffectiveBudgetMs(12000, 20000)).toBe(0));
+  it("elapsed 2600 -> 12000 (60000 - 2600 - 500 = 57900, min(12000, 57900) = 12000)", () => expect(narrativeEffectiveBudgetMs(12000, 2600)).toBe(12000));
+  it("elapsed 3000 -> 12000", () => expect(narrativeEffectiveBudgetMs(12000, 3000)).toBe(12000));
+  it("elapsed 14500 -> 12000", () => expect(narrativeEffectiveBudgetMs(12000, 14500)).toBe(12000));
+  it("elapsed 59500 -> 0 (60000 - 59500 - 500)", () => expect(narrativeEffectiveBudgetMs(12000, 59500)).toBe(0));
+  it("elapsed 60000 -> 0", () => expect(narrativeEffectiveBudgetMs(12000, 60000)).toBe(0));
   it("negative elapsed -> configured", () => expect(narrativeEffectiveBudgetMs(12000, -100)).toBe(12000));
   it("never more than configured and never negative", () => {
     for (const e of [-5, 0, 100, 5000, 14999, 15000]) {
@@ -198,10 +199,10 @@ describe("narrativeEffectiveBudgetMs (D33)", () => {
 });
 
 describe("hostCallBudgetMs (D36)", () => {
-  it("elapsed 0 -> 14500", () => expect(hostCallBudgetMs(0)).toBe(HOST_CALL_CEILING_MS));
-  it("elapsed 14500 -> 0", () => expect(hostCallBudgetMs(14500)).toBe(0));
+  it("elapsed 0 -> the host-call ceiling", () => expect(hostCallBudgetMs(0)).toBe(HOST_CALL_CEILING_MS));
+  it("elapsed at the ceiling -> 0", () => expect(hostCallBudgetMs(HOST_CALL_CEILING_MS)).toBe(0));
   it("elapsed 99000 -> 0", () => expect(hostCallBudgetMs(99000)).toBe(0));
-  it("negative elapsed -> 14500", () => expect(hostCallBudgetMs(-5)).toBe(HOST_CALL_CEILING_MS));
+  it("negative elapsed -> the host-call ceiling", () => expect(hostCallBudgetMs(-5)).toBe(HOST_CALL_CEILING_MS));
 });
 
 describe("NarrativeDeadline totalMs 0 rejects immediately", () => {
@@ -222,8 +223,8 @@ describe("NarrativeDeadline as host-call budget", () => {
     const d = createNarrativeDeadline({ totalMs: hostCallBudgetMs(0), now: clock.now, setTimeoutFn: timers.setTimeoutFn, clearTimeoutFn: timers.clearTimeoutFn });
     const p1 = d.run("a", async () => "a");
     await expect(p1).resolves.toBe("a");
-    // exhaust by advancing clock
-    clock.t = 14500;
+    // exhaust by advancing the clock past the host-call ceiling
+    clock.t = HOST_CALL_CEILING_MS;
     await expect(d.run("b", async () => "b")).rejects.toBeInstanceOf(NarrativeDeadlineExceededError);
   });
 });

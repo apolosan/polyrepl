@@ -44,8 +44,16 @@ describe("luareplTool.execute — fluxo completo (RF-01..06)", () => {
 
     const logPath = path.join(root, ".agent", "events.log");
     expect(fs.existsSync(logPath)).toBe(true);
-    const line = fs.readFileSync(logPath, "utf8").trim().split("\n").at(-1)!;
-    expect(JSON.parse(line)).toMatchObject({ event: "turn", status: "ok" });
+    // RF-NARR-REG (§5.5): the learner ships ON, so the journal tail now also carries
+    // the learner events (pair_skipped / reflection_disabled / telemetry). The
+    // intent of this assertion is "the turn was journaled", not "the turn event is
+    // the last line" — the position was an artifact of the learner being OFF.
+    const events = fs
+      .readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { event?: string; status?: string });
+    expect(events).toContainEqual(expect.objectContaining({ event: "turn", status: "ok" }));
 
     expect(fs.existsSync(path.join(root, ".agent", "snapshots", "agent_state.lua"))).toBe(true);
   }, 15_000);

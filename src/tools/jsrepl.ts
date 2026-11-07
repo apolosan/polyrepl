@@ -6,16 +6,18 @@
 // API (ReplSession + JsBackend) — regression guard for the field report
 //   "polyrepl / JSREPL: turn failed: session.runTurn is not a function".
 import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  getMarkdownTheme,
   type Theme,
-  truncateHead,
   type AgentToolResult,
   type ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+// RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
+// output cap and the markdown theme — the truncation lives in the WASM
+// core (with this project's port as the specification) and the theme is
+// resolved through the lazy pi-host accessor.
+import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
+import { markdownTheme } from "./pi-host.js";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
@@ -443,7 +445,7 @@ export const jsreplTool = {
       expanded ? envelope : buildCollapsedPreview(envelope, "js"),
       1,
       1,
-      getMarkdownTheme(),
+      markdownTheme(),
     );
   },
 };

@@ -28,15 +28,16 @@ export const REPL_TOOL_NAME: Record<ReplLanguage, string> = {
 };
 
 /**
- * The default REPL language on first boot / fresh install (RF-140, amended
- * 2026-10-15 by explicit user instruction: SHREPL is the default after install).
- * POSIX shell on Linux (the supported host ships bash >= 4 with associative
- * arrays); Python elsewhere, because macOS ships bash 3.2 (no associative
- * arrays) and Windows has no bash — a broken default there would be worse than
- * keeping the historical Python fallback.
+ * The default REPL language on first boot / fresh install.
+ *
+ * RF-NARR-REG (§5.5 of docs/REGRESSION_FIX.md, 2026-11-03): the shipped default is now
+ * **js** on every platform — the profile the user asked for (`polyrepl js on`). Node is the
+ * one runtime pi itself already requires, so the JSREPL bridge needs no interpreter
+ * discovery, no uv resolution and no kernel boot. This supersedes RF-140 (SHREPL on Linux,
+ * amended 2026-10-15) and its Python fallback elsewhere; both backends stay reachable with
+ * `/polyrepl shell on` and `/polyrepl python on`.
  */
-export const DEFAULT_REPL: ReplLanguage =
-  process.platform === "linux" ? "shell" : "python";
+export const DEFAULT_REPL: ReplLanguage = "js";
 
 /** RF-185: the auto-exclusive complement of each language. */
 export const COMPLEMENT_REPL: Record<ReplLanguage, ReplLanguage> = {

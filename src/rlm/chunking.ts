@@ -1,6 +1,12 @@
 // M2/M5 — RF-17: estratégias puras de chunking (padrão Strategy, plano §3).
 // Contratos: determinísticas (mesmo input => mesmas fronteiras), offsets
 // reconstruíveis por concatenação dos texts.
+//
+// RF-WASM-01: a estrategia tambem existe no core WebAssembly
+// (`crates/polyrepl-core/src/chunking.rs`). Quando o core esta quente, a
+// implementacao TypeScript abaixo delega para ele; ela permanece a
+// ESPECIFICACAO executavel e o fallback (RF-WASM-06).
+import { chunkByTokensViaCoreSync } from "../wasm/sync-ops.js";
 export interface Chunk {
   index: number;
   /** offset do chunk no texto original (chars). */
@@ -41,6 +47,9 @@ export function byTokens(nTokens: number): ChunkStrategy {
   const size = Math.max(1, nTokens * 4);
   return (text: string): Chunk[] => {
     if (text === "") return [{ index: 0, offset: 0, text: "" }];
+    // RF-WASM-01: o core WebAssembly e dono do corte quando esta quente.
+    const viaCore = chunkByTokensViaCoreSync(text, nTokens);
+    if (viaCore !== null) return viaCore as Chunk[];
     const parts: string[] = [];
     for (let i = 0; i < text.length; i += size) parts.push(text.slice(i, i + size));
     return finalize(parts);

@@ -120,8 +120,8 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.unsafe", key: "menu.cmd.unsafe" },
   { id: "cmd.language", key: "menu.cmd.language" },
   { id: "cmd.learning", key: "menu.cmd.learning" },
+  { id: "cmd.reflection", key: "menu.cmd.reflection" },
   { id: "cmd.learning.knobs", key: "menu.cmd.learning.knobs" },
-  { id: "cmd.typesafeai", key: "menu.cmd.typesafeai" },
   { id: "cmd.libraries", key: "menu.cmd.libraries" },
   { id: "cmd.binaries", key: "menu.cmd.binaries" },
   { id: "cmd.toolOnOff", key: "menu.cmd.toolOnOff" },
@@ -135,10 +135,6 @@ function sourceOf(tool: { sourceInfo?: { source?: string } }): string {
   return tool.sourceInfo?.source ?? "";
 }
 
-/** Kill-switch rule, identical to isTypesafeaiEnabled(): only the literal "1" enables. */
-function typesafeaiOn(env: NodeJS.ProcessEnv): boolean {
-  return env.POLYREPL_JEV_ALL === "1";
-}
 
 function cycleValue(choices: readonly string[], current: string, delta: number): string {
   const index = choices.indexOf(current);
@@ -213,7 +209,6 @@ export function buildPolyreplPanelModel(
   opts?: { projectRoot?: string; env?: NodeJS.ProcessEnv },
 ): PolyreplPanelModel {
   const root = opts?.projectRoot;
-  const env = opts?.env ?? process.env;
   const active = api.getActiveTools();
   const all = api.getAllTools();
   const builtins = all.filter((tool) => sourceOf(tool) === "builtin").map((tool) => tool.name);
@@ -230,7 +225,6 @@ export function buildPolyreplPanelModel(
   const topK = recallLearningTopK(root);
   const minSamples = recallLearningMinSamples(root);
   const mode = recallLearningMode(root);
-  const tsaiOn = typesafeaiOn(env);
 
   const yn = (value: boolean): string =>
     value ? `\u2713 ${t("menu.status.yes")}` : `\u2717 ${t("menu.status.no")}`;
@@ -258,7 +252,6 @@ export function buildPolyreplPanelModel(
       label: t("menu.status.learningMinSamples"),
       value: String(minSamples),
     },
-    { id: "status.typesafeai", kind: "readout", label: t("menu.status.typesafeai"), value: yn(tsaiOn) },
     {
       id: "status.builtins",
       kind: "readout",
@@ -308,13 +301,6 @@ export function buildPolyreplPanelModel(
       label: t("menu.status.learning"),
       value: yn(learningOn),
       on: learningOn,
-    },
-    {
-      id: "toggle.typesafeai",
-      kind: "toggle",
-      label: t("menu.status.typesafeai"),
-      value: yn(tsaiOn),
-      on: tsaiOn,
     },
     {
       id: "toggle.repl",
@@ -399,7 +385,6 @@ export function createPolyreplPanelController(opts: {
 }): PolyreplPanelController {
   const { api } = opts;
   const root = opts.projectRoot;
-  const env = opts.env ?? process.env;
 
   const toggleFamily = (family: "builtin" | "extension"): void => {
     const all = api.getAllTools();
@@ -433,10 +418,6 @@ export function createPolyreplPanelController(opts: {
           return;
         case "toggle.learning":
           rememberLearningActive(!recallLearningActive(root), root);
-          return;
-        case "toggle.typesafeai":
-          if (typesafeaiOn(env)) delete env.POLYREPL_JEV_ALL;
-          else env.POLYREPL_JEV_ALL = "1";
           return;
         case "toggle.repl": {
           const next = cycleValue(REPL_CHOICES, recallLanguage(root) ?? DEFAULT_REPL, delta);

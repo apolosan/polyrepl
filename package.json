@@ -1,6 +1,6 @@
 {
   "name": "polyrepl",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; POSIX shell is the default on Linux, Python elsewhere.",
   "keywords": [
@@ -29,6 +29,8 @@
   ],
   "scripts": {
     "build": "node scripts/gen-js-helpers.mjs && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:all": "bun run build && bun run build:wasm",
     "postinstall": "node scripts/postinstall.mjs",
     "test": "vitest run",
     "test:py": "bash scripts/test-python.sh",
@@ -36,7 +38,11 @@
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",
     "gen:js-helpers": "node scripts/gen-js-helpers.mjs",
+    "gen:rust-i18n": "bun run scripts/gen-rust-i18n.ts",
+    "gen:wasm-golden": "bun run scripts/gen-wasm-golden.ts",
+    "test:wasm": "cargo test --release --manifest-path crates/polyrepl-core/Cargo.toml",
     "bench": "bun run bench/oolong-lite.bench.ts",
+    "bench:startup": "bun run bench/pi-startup.bench.ts",
     "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\"",
     "test:all": "bun run test && bun run test:py"
   },

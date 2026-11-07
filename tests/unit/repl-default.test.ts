@@ -50,8 +50,8 @@ describe("ensureDefaultRepl (RF-140 + RF-99 + RF-186)", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("RF-140: DEFAULT_REPL is SHREPL (shell) on Linux, python elsewhere", () => {
-    expect(DEFAULT_REPL).toBe(process.platform === "linux" ? "shell" : "python");
+  it("RF-NARR-REG: DEFAULT_REPL is js on every platform (the shipped profile)", () => {
+    expect(DEFAULT_REPL).toBe("js");
   });
 
   it("RF-140 (RF-99): neither polyrepl active -> activates polyrepl (the default)", () => {

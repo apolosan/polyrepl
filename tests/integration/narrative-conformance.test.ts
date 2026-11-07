@@ -142,6 +142,9 @@ describe("RF-NARR-DEADLINE: identical section sets across the six languages", ()
       const tmp = tmpRoot("narr-deg-");
       try {
         resetLearnerPipelineForTests();
+        // RF-NARR-REG (§5.5): the learner ships ON; this battery compares the
+        // NO-MODEL degradation of the narrative itself, so the learner is off.
+        rememberLearningActive(false, tmp);
         const result = await runLearnerPipeline({
           projectRoot: tmp,
           language,
@@ -355,6 +358,9 @@ describe("RNF-2010 D43(2): the learning decision flows through learningSectionsF
       const tmp = tmpRoot("narr-sec-off-");
       try {
         resetLearnerPipelineForTests();
+        // RF-NARR-REG (§5.5): the learner ships ON; this battery exercises the
+        // OFF decision, so it is stated explicitly.
+        rememberLearningActive(false, tmp);
         const result = await runLearnerPipeline({
           projectRoot: tmp,
           language,
@@ -425,6 +431,9 @@ describe("RF-NMCP-024 D43(3): the narrative query is tool-less in every language
       const tmp = tmpRoot("narr-tools-");
       try {
         resetLearnerPipelineForTests();
+        // RF-NARR-REG (§5.5): the learner ships ON; this battery counts the
+        // narrative calls only (specific + reflection), so the learner is off.
+        rememberLearningActive(false, tmp);
         const { calls, registry } = makeToolLessRegistry();
         const result = await runLearnerPipeline({
           projectRoot: tmp,

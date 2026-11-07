@@ -22,3 +22,5 @@ polyrepl-skills/    # intentionally ignored — runtime regenerates any artifact
 !.github/
 !.github/workflows/
 !.github/workflows/ci.yml
+# Rust build artifacts (cargo target dir)
+crates/polyrepl-core/target/

@@ -18,6 +18,12 @@
 // [RECOMMENDED_ACTIONS]/[LEARNING]/[REFLECTION]/telemetry/pair/consolidation
 // for shell turns too.
 import { Type } from "typebox";
+// RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
+// output cap and the markdown theme — the truncation lives in the WASM
+// core (with this project's port as the specification) and the theme is
+// resolved through the lazy pi-host accessor.
+import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
+import { markdownTheme } from "./pi-host.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,10 +33,6 @@ import type {
   ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  getMarkdownTheme,
-  truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
@@ -497,7 +499,7 @@ export const shellreplTool = {
       expanded ? envelope : buildCollapsedPreview(envelope, "shell"),
       1,
       1,
-      getMarkdownTheme(),
+      markdownTheme(),
     );
   },
 };

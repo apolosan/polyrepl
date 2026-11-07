@@ -16,6 +16,10 @@
 //     on recovery so the body can be reconstructed.
 
 import * as crypto from "node:crypto";
+import {
+  findContextByTopicViaCoreSync,
+  suggestMnemonicKeyViaCoreSync,
+} from "../wasm/sync-ops.js";
 
 /** Kind taxonomy for a registered action context. */
 export type ContextKind =
@@ -88,6 +92,9 @@ export function suggestMnemonicKey(
   prefix?: string,
   rf?: string,
 ): string {
+  // RF-WASM-10: the WASM core owns the key derivation when it is warm.
+  const viaCore = suggestMnemonicKeyViaCoreSync(String(intent ?? ""), prefix, rf);
+  if (viaCore !== null) return viaCore;
   const title = String(intent ?? "");
   const p = prefix ? String(prefix).toLowerCase().replace(/[^a-z0-9]/g, "") : "";
   const r = rf ? String(rf).toLowerCase().replace(/[^a-z0-9]/g, "") : "";
@@ -218,6 +225,13 @@ export function findContextByTopic(
   topic: string,
   options?: { minOverlap?: number; rfTag?: string },
 ): { key: string; compact: CompactedContext } | null {
+  // RF-WASM-10: the WASM core owns the lookup when it is warm.
+  const viaCore = findContextByTopicViaCoreSync(
+    Object.entries(state) as [string, Record<string, unknown>][],
+    topic,
+    options,
+  );
+  if (viaCore !== null) return viaCore as unknown as { key: string; compact: CompactedContext };
   const min = options?.minOverlap ?? 0.4;
   const rfFilter = options?.rfTag;
   let best: { key: string; compact: CompactedContext; score: number } | null = null;

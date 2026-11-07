@@ -22,6 +22,7 @@ import {
   triggerConsolidation,
   triggerConsolidationIfLearning,
 } from "../../src/repl/learning-telemetry.js";
+import { rememberLearningActive } from "../../src/repl/learning-flag.js";
 
 const EXTENSION_ROOT = path.resolve(import.meta.dirname ?? __dirname, "../..");
 const NOW = Date.UTC(2026, 9, 21, 12, 0, 0);
@@ -159,6 +160,8 @@ describe("RF-LEARN-COOLDOWN-01: the trigger honors the cooldown", () => {
 
   it("RF-LEARN-COOLDOWN-01.8: learner OFF still short-circuits before any filesystem work", () => {
     writeConfig(300);
+    // RF-NARR-REG §5.5: the learner ships ON, so the OFF state is explicit here.
+    rememberLearningActive(false, root);
     const rec = recorder();
     const ran = triggerConsolidationIfLearning({
       projectRoot: root,

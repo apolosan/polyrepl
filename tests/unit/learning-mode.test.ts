@@ -73,11 +73,11 @@ describe("mode persistence (RF-785/RNF-814)", () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it("RF-785: absent key, absent file and corrupt file all resolve to the xmeans default", () => {
-    expect(recallLearningMode(root)).toBe("xmeans");
+  it("RF-NARR-REG: absent key, absent file and corrupt file all resolve to the knn default", () => {
+    expect(recallLearningMode(root)).toBe("knn");
     fs.mkdirSync(path.dirname(stateFile(root)), { recursive: true });
     fs.writeFileSync(stateFile(root), "{broken");
-    expect(recallLearningMode(root)).toBe("xmeans");
+    expect(recallLearningMode(root)).toBe("knn");
   });
 
   it("RF-785: remember -> recall round-trip; legacy `x-means` values normalize to `xmeans`", () => {

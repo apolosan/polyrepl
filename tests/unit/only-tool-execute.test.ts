@@ -17,6 +17,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { polyreplTool } from "../../src/tools/polyrepl.js";
+import { rememberOnlyToolRoot } from "../../src/repl/only-tool-flag.js";
 
 interface FakeOutcome {
   result: { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
@@ -55,10 +56,17 @@ describe("RF-1104: onlyTool mode rejects unusable payloads before any tool runs"
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("RF-1103b: with the flag ABSENT (the default) a tool call is executed", async () => {
-    // The default mode is TOOL: no preference file at all.
+  it("RF-1103b: with the mode explicitly ON a tool call is executed", async () => {
+    // RF-NARR-REG (§5.5): the shipped default is SCRIPT mode; the tool-call
+    // behaviour is the explicit opt-in, resolved from the SESSION root.
     const { ctx, calls } = makeCtx({ cwd: root });
     fs.rmSync(path.join(root, ".agent", "polyrepl-state.json"), { force: true });
+    rememberOnlyToolRoot(root);
+    fs.mkdirSync(path.join(root, ".agent"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agent", "polyrepl-state.json"),
+      JSON.stringify({ __polyrepl_only_tool__: true }),
+    );
     const result = await polyreplTool
       .execute("call-1", { code: '@tool fake_tool {"k":1}' }, undefined, undefined, ctx as never)
       .catch((err: unknown) => err);

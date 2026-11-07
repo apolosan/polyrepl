@@ -109,8 +109,9 @@ describe("RF-1101b: the /polyrepl onlyTool command", () => {
   it("RF-1101f: an invalid verb changes nothing and the default mode is kept", async () => {
     const pi = makeFakePi();
     await run(pi, "onlyTool maybe");
-    // TOOL mode is the default; an invalid verb must not persist any preference.
-    expect(recallOnlyTool(tmpDir)).toBe(true);
+    // RF-NARR-REG (§5.5): SCRIPT mode is the shipped default; an invalid verb
+    // must not persist any preference.
+    expect(recallOnlyTool(tmpDir)).toBe(false);
     const statePath = path.join(tmpDir, ".agent", "polyrepl-state.json");
     const state = fs.existsSync(statePath)
       ? (JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>)

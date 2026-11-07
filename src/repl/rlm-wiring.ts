@@ -135,9 +135,13 @@ export function narrativeQueryFor(
   deadline?: NarrativeDeadline,
 ): ((prompt: string) => Promise<string>) | undefined {
   if (!rlm) return undefined;
-  const timeoutMs = deadline
-    ? Math.min(narrativeTimeoutMs(), deadline.remainingMs())
-    : narrativeTimeoutMs();
+  // RF-NARR-REG (C3): the PER-CALL timeout is the call's own budget and is no
+  // longer silently reduced to the shared window's remainder. The shared deadline
+  // stays the backstop (its abort signal cancels the call and its `run()` wrapper
+  // rejects the promise), but it must not CONSTRUCT a window smaller than the
+  // work: clamping the per-call timeout to `deadline.remainingMs()` made every
+  // narrative call unsatisfiable inside a 12 s window.
+  const timeoutMs = narrativeTimeoutMs();
 
   let combinedSignal: AbortSignal | undefined = signal;
   if (deadline) {

@@ -1,5 +1,12 @@
 // RF-01: protocol channel between the TS host and the Lua subprocess in -i mode.
 // One sentinel per turn + hex-encoded payloads + noise stripping (banner/prompt).
+//
+// RF-WASM-01: the framing rules are ALSO implemented in the WebAssembly core
+// (`crates/polyrepl-core/src/protocol.rs`). When the core is warm, this module
+// dispatches into it; the TypeScript implementation below stays the executable
+// SPECIFICATION and the fallback (RF-WASM-06). The two are proven equivalent
+// by the golden corpus (tests/fixtures/wasm-core/corpus.json).
+import { parseSentinelViaCoreSync, stripNoiseViaCoreSync } from "../wasm/sync-ops.js";
 
 export interface SentinelOk {
   kind: "ok";
@@ -43,6 +50,12 @@ export function hexDecode(hex: string): string {
 
 /** Recognises a sentinel line; returns null if the line is not a sentinel. */
 export function parseSentinelLine(line: string, prefix = "LUAREPL"): Sentinel | null {
+  // RF-WASM-01: the WASM core owns the framing rules when it is warm.
+  const viaCore = parseSentinelViaCoreSync(line, prefix);
+  if (viaCore !== null) {
+    if (viaCore.kind === null) return null;
+    return viaCore as Sentinel;
+  }
   const trimmed = line.replace(/\r$/, "");
   const m = sentinelRe(prefix).exec(trimmed);
   if (!m) return null;
@@ -69,6 +82,9 @@ const FRAME_LINE_RE =
   /^<<(?:LUAREPL|PYREPL|JSREPL)(?::[0-9a-f]+:(?:OK|ERR|REQ)(?::[0-9a-f]*)?>>|_RET>>[0-9a-f]*)$/;
 
 export function stripReplNoise(raw: string, opts: { firstRead: boolean; sentLine?: string }): string {
+  // RF-WASM-01: the WASM core owns the noise rules when it is warm.
+  const viaCore = stripNoiseViaCoreSync(raw, opts);
+  if (viaCore !== null) return viaCore;
   // CR is terminal control emitted by readline's line wrapping; the protocol is
   // LF-delimited, so normalizing it away is lossless and makes the echoed input
   // line comparable byte-for-byte with what was actually written.

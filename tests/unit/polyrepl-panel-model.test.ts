@@ -114,6 +114,9 @@ describe("RF-330-PANEL-2: live status readouts", () => {
   });
 
   it("RF-330-PANEL-2: status page reports the learner state and both knobs", () => {
+    const shipped = buildPolyreplPanelModel(makeApi());
+    expect(findPanelRow(shipped, "status.learning")?.value).toMatch(/✓/);
+    rememberLearningActive(false, tmpDir);
     const off = buildPolyreplPanelModel(makeApi());
     expect(findPanelRow(off, "status.learning")?.value).toMatch(/✗/);
     rememberLearningActive(true, tmpDir);
@@ -123,12 +126,6 @@ describe("RF-330-PANEL-2: live status readouts", () => {
     expect(findPanelRow(on, "status.learning")?.value).toMatch(/✓/);
     expect(findPanelRow(on, "status.learning.topk")?.value).toBe("5");
     expect(findPanelRow(on, "status.learning.minsamples")?.value).toBe("40");
-  });
-
-  it("RF-330-PANEL-2: status page reflects the typesafeai kill switch read from the environment", () => {
-    expect(findPanelRow(buildPolyreplPanelModel(makeApi()), "status.typesafeai")?.value).toMatch(/✗/);
-    process.env.POLYREPL_JEV_ALL = "1";
-    expect(findPanelRow(buildPolyreplPanelModel(makeApi()), "status.typesafeai")?.value).toMatch(/✓/);
   });
 
   it("RF-330-PANEL-2: status page counts builtin/extension tools from the live api", () => {
@@ -147,14 +144,13 @@ describe("RF-330-PANEL-2: live status readouts", () => {
 });
 
 describe("RF-330-PANEL-3: toggles page", () => {
-  it("RF-330-PANEL-3: exposes exactly the six switchable rows with their on-state", () => {
+  it("RF-330-PANEL-3: exposes exactly the five switchable rows with their on-state", () => {
     const page = pageOf(buildPolyreplPanelModel(makeApi()), "toggles");
     const ids = page.rows.map((r) => r.id);
     expect(ids).toEqual([
       "toggle.builtin",
       "toggle.extension",
       "toggle.learning",
-      "toggle.typesafeai",
       "toggle.repl",
       "toggle.locale",
     ]);
@@ -170,7 +166,6 @@ describe("RF-330-PANEL-3: toggles page", () => {
     expect(findPanelRow(model, "toggle.builtin")?.on).toBe(false);
     expect(findPanelRow(model, "toggle.extension")?.on).toBe(true);
     expect(findPanelRow(model, "toggle.learning")?.on).toBe(true);
-    expect(findPanelRow(model, "toggle.typesafeai")?.on).toBe(false);
   });
 
   it("RF-330-PANEL-3: the repl and locale rows are cycles carrying their choice lists", () => {

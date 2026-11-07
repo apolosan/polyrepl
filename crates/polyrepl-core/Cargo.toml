@@ -1,0 +1,24 @@
+[package]
+name = "polyrepl-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure domain core of the polyrepl pi extension, compiled to WebAssembly (wasm32-unknown-unknown)."
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+# `z` (size) matters: the binary ships inside the npm package and is loaded at
+# extension start. `lto` + `panic = "abort"` keep the module free of the panic
+# unwinding tables, which also guarantees the module can never unwind into the
+# host — a trap is the only possible failure mode, and every op is total.
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true

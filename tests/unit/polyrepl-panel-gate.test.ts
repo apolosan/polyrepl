@@ -12,6 +12,7 @@ import {
   shouldOpenPolyreplPanel,
 } from "../../src/tools/polyrepl-panel.js";
 import { POLYREPL_VERSION, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
+import { rememberLearningActive } from "../../src/repl/learning-flag.js";
 import { resetLiveLocaleForTests } from "../../src/i18n/index.js";
 import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 
@@ -215,7 +216,10 @@ describe("RF-330-PANEL-11: panel mutations persist through the existing writers"
   it("RF-330-PANEL-11: toggling the learner flips __polyrepl_learning_active__ and back", () => {
     const api = makeApi();
     const controller = createPolyreplPanelController({ api, projectRoot: tmpDir });
-    expect(readState()["__polyrepl_learning_active__"]).toBeUndefined();
+    // RF-NARR-REG §5.5: the learner ships ON; the panel toggle starts from the
+    // persisted state, so the OFF state is written explicitly first.
+    rememberLearningActive(false, tmpDir);
+    expect(readState()["__polyrepl_learning_active__"]).toBe(false);
     controller.apply("toggle.learning", 0);
     expect(readState()["__polyrepl_learning_active__"]).toBe(true);
     controller.apply("toggle.learning", 0);
@@ -245,10 +249,11 @@ describe("RF-330-PANEL-11: panel mutations persist through the existing writers"
   it("RF-330-PANEL-11: the ranking-mode cycle alternates knn ↔ xmeans", () => {
     const api = makeApi();
     const controller = createPolyreplPanelController({ api, projectRoot: tmpDir });
-    controller.apply("knob.learning.mode", 0);
-    expect(readState()["__polyrepl_learning_mode__"]).toBe("knn");
+    // RF-NARR-REG §5.5: the shipped ranker is knn, so the cycle starts at xmeans.
     controller.apply("knob.learning.mode", 0);
     expect(readState()["__polyrepl_learning_mode__"]).toBe("xmeans");
+    controller.apply("knob.learning.mode", 0);
+    expect(readState()["__polyrepl_learning_mode__"]).toBe("knn");
   });
 
   it("RF-330-PANEL-11: the locale cycle persists __polyrepl_ui_locale__", () => {
@@ -301,16 +306,6 @@ describe("RF-330-PANEL-11: panel mutations persist through the existing writers"
     controller.apply("toggle.extension", 0);
     expect(api.state.active).toContain("ext_a");
     expect(api.state.active).toContain("mcp_x");
-  });
-
-  it("RF-330-PANEL-11: the typesafeai toggle flips the kill-switch environment flag", () => {
-    const api = makeApi();
-    const env: NodeJS.ProcessEnv = {};
-    const controller = createPolyreplPanelController({ api, projectRoot: tmpDir, env });
-    controller.apply("toggle.typesafeai", 0);
-    expect(env.POLYREPL_JEV_ALL).toBe("1");
-    controller.apply("toggle.typesafeai", 0);
-    expect(env.POLYREPL_JEV_ALL).toBeUndefined();
   });
 
   it("RF-330-PANEL-11: readout/command/unknown row ids are inert (no state written)", () => {

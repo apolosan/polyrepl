@@ -268,20 +268,7 @@ describe("RF-330-LAYOUT-5: long descriptions fit on a single command line (RNF-8
     }
   });
 
-  it("RF-330-LAYOUT-5: typesafeai.detail appears on the same command line (RNF-818 single-line)", async () => {
-    // RNF-818: each command line is `[ ] /polyrepl <sub> <args> — <detail>` on a single line.
-    const pi = makeFakePi();
-    await run(pi, undefined);
-    const { body, innerWidth } = extractBlock(menuText(pi), 1);
-    const tsLine = body.find((l) => l.includes("/polyrepl typesafeai "));
-    expect(tsLine, "typesafeai command line not found").toBeDefined();
-    // The full typesafeai detail (which references "Kill Switch") is on the SAME line.
-    expect(tsLine).toMatch(/Kill Switch/i);
-    // The line fits within the box inner width.
-    const inner = tsLine!.match(/^│\s?(.*?)\s?│$/)?.[1] ?? tsLine!;
-    expect(inner.length, `typesafeai line exceeds box width: ${inner}`).toBeLessThanOrEqual(innerWidth);
   });
-});
 
 describe("RF-330-LAYOUT-6: STATUS rows follow uniform `${label} · ${value}` pattern", () => {
   it("RF-330-LAYOUT-6: every STATUS body row contains the ` · ` separator", async () => {
@@ -345,7 +332,7 @@ describe("RF-330-LAYOUT-8: status indicators use icon + text (WCAG 1.4.1)", () =
   });
 
   it("RF-330-LAYOUT-8: OFF indicator shows ✗ + no/não text", async () => {
-    const pi = makeFakePi();
+    const pi = makeFakePi({ active: ["read", "bash", "edit"] });
     rememberLocale("pt-br", tmpDir);
     await run(pi, undefined);
     expect(menuText(pi)).toMatch(/✗\s+(n[ãa]o|no)/);

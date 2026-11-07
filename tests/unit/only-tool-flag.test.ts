@@ -31,10 +31,10 @@ describe("RF-1100: onlyTool mode flag", () => {
   const readState = (): Record<string, unknown> =>
     JSON.parse(fs.readFileSync(statePath(), "utf8")) as Record<string, unknown>;
 
-  it("RF-1100a: defaults to TOOL mode when the state file does not exist", () => {
-    // TOOL-CALL MODE IS THE DEFAULT (user instruction, 2026-10-24): the tool's
-    // default action is a tool call; the REPL script form is the explicit opt-out.
-    expect(recallOnlyTool(root)).toBe(true);
+  it("RF-1100a: defaults to SCRIPT mode when the state file does not exist", () => {
+    // RF-NARR-REG (§5.5): the shipped profile is `onlyTool off` — the REPL script
+    // form is the default action and TOOL-CALL mode is the explicit opt-in.
+    expect(recallOnlyTool(root)).toBe(false);
   });
 
   it("RF-1100b: persists ON and reads it back on the next turn", () => {
@@ -68,10 +68,10 @@ describe("RF-1100: onlyTool mode flag", () => {
     expect(state[ONLY_TOOL_KEY]).toBe(true);
   });
 
-  it("RF-1100e: falls back to the DEFAULT (TOOL mode) on a corrupt state file", () => {
+  it("RF-1100e: falls back to the DEFAULT (SCRIPT mode) on a corrupt state file", () => {
     fs.mkdirSync(path.join(root, ".agent"), { recursive: true });
     fs.writeFileSync(statePath(), "{ this is not json");
-    expect(recallOnlyTool(root)).toBe(true);
+    expect(recallOnlyTool(root)).toBe(false);
   });
 
   it("RF-1100f: only an explicit boolean false selects the REPL script mode", () => {
@@ -80,10 +80,10 @@ describe("RF-1100: onlyTool mode flag", () => {
     expect(recallOnlyTool(root)).toBe(false);
   });
 
-  it("RF-1100i: a non-boolean stored value falls back to the default (TOOL mode)", () => {
+  it("RF-1100i: a non-boolean stored value falls back to the default (SCRIPT mode)", () => {
     fs.mkdirSync(path.join(root, ".agent"), { recursive: true });
     fs.writeFileSync(statePath(), JSON.stringify({ [ONLY_TOOL_KEY]: "off" }));
-    expect(recallOnlyTool(root)).toBe(true);
+    expect(recallOnlyTool(root)).toBe(false);
   });
 
   it("RF-1100g: the write is atomic — the state file parses and no temp file survives", () => {
@@ -98,11 +98,11 @@ describe("RF-1100: onlyTool mode flag", () => {
   it("RF-1100h: the preference is per project root — another root keeps its own mode", () => {
     const other = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-onlytool-other-"));
     try {
-      // this project opted out of TOOL mode ...
-      rememberOnlyTool(false, root);
-      expect(recallOnlyTool(root)).toBe(false);
-      // ... while the other project stays on the default (TOOL mode).
-      expect(recallOnlyTool(other)).toBe(true);
+      // this project opted INTO TOOL mode ...
+      rememberOnlyTool(true, root);
+      expect(recallOnlyTool(root)).toBe(true);
+      // ... while the other project stays on the default (SCRIPT mode).
+      expect(recallOnlyTool(other)).toBe(false);
     } finally {
       fs.rmSync(other, { recursive: true, force: true });
     }

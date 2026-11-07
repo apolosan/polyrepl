@@ -1,0 +1,634 @@
+{
+  "version": 1,
+  "note": "Golden vectors for the CONTEXT registry core (RF-WASM-10). Captured from the TypeScript specification (src/repl/context-store.ts + src/repl/context.ts) — never from the Rust port.",
+  "cases": [
+    {
+      "id": "context-suggest-key/\"analysis of polyrepl scope and architecture\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "analysis of polyrepl scope and architecture"
+      },
+      "expected": {
+        "key": "analysis_scope_architecture"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"fix pyrepl preview header colorization\"/fix/RF-171",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "fix pyrepl preview header colorization",
+        "prefix": "fix",
+        "rf": "RF-171"
+      },
+      "expected": {
+        "key": "fix_rf171_fix_header_colorization"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"2024 annual planning report review\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "2024 annual planning report review"
+      },
+      "expected": {
+        "key": "fix_2024_report_review"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"the and of it\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "the and of it"
+      },
+      "expected": {
+        "key": "the_and_of"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"tmp\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "tmp"
+      },
+      "expected": {
+        "key": "tmp_context"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": ""
+      },
+      "expected": {
+        "key": "fix_"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"WASM core port conformance corpus\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "WASM core port conformance corpus"
+      },
+      "expected": {
+        "key": "wasm_conformance_corpus"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"agent state context registry registration\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "agent state context registry registration"
+      },
+      "expected": {
+        "key": "agent_registry_registration"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"a\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "a"
+      },
+      "expected": {
+        "key": "a"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"implement the golden vector replay in the rust crate\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "implement the golden vector replay in the rust crate"
+      },
+      "expected": {
+        "key": "implement_rust_crate"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"cafe du marche analyse\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "cafe du marche analyse"
+      },
+      "expected": {
+        "key": "cafe_marche_analyse"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"x\"/RF-207/",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "x",
+        "prefix": "RF-207"
+      },
+      "expected": {
+        "key": "rf207_x"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"session snapshot memento restore\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "session snapshot memento restore"
+      },
+      "expected": {
+        "key": "session_memento_restore"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"1234\"//",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "1234"
+      },
+      "expected": {
+        "key": "fix_1234"
+      }
+    },
+    {
+      "id": "context-suggest-key/\"polyrepl\"/ctx/RF-208",
+      "op": "CONTEXT_SUGGEST_KEY",
+      "input": {
+        "intent": "polyrepl",
+        "prefix": "ctx",
+        "rf": "RF-208"
+      },
+      "expected": {
+        "key": "ctx_rf208_polyrepl"
+      }
+    },
+    {
+      "id": "context-find-by-topic/single-match",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "wasm_core_port",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "port the wasm core conformance corpus",
+              "preview_tail": "",
+              "body_length": 37,
+              "intent": "port the wasm core conformance corpus"
+            }
+          ],
+          [
+            "pyrepl_preview",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "fix the pyrepl preview header colorizati",
+              "preview_tail": "",
+              "body_length": 42,
+              "intent": "fix the pyrepl preview header colorization"
+            }
+          ]
+        ],
+        "topic": "fix pyrepl preview header colorization"
+      },
+      "expected": {
+        "key": "pyrepl_preview",
+        "compact": {
+          "kind": "action",
+          "captured_at": "2026-11-07T09:30:00.000Z",
+          "body_hash": "0123456789abcdef0123456789abcdef",
+          "preview": "fix the pyrepl preview header colorizati",
+          "preview_tail": "",
+          "body_length": 42,
+          "intent": "fix the pyrepl preview header colorization"
+        }
+      }
+    },
+    {
+      "id": "context-find-by-topic/no-match",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "wasm_core_port",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "port the wasm core conformance corpus",
+              "preview_tail": "",
+              "body_length": 37,
+              "intent": "port the wasm core conformance corpus"
+            }
+          ]
+        ],
+        "topic": "baking sourdough bread at home"
+      },
+      "expected": null
+    },
+    {
+      "id": "context-find-by-topic/empty-state",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [],
+        "topic": "anything at all"
+      },
+      "expected": null
+    },
+    {
+      "id": "context-find-by-topic/rf-tag-selects",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "alpha_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "shared topic words here",
+              "preview_tail": "",
+              "body_length": 23,
+              "intent": "shared topic words here",
+              "meta": {
+                "rf": "RF-1"
+              }
+            }
+          ],
+          [
+            "beta_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "shared topic words here",
+              "preview_tail": "",
+              "body_length": 23,
+              "intent": "shared topic words here",
+              "meta": {
+                "rf": "RF-2"
+              }
+            }
+          ]
+        ],
+        "topic": "shared topic words here",
+        "rfTag": "RF-2"
+      },
+      "expected": {
+        "key": "beta_entry",
+        "compact": {
+          "kind": "action",
+          "captured_at": "2026-11-07T09:30:00.000Z",
+          "body_hash": "0123456789abcdef0123456789abcdef",
+          "preview": "shared topic words here",
+          "preview_tail": "",
+          "body_length": 23,
+          "intent": "shared topic words here",
+          "meta": {
+            "rf": "RF-2"
+          }
+        }
+      }
+    },
+    {
+      "id": "context-find-by-topic/rf-tag-without-match",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "alpha_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "shared topic words here",
+              "preview_tail": "",
+              "body_length": 23,
+              "intent": "shared topic words here",
+              "meta": {
+                "rf": "RF-1"
+              }
+            }
+          ]
+        ],
+        "topic": "shared topic words here",
+        "rfTag": "RF-9"
+      },
+      "expected": null
+    },
+    {
+      "id": "context-find-by-topic/rf-tag-without-meta",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "alpha_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "shared topic words here",
+              "preview_tail": "",
+              "body_length": 23,
+              "intent": "shared topic words here"
+            }
+          ]
+        ],
+        "topic": "shared topic words here",
+        "rfTag": "RF-1"
+      },
+      "expected": null
+    },
+    {
+      "id": "context-find-by-topic/skips-non-context-values",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "not_a_context",
+            "a plain string"
+          ],
+          [
+            "incomplete",
+            {
+              "kind": "action",
+              "intent": "incomplete entry without the rest"
+            }
+          ],
+          [
+            "real_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "the only real context entry",
+              "preview_tail": "",
+              "body_length": 27,
+              "intent": "the only real context entry"
+            }
+          ]
+        ],
+        "topic": "the only real context entry"
+      },
+      "expected": {
+        "key": "real_entry",
+        "compact": {
+          "kind": "action",
+          "captured_at": "2026-11-07T09:30:00.000Z",
+          "body_hash": "0123456789abcdef0123456789abcdef",
+          "preview": "the only real context entry",
+          "preview_tail": "",
+          "body_length": 27,
+          "intent": "the only real context entry"
+        }
+      }
+    },
+    {
+      "id": "context-find-by-topic/tie-keeps-the-first",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "first_twin",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "identical intent for both twins",
+              "preview_tail": "",
+              "body_length": 31,
+              "intent": "identical intent for both twins"
+            }
+          ],
+          [
+            "second_twin",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "identical intent for both twins",
+              "preview_tail": "",
+              "body_length": 31,
+              "intent": "identical intent for both twins"
+            }
+          ]
+        ],
+        "topic": "identical intent for both twins"
+      },
+      "expected": {
+        "key": "first_twin",
+        "compact": {
+          "kind": "action",
+          "captured_at": "2026-11-07T09:30:00.000Z",
+          "body_hash": "0123456789abcdef0123456789abcdef",
+          "preview": "identical intent for both twins",
+          "preview_tail": "",
+          "body_length": 31,
+          "intent": "identical intent for both twins"
+        }
+      }
+    },
+    {
+      "id": "context-find-by-topic/strict-threshold",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "alpha_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "alpha beta gamma delta",
+              "preview_tail": "",
+              "body_length": 22,
+              "intent": "alpha beta gamma delta"
+            }
+          ]
+        ],
+        "topic": "alpha beta gamma delta epsilon",
+        "minOverlap": 0.99
+      },
+      "expected": null
+    },
+    {
+      "id": "context-find-by-topic/loose-threshold",
+      "op": "CONTEXT_FIND_BY_TOPIC",
+      "input": {
+        "entries": [
+          [
+            "alpha_entry",
+            {
+              "kind": "action",
+              "captured_at": "2026-11-07T09:30:00.000Z",
+              "body_hash": "0123456789abcdef0123456789abcdef",
+              "preview": "alpha beta gamma delta",
+              "preview_tail": "",
+              "body_length": 22,
+              "intent": "alpha beta gamma delta"
+            }
+          ]
+        ],
+        "topic": "alpha beta gamma delta epsilon",
+        "minOverlap": 0.1
+      },
+      "expected": {
+        "key": "alpha_entry",
+        "compact": {
+          "kind": "action",
+          "captured_at": "2026-11-07T09:30:00.000Z",
+          "body_hash": "0123456789abcdef0123456789abcdef",
+          "preview": "alpha beta gamma delta",
+          "preview_tail": "",
+          "body_length": 22,
+          "intent": "alpha beta gamma delta"
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Z2VuZXJhbCBjb250ZXh0IHRleHQ=\\n3\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Z2VuZXJhbCBjb250ZXh0IHRleHQ=\n3"
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": 3
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": ""
+      },
+      "expected": {
+        "context": null
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"   \\n  \"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "   \n  "
+      },
+      "expected": {
+        "context": null
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"\\n1\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "\n1"
+      },
+      "expected": {
+        "context": null
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Z2VuZXJhbCBjb250ZXh0IHRleHQ=\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Z2VuZXJhbCBjb250ZXh0IHRleHQ="
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": 0
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Z2VuZXJhbCBjb250ZXh0IHRleHQ=\\nnot-a-number\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Z2VuZXJhbCBjb250ZXh0IHRleHQ=\nnot-a-number"
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": 0
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Z2VuZXJhbCBjb250ZXh0IHRleHQ=\\n7abc\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Z2VuZXJhbCBjb250ZXh0IHRleHQ=\n7abc"
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": 7
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Z2VuZXJhbCBjb250ZXh0IHRleHQ=\\n-2\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Z2VuZXJhbCBjb250ZXh0IHRleHQ=\n-2"
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": -2
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"  Z2VuZXJhbCBjb250ZXh0IHRleHQ=\\n4  \\n\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "  Z2VuZXJhbCBjb250ZXh0IHRleHQ=\n4  \n"
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": 4
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Z2VuZXJhbCBjb250ZXh0IHRleHQ=\\n0\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Z2VuZXJhbCBjb250ZXh0IHRleHQ=\n0"
+      },
+      "expected": {
+        "context": {
+          "general": "general context text",
+          "turn": 0
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"bGluZSBvbmU=\\n5\\nextra line\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "bGluZSBvbmU=\n5\nextra line"
+      },
+      "expected": {
+        "context": {
+          "general": "line one",
+          "turn": 5
+        }
+      }
+    },
+    {
+      "id": "context-parse-read-output/\"Y29udGV4dG8gZ2VyYWwgY29tIGFjZW50b3MgZSBlbW9qaQ==\\n2\"",
+      "op": "CONTEXT_PARSE_READ_OUTPUT",
+      "input": {
+        "output": "Y29udGV4dG8gZ2VyYWwgY29tIGFjZW50b3MgZSBlbW9qaQ==\n2"
+      },
+      "expected": {
+        "context": {
+          "general": "contexto geral com acentos e emoji",
+          "turn": 2
+        }
+      }
+    }
+  ]
+}

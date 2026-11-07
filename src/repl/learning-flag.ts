@@ -95,20 +95,22 @@ export function rememberLearningActive(active: boolean, projectRoot?: string): v
 }
 
 /**
- * Read the flag. Defaults to `false` (learner OFF) when the file is missing, unreadable, the key is
- * absent or its value is not the boolean `true` — ENABLING the learner must always be a deliberate
- * act (RF-636, amended 2026-09-19).
+ * Read the flag. RF-NARR-REG (§5.5 of docs/REGRESSION_FIX.md): the shipped default is
+ * now **ON** — the unsupervised learner is the product's default mode and the operator
+ * turns it OFF explicitly. An absent file or an absent key therefore means ON. A CORRUPT
+ * file still fails CLOSED to OFF with a visible warning: a broken state file must not
+ * silently start a Python worker and a 200 MB corpus write on every turn.
  */
 export function recallLearningActive(projectRoot?: string): boolean {
   try {
     const root = projectRoot ?? process.cwd();
     const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-    if (!fs.existsSync(p)) return false;   // RF-636 amended: fail-CLOSED to OFF (was true pre-2026-09-19)
+    if (!fs.existsSync(p)) return true;
     const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    return data[LEARNING_ACTIVE_KEY] === true;
+    return data[LEARNING_ACTIVE_KEY] !== false;
   } catch (e) {
-    // RF-188: read errors MUST be visible (no silent swallow) — and they fail CLOSED to OFF
-    // (RF-636 amended: a corrupt state file can never silently ENABLE the learner).
+    // RF-188: read errors MUST be visible (no silent swallow) — and they fail CLOSED to
+    // OFF, so a corrupt state file can never silently ENABLE the learner.
     console.warn("polyrepl: failed to read learning active state", e);
     return false;
   }
@@ -181,11 +183,11 @@ export function recallLearningBodiesEnabled(projectRoot?: string): boolean {
 export const LEARNING_MODE_KEY = "__polyrepl_learning_mode__";
 export type LearningMode = "knn" | "xmeans";
 
-/** Resolved ranker mode for this project: persisted knob > default `xmeans` (RF-785/RNF-814). */
+/** Resolved ranker mode for this project: persisted knob > default `knn` (RF-NARR-REG §5.5). */
 export function recallLearningMode(projectRoot?: string): LearningMode {
   const raw = readState(projectRoot ?? process.cwd())[LEARNING_MODE_KEY];
   const norm = typeof raw === "string" ? raw.trim().toLowerCase().replace(/-/g, "") : "";
-  return norm === "knn" || norm === "xmeans" ? norm : "xmeans";
+  return norm === "knn" || norm === "xmeans" ? norm : "knn";
 }
 
 /** Persist the ranker mode with the RF-634 merge discipline (sibling keys preserved). */

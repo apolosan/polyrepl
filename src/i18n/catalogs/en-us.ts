@@ -25,8 +25,6 @@ export const enUs: Record<string, string> = {
   "menu.status.clmMirror": "CLM mirror file",
   "menu.status.clmProtected": "CLM protected blocks",
   "menu.status.clmRoles": "CLM role breakdown",
-  "menu.status.typesafeai": "Typesafeai kill switch",
-  "typesafeai.prompt.apiKey": "Enter TYPESAFE_API_KEY: ",
   "menu.status.builtins": "Built-in tools active",
   "menu.status.extensions": "Other-extension tools active",
   "menu.status.locale": "UI locale",
@@ -60,9 +58,9 @@ export const enUs: Record<string, string> = {
   "menu.cmd.onlyTool": "onlyTool on|off",
   "menu.cmd.onlyTool.detail": "TOOL mode: the model's action becomes a tool call instead of a script.",
   "menu.cmd.learning": "learning on|off|activate|deactivate",
-  "menu.cmd.learning.detail": "Unsupervised learner: telemetry + patterns. OFF by default; .agent/polyrepl-state.json; 20-turn floor.",
-  "menu.cmd.typesafeai": "typesafeai on|off|api-key|status",
-  "menu.cmd.typesafeai.detail": "Toggle the typesafeai kill switch, store the API key (0o600), or report it. OFF by default.",
+  "menu.cmd.reflection": "reflection on|off",
+  "menu.cmd.reflection.detail": "Turn the [REFLECTION] section off to skip the sub-LLM analysis; the learner corpus stops growing while it is off.",
+  "menu.cmd.learning.detail": "Unsupervised learner: telemetry + patterns. ON by default; .agent/polyrepl-state.json; 20-turn floor.",
   "menu.cmd.libraries": "libraries install|status",
   "menu.cmd.libraries.detail": "Provision the libraries of docs/LIBRARIES_REPORT.md into the REPL interpreter. Synchronous.",
   "menu.cmd.binaries": "binaries install|status",
@@ -138,7 +136,7 @@ export const enUs: Record<string, string> = {
   "tool.lockoutReadded": "polyrepl re-added: the active tool set was empty (lockout prevention). Intent flags unchanged — run /polyrepl on to restore it.",
 
   // Command description (RF-324) — static at registration time; locale-reactive via getter on the wrapper object.
-  "cmd.description": "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends. Subcommands: '/polyrepl builtin|extension|lua|python|language|learning|typesafeai activate|on|deactivate|off [locale]'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off). The unsupervised learner (telemetry + pattern capture + consolidation) is OFF by default and toggled via '/polyrepl learning on|off'.",
+  "cmd.description": "Controls pi tools and switches the single consolidated polyrepl tool between the Lua and Python backends. Subcommands: '/polyrepl builtin|extension|lua|python|language|learning|on|deactivate|off [locale]'. The polyrepl tool is preserved by builtin/extension toggles; lua/python modes are auto-exclusive (activating one switches the other off). The unsupervised learner (telemetry + pattern capture + consolidation) is OFF by default and toggled via '/polyrepl learning on|off'.",
 
   // Tool description (RF-325) — locale-reactive getter on polyreplTool.
   "tool.description": "Polyglot REPL execution: pass `code` and (optionally) `timeout_ms`. The tool routes to the backend selected by the persisted hint (set by `/polyrepl lua on` or `/polyrepl python on`); the fallback when no hint exists is Python. Use polyrepl for EVERY action on the system (file read/write/edit/search/execution/build/tests) — it replaces granular tools AND the previous separate luarepl/pyrepl tools. Prefer the bundled helpers over raw stdlib — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, state.get/set — they return (value, err), never throw. Discover BEFORE scripting: helpers.list(), helpers.help('<name>'), helpers.search('<kw>'). MCP servers configured in .pi/mcp.json/.mcp.json/mcp-adapter.json are NATIVE: call mcp.call('<server>', '<tool>', args) in Lua/Python/JS, mcp_call in shell (no helper pack, no agent round-trip); ONLY ONE MCP tool execution is allowed per polyrepl invocation — a second one requires the next polyrepl execution. AGENT_STATE persists across turns inside the kernel; print only what you need to see.",
@@ -205,6 +203,12 @@ export const enUs: Record<string, string> = {
   // RF-SH-020: one-shot shell destructive-command approval.
   "notice.unsafe.armed": "[SHREPL] unsafe confirmation armed for the NEXT shell turn (one-shot) — destructive commands are allowed once, then the gate closes again.",
 "notice.learning.invalid": "usage: /polyrepl learning on|off",
+  "notice.reflection.on": "reflection: on",
+  "notice.reflection.off": "reflection: off (no [REFLECTION] section)",
+  "notice.reflection.invalid": "usage: /polyrepl reflection on|off",
+  "learning.degraded.reflectionOff": "reflection off - the learner corpus is frozen",
+  "learning.degraded.budget": "narrative budget exceeded",
+  "learning.degraded.situation": "situation degraded",
 "notice.noLlm.context": "[no-llm] context unavailable — synthetic",
 
 // Error notice inline labels (when analysis/context unavailable)

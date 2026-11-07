@@ -20,7 +20,6 @@ import * as path from "node:path";
 import {
   runLearnerPipeline,
   resetLearnerPipelineForTests,
-  RECOMMEND_CAP_MS,
   JEV_CAP_MS,
   type LearnerPipelineInput,
 } from "../../src/repl/learner-pipeline.js";
@@ -193,6 +192,9 @@ afterEach(() => {
 describe("RF-NARR-DEADLINE D25: reflection runs in parallel with the context chain", () => {
   it("reflection starts before the context chain finishes", async () => {
     const tmp = tmpRoot("narr-par-");
+    // RF-NARR-REG §5.5: the learner ships ON; this battery exercises the
+    // narrative graph only, so the learner is turned OFF explicitly.
+    rememberLearningActive(false, tmp);
     try {
       const c = makeClock();
       const timers = makeTimers();
@@ -220,6 +222,7 @@ describe("RF-NARR-DEADLINE D25: reflection runs in parallel with the context cha
 
   it("dependent stages still wait: merge starts only after specific resolves", async () => {
     const tmp = tmpRoot("narr-seq-");
+    rememberLearningActive(false, tmp);
     try {
       const c = makeClock();
       const timers = makeTimers();
@@ -346,6 +349,7 @@ describe("RF-NARR-DEADLINE D44: the situation call is skipped only when both env
 describe("RF-NARR-DEADLINE D29 + RNF-23: context call count follows previous-general presence", () => {
   it("no previous general: exactly one context call and the general equals the specific", async () => {
     const tmp = tmpRoot("narr-ctx1-");
+    rememberLearningActive(false, tmp);
     try {
       const c = makeClock();
       const timers = makeTimers();
@@ -372,6 +376,7 @@ describe("RF-NARR-DEADLINE D29 + RNF-23: context call count follows previous-gen
 
   it("previous general present: exactly two context calls and the merge wins", async () => {
     const tmp = tmpRoot("narr-ctx2-");
+    rememberLearningActive(false, tmp);
     try {
       const c = makeClock();
       const timers = makeTimers();
@@ -398,6 +403,7 @@ describe("RF-NARR-DEADLINE D29 + RNF-23: context call count follows previous-gen
 
   it("a failed specific never becomes a valid general", async () => {
     const tmp = tmpRoot("narr-ctxf-");
+    rememberLearningActive(false, tmp);
     try {
       const c = makeClock();
       const timers = makeTimers();
@@ -421,7 +427,7 @@ describe("RF-NARR-DEADLINE D29 + RNF-23: context call count follows previous-gen
 });
 
 describe("RF-NARR-DEADLINE D30: the 1,000 ms caps for recommendations and Jev", () => {
-  it("a stalled recommendations refresh is omitted after its own cap", async () => {
+  it("a stalled recommendations refresh does not block the turn and the section is omitted", async () => {
     const tmp = tmpRoot("narr-rec-");
     try {
       rememberLearningActive(true, tmp);
@@ -444,8 +450,9 @@ describe("RF-NARR-DEADLINE D30: the 1,000 ms caps for recommendations and Jev", 
           }),
         );
         await flush();
-        expect(timers.pending.some((h) => !h.cleared && h.ms === RECOMMEND_CAP_MS)).toBe(true);
-        timers.fireMs(RECOMMEND_CAP_MS);
+        // D50 (RF-NARR-REG): the refresh runs in the BACKGROUND — the turn never
+        // awaits it, so there is no awaited cap to fire. RECOMMEND_CAP_MS belonged
+        // to the D30 design and is no longer produced by the pipeline.
         return p;
       })();
       expect(result.situationSection).toBe(SITUATION_TEXT);
@@ -458,6 +465,7 @@ describe("RF-NARR-DEADLINE D30: the 1,000 ms caps for recommendations and Jev", 
 
   it("a stalled Jev score falls back to the LLM score; the late score never lands", async () => {
     const tmp = tmpRoot("narr-jev-");
+    rememberLearningActive(false, tmp);
     const saved = process.env[ENV_ENABLE];
     process.env[ENV_ENABLE] = "1";
     try {
@@ -527,7 +535,7 @@ describe("RF-NARR-DEADLINE D33: expiry stops calls and writes, degradation never
     const tmp = tmpRoot("narr-zero-");
     try {
       rememberLearningActive(true, tmp);
-      const c = makeClock(20_000);
+      const c = makeClock(60_000);
       const timers = makeTimers();
       const fake = makeFakeQuery(c.clock);
       fake.canned.set("specific", SPECIFIC);
@@ -546,15 +554,16 @@ describe("RF-NARR-DEADLINE D33: expiry stops calls and writes, degradation never
       expect(fake.starts).toHaveLength(0);
       expect(writes.calls).toHaveLength(0);
       expect(fs.existsSync(path.join(tmp, ".agent", "learning", "situation.json"))).toBe(false);
-      expect(result.reflection.length).toBeGreaterThan(0);
+      expect((result.reflection ?? "").length).toBeGreaterThan(0);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  it("adaptive budget is min(configured, 15000 - elapsed - 500)", async () => {
+  it("adaptive budget is min(configured, 60000 - elapsed - 500)", async () => {
     const mk = async (elapsed: number, configured: number): Promise<number> => {
       const tmp = tmpRoot("narr-bud-");
+      rememberLearningActive(false, tmp);
       try {
         const c = makeClock(elapsed);
         const timers = makeTimers();
@@ -574,7 +583,8 @@ describe("RF-NARR-DEADLINE D33: expiry stops calls and writes, degradation never
       }
     };
     expect(await mk(0, 3_000)).toBe(3_000);
-    expect(await mk(14_000, 12_000)).toBe(500);
-    expect(await mk(20_000, 12_000)).toBe(0);
+    expect(await mk(14_000, 12_000)).toBe(12_000);
+    expect(await mk(55_000, 12_000)).toBe(4_500);
+    expect(await mk(60_000, 12_000)).toBe(0);
   });
 });

@@ -10,8 +10,13 @@
 // Previous versions wrapped [OUTPUT] in a Lua long comment (--[[ ... ]]).
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
-import { t, CATALOGS as _CATALOGS_LABELS } from "../i18n/index.js";
+import { t, CATALOGS as _CATALOGS_LABELS, recallLocale } from "../i18n/index.js";
 import { isContextDegradationNotice } from "./context.js";
+// RF-WASM-01: o envelope tambem existe no core WebAssembly
+// (`crates/polyrepl-core/src/envelope.rs`). Quando o core esta quente, a
+// renderizacao delega para ele; a implementacao TypeScript abaixo permanece a
+// ESPECIFICACAO executavel e o fallback (RF-WASM-06).
+import { buildEnvelopeViaCoreSync } from "../wasm/sync-ops.js";
 
 /** S14 (RF-736): hard budget for the [ENV] body, measured in bytes. */
 export const ENV_MAX_BYTES = 240;
@@ -156,6 +161,10 @@ export function getReflectionNotice(): string {
  * ```text blocks render as monospace plain text.
  */
 export function buildEnvelope(input: EnvelopeInput): string {
+  // RF-WASM-01: o core WebAssembly e dono da montagem quando esta quente.
+  // O locale e explicito para que ambos os caminhos usem a MESMA fonte.
+  const viaCore = buildEnvelopeViaCoreSync(input, recallLocale());
+  if (viaCore !== null) return viaCore;
   return buildEnvelopeSections(input).map(renderSection).join("\n\n");
 }
 

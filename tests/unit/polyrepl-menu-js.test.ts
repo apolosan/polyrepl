@@ -156,7 +156,7 @@ describe("TODO-aesthetic: STATUS block (box-drawing + aligned columns)", () => {
   });
 
   it("TODO: status indicators use ✓ (yes) / ✗ (no) symbols (color-blind safe)", async () => {
-    const pi = makeFakePi();
+    const pi = makeFakePi({ active: ["read", "bash", "edit"] });
     await run(pi, undefined);
     const msg = pi.notify.mock.calls[0]?.[0] ?? "";
     // The two states must both appear with their icon (locale is en-us, default)

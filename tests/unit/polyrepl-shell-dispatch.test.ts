@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { polyreplTool, rememberLanguage, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
 import { resetShellSessionsForTests } from "../../src/tools/shellrepl.js";
 import type { PolyreplLanguage } from "../../src/tools/polyrepl.js";
+import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 const dirs: string[] = [];
@@ -52,19 +53,18 @@ describe("polyrepl dispatcher additive shell branch (RF-SH-099)", () => {
     expect(text).toContain("lang=shell");
   });
 
-  it("RF-SH-025f: a fresh project without a hint routes to DEFAULT_REPL (SHREPL on Linux)", async () => {
+  it("RF-SH-025f: a fresh project without a hint routes to DEFAULT_REPL (js on every platform)", async () => {
     const root = makeRoot();
-    // RF-140 (amended 2026-10-15): no hint on Linux -> shell; elsewhere python.
-    if (process.platform === "linux") {
+    // RF-NARR-REG (§5.5): the shipped profile routes a fresh project to js.
+    if (DEFAULT_REPL === "js") {
       const result = await polyreplTool.execute(
         "route-default",
-        { code: "echo FRESH_DEFAULT" },
+        { code: "console.log('FRESH_DEFAULT')" },
         undefined,
         undefined,
         { cwd: root },
       );
-      expect(result.details.polyreplLanguage).toBe("shell");
-      expect(String(result.details.backend)).toBe("shell");
+      expect(result.details.polyreplLanguage).toBe("js");
       const text = result.content.find((c) => c.type === "text")?.text ?? "";
       expect(text).toContain("FRESH_DEFAULT");
     } else {
@@ -73,7 +73,7 @@ describe("polyrepl dispatcher additive shell branch (RF-SH-099)", () => {
         .then((r) => ({ ok: true as const, r }))
         .catch((e) => ({ ok: false as const, e }));
       if (outcome.ok) {
-        expect(outcome.r.details.polyreplLanguage).toBe("python");
+        expect(outcome.r.details.polyreplLanguage).toBe(DEFAULT_REPL);
       } else {
         expect(String(outcome.e)).toMatch(/RF-79|python/i);
       }

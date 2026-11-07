@@ -4,15 +4,23 @@
 // fallbacks (NOTICE_NO_LLM / omitted sections) — never an exception, never a hang.
 // D27: per-call timeout is always clamped to the shared deadline's remaining time.
 //
+// RF-NARR-REG (docs/REGRESSION_FIX.md §5.1, C1): the window was pinned to 12 s
+// while the observed sub-LLM latency on the reference host is 3 s - 37 s per
+// narrative call. A window smaller than the work is unsatisfiable BY CONSTRUCTION:
+// the reflection was aborted at 12.013 s in production and the [SITUATION] call
+// (scheduled last) never started. The budget now clears the measured latency with
+// margin and is RAISABLE by the operator (the old MAX equalled the DEFAULT, so
+// POLYREPL_NARRATIVE_TOTAL_MS could not even be raised past 12 s).
+//
 // Propagate cancellation via AbortSignal; reject late results instead of racing.
 
-export const NARRATIVE_TOTAL_DEFAULT_MS = 12_000;
+export const NARRATIVE_TOTAL_DEFAULT_MS = 30_000;
 export const NARRATIVE_TOTAL_MIN_MS = 1_000;
-export const NARRATIVE_TOTAL_MAX_MS = 12_000;
+export const NARRATIVE_TOTAL_MAX_MS = 120_000;
 
-export const TURN_CEILING_MS = 15_000;
+export const TURN_CEILING_MS = 60_000;
 export const NARRATIVE_FINALIZATION_RESERVE_MS = 500;
-export const HOST_CALL_CEILING_MS = 14_500;
+export const HOST_CALL_CEILING_MS = TURN_CEILING_MS - NARRATIVE_FINALIZATION_RESERVE_MS;
 
 /** POLYREPL_NARRATIVE_TOTAL_MS, clamped to [1000, 12000]; junk/absent -> 12_000. */
 export function narrativeTotalMs(

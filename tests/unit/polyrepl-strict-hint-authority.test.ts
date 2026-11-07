@@ -39,18 +39,20 @@ import {
 import { luareplTool } from "../../src/tools/luarepl.js";
 import { pyreplTool } from "../../src/tools/pyrepl.js";
 import { shellreplTool } from "../../src/tools/shellrepl.js";
+import { jsreplTool } from "../../src/tools/jsrepl.js";
 import { DEFAULT_REPL } from "../../src/tools/repl-toggle.js";
 import { useReplScriptMode } from "../helpers/repl-script-mode.js";
 
 /**
- * RF-140 (amended 2026-10-15): the no-hint default is platform-dependent
- * (SHREPL on Linux, Python elsewhere). These tests assert the NEW contract
- * dynamically so they stay correct if the default changes again.
+ * RF-NARR-REG (§5.5): the no-hint default is now `js` on every platform (the
+ * shipped profile). These tests assert the NEW contract dynamically so they stay
+ * correct if the default changes again.
  */
 const DELEGATE_BY_LANG = {
   lua: luareplTool,
   python: pyreplTool,
   shell: shellreplTool,
+  js: jsreplTool,
 } as const;
 const DEFAULT_DELEGATE = DELEGATE_BY_LANG[DEFAULT_REPL as keyof typeof DELEGATE_BY_LANG];
 

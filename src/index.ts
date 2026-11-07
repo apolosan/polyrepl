@@ -44,6 +44,15 @@ import {
   setSessionClmProvider,
 } from "./clm/provider.js";
 import { recallLearningActive } from "./repl/learning-flag.js";
+// RF-WASM-01: the WASM core is warmed ONCE per session (fire-and-forget).
+// The ported pure functions dispatch into it synchronously from then on; until
+// the warm-up lands they use the TypeScript implementation, which produces
+// identical output (proven by the golden corpus).
+import { loadCore } from "./wasm/core.js";
+// RF-WASM-01 (Phase 4): the pi host runtime is loaded in the BACKGROUND so
+// the real markdown theme is ready before the first render, without paying
+// its ~940 ms import cost during the extension load.
+import { loadPiHost } from "./tools/pi-host.js";
 // RF-1113: the TOOL-mode flag is resolved from the session's project root.
 import { rememberOnlyToolRoot } from "./repl/only-tool-flag.js";
 import {
@@ -52,7 +61,12 @@ import {
   setHelpersSectionVisible as setPolyreplHelpersVisible,
 } from "./tools/polyrepl.js";
 import { ensureDefaultRepl } from "./tools/repl-toggle.js";
-import { rearmMcpSection, shutdownMcpManagers } from "./mcp/runtime.js";
+// RF-WASM-01 (Phase 4): the MCP runtime pulls 12 modules into the extension's
+// STATIC graph, but it is only needed from three ASYNC lifecycle hooks. It is
+// therefore loaded with a dynamic import at the point of use, which keeps the
+// extension entry's static module graph small (the pi loader pays a per-module
+// cost for every file it resolves).
+// import { rearmMcpSection, shutdownMcpManagers } from "./mcp/runtime.js";
 
 
 // ============================================================================
@@ -128,6 +142,15 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     // POLYREPL_AUTOINSTALL_BINARIES=0). Fire-and-forget: it never delays the
     // session and never throws into it.
     applyProvisionedEnv();
+    // RF-WASM-01: warm the WASM core in the background. Never awaited, never
+    // fatal: a missing or broken binary leaves the TypeScript path in charge.
+    void loadCore().catch(() => {
+      /* the WASM core is optional — the TypeScript path stays authoritative */
+    });
+    // RF-WASM-01 (Phase 4): warm the pi host runtime in the background too.
+    void loadPiHost().catch(() => {
+      /* the plain-text theme is the fallback; never fatal */
+    });
     try {
       autoProvisionToolchains({
         onNotice: (message) =>
@@ -149,7 +172,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
     setPolyreplHelpersVisible(true);
     // RF-NMCP-010: re-arm the one-shot [MCP] section for the new session.
-    rearmMcpSection();
+    await rearmMcpSectionAsync();
   // RF-W6: rehydrate the in-memory CLM snapshot from the latest persisted
     // 'live-context-state' session entry. Fail-soft: any error leaves the
     // session with an empty buffer/snapshot, ready for a fresh first turn.
@@ -189,6 +212,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
 
   pi.on("session_shutdown", async () => {
     // RF-NMCP-004/010: stop every native MCP connection when the session ends.
+    const { shutdownMcpManagers } = await import("./mcp/runtime.js");
     await shutdownMcpManagers();
   });
 
@@ -229,7 +253,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // one-shot [HELPERS] section so the catalog is offered again.
   pi.on("session_compact", async () => {
     setPolyreplHelpersVisible(true);
-    rearmMcpSection();
+    await rearmMcpSectionAsync();
   });
 
   // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off
@@ -272,6 +296,17 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
 
 /** True once the CLM surface (tools + command + hooks) has been registered. */
 let clmSurfaceMounted = false;
+
+/**
+ * RF-WASM-01 (Phase 4): re-arm the one-shot [MCP] section.
+ *
+ * The MCP runtime is loaded on demand: it contributes 12 modules to the
+ * extension's static graph and is only needed from lifecycle hooks.
+ */
+async function rearmMcpSectionAsync(): Promise<void> {
+  const { rearmMcpSection } = await import("./mcp/runtime.js");
+  rearmMcpSection();
+}
 
 /** The tool names the host currently exposes; empty when the registry is unavailable. */
 function readRegisteredToolNames(pi: ExtensionAPI): string[] {

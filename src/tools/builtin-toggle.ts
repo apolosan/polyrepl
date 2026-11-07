@@ -55,6 +55,10 @@ import {
   rememberLearningActive,
   rememberLearningMode } from "../repl/learning-flag.js";
 import {
+  parseReflectionToggle,
+  recallReflectionActive,
+  rememberReflectionActive } from "../repl/reflection-flag.js";
+import {
   KNOWN_PACKS,
   buildCapabilityIndex,
   parseCapabilitySubcommand,
@@ -89,14 +93,12 @@ export const HIDDEN_POLYREPL_SUBDOMAINS: ReadonlyArray<string> = ["caps", "learn
 
 export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
-import { handleTypesafeaiSubcommand, isTypesafeaiEnabled } from "./typesafeai-toggle.js";
 import { parseClmToggle, recallClmActive, rememberClmActive } from "../clm/clm-flag.js";
 import { summarizeClmState } from "../clm/status-summary.js";
 import { getClmSnapshotForSession, getClmBufferSize, clmSessionId } from "../clm/live-context-tool.js";
 import { isClmDebug } from "../clm/config.js";
 import { detectClmProvider } from "../clm/provider.js";
 import { defaultDebugLogPath } from "../clm/debug.js";
-export { handleTypesafeaiSubcommand };
 
 function builtinNames(api: BuiltinToggleApi): Set<string> {
   return new Set(
@@ -388,7 +390,6 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const learningOn = recallLearningActive();
   const topK = recallLearningTopK();
   const minSamples = recallLearningMinSamples();
-  const typesafeaiOn = isTypesafeaiEnabled();
   const clmMode = recallClmActive();
   // RF-CLMP-02: the text menu shows who owns the CLM domain.
   const clmProvider = detectClmProvider();
@@ -417,7 +418,6 @@ export function buildMenu(api: BuiltinToggleApi): string {
     ],
     [
       { label: t("menu.status.learningMinSamples"), value: String(minSamples) },
-      { label: t("menu.status.typesafeai"), value: yn(typesafeaiOn) },
     ],
     [
       // Mixed format matches polyrepl-menu-js.test.ts regex expectations:
@@ -462,8 +462,8 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.unsafe"), detail: t("menu.cmd.unsafe.detail") },
     { token: t("menu.cmd.language"), detail: t("menu.cmd.language.detail") },
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
+    { token: t("menu.cmd.reflection"), detail: t("menu.cmd.reflection.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
-    { token: t("menu.cmd.typesafeai"), detail: t("menu.cmd.typesafeai.detail") },
     { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
     { token: t("menu.cmd.onlyTool"), detail: t("menu.cmd.onlyTool.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
@@ -684,6 +684,30 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         notify(recallLearningActive(learningRoot) ? t("notice.learning.on") : t("notice.learning.off"), "info");
         return;
       }
+      // RF-NARR-REG (§5.4): `/polyrepl reflection on|off` — activate/deactivate the
+      // [REFLECTION]/[REFLEXÃO] section for this project. OFF renders NO [REFLECTION]
+      // section at all and stops the (environment, action, score) pair feed.
+      const reflectionCmd = parseReflectionToggle(args ?? "");
+      if (reflectionCmd.kind === "reflection") {
+        const reflectionRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        if (reflectionCmd.state === "on" || reflectionCmd.state === "off") {
+          rememberReflectionActive(reflectionCmd.state === "on", reflectionRoot);
+          notify(
+            reflectionCmd.state === "on" ? t("notice.reflection.on") : t("notice.reflection.off"),
+            "info",
+          );
+          return;
+        }
+        if (reflectionCmd.state === "invalid") {
+          notify(t("notice.reflection.invalid"), "info");
+          return;
+        }
+        notify(
+          recallReflectionActive(reflectionRoot) ? t("notice.reflection.on") : t("notice.reflection.off"),
+          "info",
+        );
+        return;
+      }
       const capsCmd = parseCapabilitySubcommand(args ?? "");
       if (capsCmd.kind === "caps") {
         const index = buildCapabilityIndex({ packs: KNOWN_PACKS, locale: recallLocale() });
@@ -732,21 +756,6 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           if (opened) return;
         }
         notify(buildMenu(api), "info");
-        return;
-      }
-      // Plan Passo 0.0c (sub-task 3/3): typesafeai subdomain.
-      // Round 3: pass `ctx` so the api-key subcommand can use TS-side masked
-      // input via ctx.ui.onTerminalInput (TUI mode) — pi's TUI owns stdin
-      // and Python getpass cannot read user keystrokes when spawned with
-      // stdio:"inherit" under TUI. The legacy getpass path stays as a
-      // fallback for unit tests and non-TUI modes (ctx undefined / mode!==tui).
-      if (parts[0] === "typesafeai") {
-        try {
-          const r = handleTypesafeaiSubcommand(parts.slice(1), ctx);
-          notify(r.message ?? t("notice.generic"), r.ok ? "info" : "warning");
-        } catch (e) {
-          notify((e as Error).message, "warning");
-        }
         return;
       }
             // RF-322/RF-323/RF-327: language subdomain — list or switch.

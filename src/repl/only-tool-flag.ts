@@ -95,21 +95,22 @@ export function rememberOnlyTool(active: boolean, projectRoot?: string): void {
 }
 
 /**
- * Read the mode. **TOOL-CALL MODE IS THE DEFAULT** (user instruction, 2026-10-24):
- * with no preference file — or with an unreadable one — the tool's action is a tool
- * call. ONLY an explicit `false` selects the legacy REPL script mode, so opting out
- * is always a deliberate act.
+ * Read the mode. RF-NARR-REG (§5.5 of docs/REGRESSION_FIX.md): the shipped default is now
+ * **SCRIPT MODE** — the profile the user asked for (`onlyTool off`). TOOL-CALL MODE is the
+ * explicit opt-in (`/polyrepl onlyTool on`). This supersedes the 2026-10-24 instruction
+ * ("TOOL-CALL MODE IS THE DEFAULT"), which is itself superseded by the 2026-11-03 profile.
+ * The reader fails CLOSED to OFF so a corrupt file can never silently ENABLE the mode.
  */
 export function recallOnlyTool(projectRoot?: string): boolean {
   const root = projectRoot ?? sessionRoot ?? process.cwd();
   try {
     const target = statePath(root);
-    if (!fs.existsSync(target)) return true;
+    if (!fs.existsSync(target)) return false;
     const data = JSON.parse(fs.readFileSync(target, "utf8")) as Record<string, unknown>;
-    return data[ONLY_TOOL_KEY] !== false;
+    return data[ONLY_TOOL_KEY] === true;
   } catch (e) {
     console.warn("polyrepl: failed to read onlyTool active state", e);
-    return true;
+    return false;
   }
 }
 

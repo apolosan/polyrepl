@@ -189,7 +189,26 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 | Wire codecs | `src/repl/protocol.ts` (Lua), `src/repl/jupyter-wire.ts` (Python) |
 | Envelope + reflection + context | `src/repl/{envelope,reflection,context}.ts` |
 | RLM (sub-LLM, chunking, JIT, memory) | `src/rlm/*.ts` |
+| WASM core (pure domain, Rust) | `crates/polyrepl-core/` -> `assets/polyrepl_core.wasm`, bridged by `src/wasm/*.ts` |
+| Output truncation (50KB/2000-line cap) | `src/repl/truncate.ts` |
 | Entry point | `src/index.ts` (registers both tools + the `/polyrepl` command) |
+
+### WASM core (ADR-0025)
+
+The extension's PURE domain logic — the REPL framing protocol, the envelope builder,
+the chunking strategies, the output truncation and the message catalogs — is compiled
+from Rust to a `wasm32-unknown-unknown` module and shipped as `dist/polyrepl_core.wasm`.
+
+| Property | Value |
+|---|---|
+| Host imports | **zero** (no WASI, no `wasmtime`, no runtime dependency) |
+| Instantiation | 0.12 ms (plain `WebAssembly.instantiate`) |
+| Conformance | 56 golden cases replayed by `cargo test` AND by the shipped binary |
+| Fallback | the TypeScript implementation (the executable specification) |
+
+The core is OPTIONAL: a missing or corrupt binary degrades to the TypeScript path
+and the session never breaks. Consumers never need a compiler — the artifact is
+committed and copied into `dist/` by the build.
 
 ## Development
 
@@ -197,7 +216,11 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 |---|---|
 | `bun run test` | vitest suite (unit + integration, real spawn) |
 | `bunx tsc --noEmit` | lint (0 errors / 0 warnings gate) |
-| `bun run build` | build to `dist/` |
+| `bun run build` | build to `dist/` (no Rust required) |
+| `bun run build:wasm` | rebuild the WASM core (requires Rust; optional) |
+| `bun run test:wasm` | the Rust core's own tests + the golden-corpus replay |
+| `bun run gen:wasm-golden` | regenerate the golden-vector corpus from the TypeScript spec |
+| `bun run bench:startup` | measure the extension's startup cost (pi A/B + `PI_TIMING`) |
 | `bun run smoke` | smoke (`pi -e ./dist/index.js --print "smoke: list your tools"`) |
 | `bun run bench` | OOLONG-lite benchmark |
 

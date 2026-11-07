@@ -27,6 +27,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { polyreplTool, resetLiveLanguageForTests } from "../../src/tools/polyrepl.js";
+import { rememberOnlyToolRoot } from "../../src/repl/only-tool-flag.js";
 import * as builtinGuard from "../../src/repl/builtin-guard.js";
 
 interface RegistryEntry {
@@ -359,9 +360,16 @@ describe("RF-ONLYTOOL-ANY-22: dispatch-time lazy activation (injected registry, 
     expect((details as { toolName?: string }).toolName).toBe("edit");
   });
 
-  it("RF-ONLYTOOL-ANY-22k: absent state file (shipped default) still dispatches with lazy activation", async () => {
+  it("RF-ONLYTOOL-ANY-22k: the explicit tool-call mode still dispatches with lazy activation", async () => {
     expect(seamExists()).toBe(true);
     fs.mkdirSync(path.join(root, ".agent"), { recursive: true });
+    // RF-NARR-REG (§5.5): the shipped default is SCRIPT mode, so the tool-call
+    // dispatch is the explicit opt-in (resolved from the SESSION root).
+    fs.writeFileSync(
+      path.join(root, ".agent", "polyrepl-state.json"),
+      JSON.stringify({ __polyrepl_only_tool__: true }),
+    );
+    rememberOnlyToolRoot(root);
     const reg = makeRegistry(
       [
         { name: "polyrepl", sourceInfo: { source: "extension" } },

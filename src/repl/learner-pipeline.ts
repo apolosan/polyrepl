@@ -41,6 +41,7 @@ import {
 } from "./learning-status.js";
 import { recallLearningActive, recallLearningTopK } from "./learning-flag.js";
 import { takeProactiveProposal, withProactiveProposal } from "./learning-proactive.js";
+import { recallReflectionActive } from "./reflection-flag.js";
 import { generateReflection, formatReflection, type JevScoreDeps, type JevScoreResult } from "./reflection.js";
 import { createJevScoreProvider } from "./jev_score_provider.js";
 import { createJevPythonChannel, type JevPythonChannel } from "./jev_python_channel.js";
@@ -65,7 +66,7 @@ import {
 } from "./learning-telemetry.js";
 import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
-import { recallLocale } from "../i18n/index.js";
+import { recallLocale, t } from "../i18n/index.js";
 import { resolveExtensionRoot } from "./extension-root.js";
 
 /** RF-JR-93 / RF-LP-93 + D25: backends served by this shared pipeline (all six REPLs). */
@@ -130,8 +131,10 @@ export interface LearnerPipelineResult {
   situationSection?: string;
   recommendedActionsSection?: string;
   learningSections: LearningSectionDecision;
-  /** Formatted [REFLECTION] body (includes the [reinforcement] score line). */
-  reflection: string;
+  /** Formatted [REFLECTION] body (includes the [reinforcement] score line).
+   *  Undefined when the reflection is disabled for this project (§5.4) — the
+   *  envelope then renders NO [REFLECTION] section at all. */
+  reflection?: string;
   /** Turn output formatted exactly as the envelope [OUTPUT] must show it. */
   turnOutput: string;
   learningActive: boolean;
@@ -171,8 +174,6 @@ export const RECOMMEND_BACKGROUND_BUDGET_MS = 30_000;
  * flight is dropped (coalesced), never queued behind abandoned work.
  */
 const backgroundRecommends = new Map<string, Promise<void>>();
-/** Roots with at least one completed background recommend this process. */
-const recommendCompleted = new Set<string>();
 
 /** Backend-resolved learner-CLI interpreter (RF-2015: the one carrying the learning deps). */
 export interface LearnerPythonOptions {
@@ -184,7 +185,6 @@ export interface LearnerPythonOptions {
 export function resetLearnerPipelineForTests(): void {
   learningTurnCounters.clear();
   backgroundRecommends.clear();
-  recommendCompleted.clear();
 }
 
 /**
@@ -241,7 +241,6 @@ function kickBackgroundRecommend(opts: {
         },
         onError: reportError,
       });
-      recommendCompleted.add(projectRoot);
     } catch (err) {
       reportError({
         mode: "recommend",
@@ -382,11 +381,20 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
 
   // D25 branch B — [REFLECTION] (+ Jev scoring inside). Starts together with
   // branch A; generateReflection never throws (fail-open notices inside).
-  const reflectionTask = (async (): Promise<string> => {
+  // RF-NARR-REG: the whole branch is SKIPPED when the reflection is disabled for
+  // this project — no sub-LLM call, no Jev channel, and NO [REFLECTION] section
+  // in the envelope (§5.4: absence, not an empty header).
+  const reflectionActive = recallReflectionActive(input.projectRoot);
+  const reflectionTask = reflectionActive
+    ? (async (): Promise<string> => {
     const kernel = input.jevKernel === null ? undefined : (input.jevKernel ?? createJevPythonChannel());
+    // RF-typesafeai: the Jev score path is OPT-IN - only the literal env flag
+    // (POLYREPL_JEV_ALL=1) enables the REAL provider. Without it the sub-LLM
+    // score stands (the injected test seam stays injectable).
+    const jevRealEnabled = process.env.POLYREPL_JEV_ALL === "1";
     const rawProvider = input.jevScoreProvider === null
       ? undefined
-      : (input.jevScoreProvider ?? createJevScoreProvider(createJevPythonChannel()));
+      : (input.jevScoreProvider ?? (jevRealEnabled ? createJevScoreProvider(createJevPythonChannel()) : undefined));
     // D30: the Jev score gets its own 1,000 ms cap bounded by the remainder.
     // Fail open: expiry/degradation yields a null score (never fabricated) and
     // the hybrid path keeps the LLM prose + LLM score.
@@ -420,9 +428,15 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       kernel,
       jevDeps,
     ));
-  })();
+  })()
+    : Promise.resolve(undefined);
 
-  const [{ contextResult, prevCtx }, reflection] = await Promise.all([contextChain, reflectionTask]);
+  // RF-NARR-REG T1 (C2): the [SITUATION] call must not wait for the reflection.
+  // The context chain resolves first (the situation needs the NEW general
+  // context), then the situation runs CONCURRENTLY with the reflection — the two
+  // long poles overlap instead of being summed. The reflection task was already
+  // started above, so nothing is serialized.
+  const { contextResult, prevCtx } = await contextChain;
   const contextGeneral = contextResult.state?.general ?? prevCtx?.general;
   const contextSection = contextGeneral ?? contextResult.notice;
 
@@ -435,6 +449,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const hasContext = (contextGeneral ?? "").trim() !== "";
   let freshSituation: string | undefined;
   let situationSection: string | undefined;
+  let situationDegraded = false;
   if (learningActive && (hasEnv || hasContext)) {
     const situationResult = await generateSituation(
       { envBody: envText, contextGeneral, language: input.language, ok: input.ok },
@@ -462,6 +477,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       ...(situationResult.notice ? { notice: situationResult.notice } : {}),
     });
     situationSection = freshSituation ?? situationResult.notice;
+    situationDegraded = situationResult.state === undefined;
   } else if (learningActive) {
     situationSection = SITUATION_EMPTY_ENV_NOTICE;
     appendEvent(journalPath, { event: "situation", llmUsed: false, notice: SITUATION_EMPTY_ENV_NOTICE });
@@ -493,15 +509,27 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
     });
   }
-  const recommendedActionsSection = recommendCompleted.has(input.projectRoot)
-    ? buildRecommendedActionsBody(input.projectRoot)
-    : undefined;
+  // The reflection branch is awaited here: it started in parallel with the
+  // context chain, so the wait overlaps the situation call above.
+  const reflection = await reflectionTask;
+  // RF-NARR-REG T2 (C5): the payload on disk IS the source of truth. The
+  // background refresh is an OPTIMIZATION, never a gate: a process-local flag
+  // must not hide a valid recommendations.json.
+  const recommendedActionsSection = buildRecommendedActionsBody(input.projectRoot);
+  // RF-NARR-REG (C8): a degraded pipeline must be LOUD. The [LEARNING] section
+  // names every degradation of this turn, so a silent starvation can never
+  // masquerade as a healthy learner.
+  const pipelineNotes: string[] = [];
+  if (!reflectionActive) pipelineNotes.push(t("learning.degraded.reflectionOff", undefined, uiLocale));
+  if (deadline.expired()) pipelineNotes.push(t("learning.degraded.budget", undefined, uiLocale));
+  if (situationDegraded) pipelineNotes.push(t("learning.degraded.situation", undefined, uiLocale));
   const learningSections = learningSectionsFor({
     active: learningActive,
     card: withProactiveProposal(learningCard, proactiveProposal),
     situationBody: situationSection,
     recommendedActionsBody: recommendedActionsSection,
     projectRoot: input.projectRoot,
+    ...(pipelineNotes.length > 0 ? { pipelineNote: pipelineNotes.join(" · ") } : {}),
   });
 
   return {
@@ -530,7 +558,7 @@ export interface LearnerTurnRecordInput {
   durationMs: number;
   rawOutput: string;
   envelope: string;
-  reflection: string;
+  reflection?: string;
   contextGeneral?: string;
   situationSection?: string;
   learningActive: boolean;
@@ -564,7 +592,15 @@ export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<
         },
       );
     } else {
-      appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
+      // RF-NARR-REG (§5.4): a disabled reflection is NOT a failed score — it is an
+      // explicit operator decision. The journal says so, so the frozen corpus is
+      // never mistaken for a broken pipeline.
+      appendEvent(
+        journalPath,
+        input.reflection === undefined
+          ? { event: "reflection_disabled", reason: "reflection off" }
+          : { event: "pair_skipped", reason: "no-reinforcement-score" },
+      );
     }
   }
 

@@ -47,14 +47,20 @@ import type {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildCollapsedPreview } from "../repl/envelope.js";
-import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
-import { luareplTool } from "./luarepl.js";
+// RF-WASM-01 (Phase 4): the pi HOST runtime is NEVER imported statically.
+// A static `import { getMarkdownTheme } from "@earendil-works/pi-coding-agent"`
+// costs ~940 ms under pi's loader (jiti resolves it into its own registry,
+// dragging jiti + Babel + pi's barrel in a second time). The theme is resolved
+// through the lazy accessor instead and warmed in the background.
+import { markdownTheme } from "./pi-host.js";
+// RF-WASM-01 (Phase 1): the six backend tools are NOT imported statically any
+// more. Each backend module pulls in the whole REPL world (session, envelope,
+// learning, CLM, MCP, RLM), so a static import made the extension entry cost
+// 1,265 ms to import — the largest single-extension import cost in the pi
+// installation. `./backend-loader.js` resolves them with a memoized DYNAMIC
+// import on first use instead; the routing below is unchanged.
+import { loadBackendTool } from "./backend-loader.js";
 import { serializeSession } from "./_session_queue.js";
-import { pyreplTool } from "./pyrepl.js";
-import { jsreplTool } from "./jsrepl.js";
-import { juliaReplTool } from "./juliaRepl.js";
-import { sbclReplTool } from "./sbclRepl.js";
-import { shellreplTool } from "./shellrepl.js";
 import { getPolyreplVersion } from "../version.js";
 import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
@@ -611,12 +617,19 @@ export const polyreplTool = {
     // NEVER a caller's per-call arg. A legacy caller passing `language`
     // gets a silent ignore: routing is decided exclusively by the hint.
     if (hinted === null) rememberLanguage(language, projectRoot);
-    const delegate = language === "lua" ? luareplTool
-              : language === "python" ? pyreplTool
-              : language === "julia" ? juliaReplTool
-              : language === "lisp" ? sbclReplTool
-              : language === "shell" ? shellreplTool
-              : jsreplTool;
+    // RF-WASM-01: the backend is resolved lazily. `jsreplTool` is the default
+    // arm (the JS backend); the language arms mirror the pre-reset routing
+    // exactly: language === "lua" -> luareplTool, language === "python" ->
+    // pyreplTool, language === "julia" -> juliaReplTool, language === "lisp" ->
+    // sbclReplTool, language === "shell" -> shellreplTool.
+    const delegate = await loadBackendTool(
+      language === "lua" ? "lua"
+              : language === "python" ? "python"
+              : language === "julia" ? "julia"
+              : language === "lisp" ? "lisp"
+              : language === "shell" ? "shell"
+              : "js",
+    );
     // RF-309 + audit patch P-09: Branch by Abstraction. When the
     // intelligence v1 flag is ON, route to the new path; otherwise the
     // legacy delegate path is used. The flag is read fresh on every call
@@ -825,7 +838,7 @@ export const polyreplTool = {
       expanded ? envelope : buildCollapsedPreview(envelope, language),
       1,
       1,
-      getMarkdownTheme(),
+      markdownTheme(),
     );
   },
 };

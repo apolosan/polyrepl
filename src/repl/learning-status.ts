@@ -188,10 +188,17 @@ export function learningSectionsFor(opts: {
   situationBody?: string;
   recommendedActionsBody?: string;
   projectRoot?: string;
+  /** RF-NARR-REG (C8): a degraded pipeline is LOUD — the note names the
+   *  degradation (narrative budget, situation, reflection off) and is rendered
+   *  FIRST, so it survives the body clip. */
+  pipelineNote?: string;
 }): LearningSectionDecision {
   if (!opts.active) return {};
   const out: LearningSectionDecision = {};
-  if (opts.card) out.learning = learningBodyFor(true, opts.card, opts.projectRoot);
+  if (opts.card || opts.pipelineNote) {
+    const base = opts.card ? learningBodyFor(true, opts.card, opts.projectRoot) : "";
+    out.learning = opts.pipelineNote ? (base ? `${opts.pipelineNote}\n${base}` : opts.pipelineNote) : base;
+  }
   if (opts.situationBody) out.situation = opts.situationBody;
   if (opts.recommendedActionsBody) out.recommendedActions = opts.recommendedActionsBody;
   return out;

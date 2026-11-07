@@ -81,7 +81,7 @@ describe("TOOLSURF-F06 routed vs advertised subdomains", () => {
     const tokens = menuTokens(buildMenu(makeFakePi() as never));
     for (const primary of [
       "builtin", "extension", "lua", "python", "js", "julia", "lisp", "shell",
-      "unsafe", "language", "learning", "typesafeai", "clm", "onlyTool",
+      "unsafe", "language", "learning", "clm", "onlyTool",
       "libraries", "binaries", "on", "panel",
     ]) {
       expect(tokens.has(primary) || hiddenList.includes(primary), `routed but undiscoverable: ${primary}`).toBe(true);

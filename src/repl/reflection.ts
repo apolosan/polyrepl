@@ -26,7 +26,6 @@ import { reflectionGate, type GateEvidence, type GateCtx } from "./reflection_je
 import { reflectionEscalate, type EscalationEvidence } from "./reflection_jev_escalate.js";
 // RF-typesafeai-toggle-reflect: when /polyrepl typesafeai on, the [REFLECTION]
 // section emits ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev.
-import { isTypesafeaiEnabled } from "../tools/typesafeai-toggle.js";
 
 export interface ReflectionInput {
   /** The Lua script that was executed. */
@@ -247,9 +246,6 @@ export async function generateReflection(
   //     only [reinforcement]); the [REFLECTION] block carries full prose + LLM
   //     score, jevOnly=false. This is the round-4 fix for the bug where the
   //     production callers forgot to wire jevDeps.
-  if (isTypesafeaiEnabled()) {
-    return await generateReflectionHybrid(inp, llmQuery, language, uiLocale, jevDeps);
-  }
   // B.3: optional Jev gate. Default-off (kernel=undefined) preserves the existing
   // "always reflect" path. When POLYREPL_JEV_REFLECTION=1 and the kernel is provided,
   // a hard failure keeps the gate open (never skip reflection on a failed turn),
@@ -298,6 +294,13 @@ export async function generateReflection(
       // line). For "subllm" the default path runs unchanged.
     }
   }
+  // RF-typesafeai-toggle-reflect (round 4 hybrid path): with a Jev provider the sub-LLM
+  // writes the prose and the Jev score OVERRIDES the [reinforcement] line. The hybrid
+  // helper owns that merge AND the graceful fallback when Jev is unavailable.
+  if (jevDeps) {
+    return generateReflectionHybrid(inp, llmQuery, language, uiLocale, jevDeps);
+  }
+
   if (!llmQuery) {
     return { ok: inp.ok, actionSummary, analysis: NOTICE_NO_LLM, llmUsed: false };
   }

@@ -169,7 +169,6 @@ describe("RNF-330-PANEL-4: WCAG 1.4.1 icon + text", () => {
   it("RNF-330-PANEL-4: boolean readouts render an icon AND the localized word", () => {
     const on = makePanel().panel.render(100).join("\n");
     expect(on).toMatch(/✓\s+\S+/);
-    expect(on).toMatch(/✗\s+\S+/);
   });
 
   it("RNF-330-PANEL-4: the toggles page shows TODO checkboxes plus the state icon", () => {

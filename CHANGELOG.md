@@ -1,6 +1,17 @@
-## [Unreleased]
+## [0.26.0] - 2026-11-04
+
+### Added
+- **`/polyrepl reflection on|off`** — per-project switch for the `[REFLECTION]`/`[REFLEXÃO]` section (`src/repl/reflection-flag.ts`, key `__polyrepl_reflection_active__`). Default ON; bare command = status; invalid usage leaves the flag untouched; a corrupt state file fails OPEN with a visible warning. With it OFF the section is **absent** from the envelope (no empty header, no degradation notice) and no reflection sub-LLM call is issued. Menu and panel list the command (RF-UX-CMD-03 parity); both catalogs carry `menu.cmd.reflection*` and `notice.reflection.*`.
+- **Shipped default profile** — a fresh project now starts as `polyrepl on`, `builtin off`, `extension on`, `learning on`, `learning mode knn`, `reflection on`, `onlyTool off`, `js on`, `typesafeai off`. Amends RF-636 (learner default ON), RF-785/RNF-814 (ranker default `knn`), RF-140 (`DEFAULT_REPL = js` everywhere) and RF-1100 (`onlyTool` default SCRIPT mode). Explicit persisted values always win — the profile governs the absent state only.
+- **`[LEARNING]` fail-loud line** — a degraded pipeline (narrative budget exhausted, situation degraded, reflection off) is named in the section instead of failing silently.
 
 ### Fixed
+- **Narrative-deadline regression that silenced the unsupervised learner (C1/C2/C3/C5/C8 of `docs/REGRESSION_FIX.md`).** The November redesign gave the whole narrative phase a 12 s shared window while the observed sub-LLM latency on this host is 3–37 s per call, so the reflection was aborted at 12.013 s on every turn and the `[SITUATION]` call — scheduled after the context+reflection `Promise.all` — never started. Consequences: no `[reinforcement]` score, `pair_skipped` on every turn, the (environment, action, score) corpus frozen at 2993 pairs with `k_max: 0` clusters, and `[RECOMMENDED_ACTIONS]` hidden behind a process-local in-memory flag even though a valid payload sat on disk.
+  - **Budget** (`src/repl/narrative-deadline.ts`): default 12 s → 30 s, ceiling 12 s → 120 s (raisable via `POLYREPL_NARRATIVE_TOTAL_MS` — the old MAX equalled the DEFAULT, so it could not be raised at all), turn ceiling 15 s → 60 s.
+  - **Per-call timeout** (`src/repl/rlm-wiring.ts`): no longer clamped to `deadline.remainingMs()`; the shared deadline stays the backstop (abort signal + `run()` rejection).
+  - **Graph** (`src/repl/learner-pipeline.ts`): the `[SITUATION]` call starts as soon as the context chain resolves and runs concurrently with the reflection.
+  - **Recommendations**: rendered from `recommendations.json`; the in-memory `recommendCompleted` gate is gone.
+- **Warm learner channel poisoned on abort** (`src/repl/learner-channel.ts`): releasing the slot left the abandoned job running on the warm worker, whose late answer was matched *positionally* to the next request — a wrong result delivered as valid, and the next request queued behind abandoned work.
 - **onlyTool dispatch repair — every registered tool is dispatchable again (2026-11-03).** The mode's promise ("any tool handed to polyrepl as `@tool <name> {args}` is executed through pi's nested pipeline") was broken on host pi 1.5.0: the envelope answered `onlyTool: "read" is not exposed by this host. Callable now: polyrepl, rea_*(+355 more)` — the shipped default never activated the target families, and pi 1.5.0's tool context carries no registry (`ctx.getAllTools` absent), so a registered-but-inactive target was indistinguishable from an unknown one. The dispatch pipeline itself was never the broken link: with an EXPLICIT `__polyrepl_only_tool__: true` the nested call already reached pi's own `read` tool (the host validator answered).
   - **Lazy activation at dispatch time** (`src/repl/only-tool-activation.ts`: `planActivation`, `familyOf`): a registered-but-inactive target activates its family's inactive members IN MEMORY ONLY through the injected host registry (`pi.setActiveTools`) and is then executed; nothing is persisted, and the boundary guard (`src/tools/builtin-toggle.ts`) is byte-identical pre/post repair. The `builtin off` / `extension off` veto is now declaration-only — it keeps a tool out of the model's list, never out of polyrepl's reach (RF-ONLYTOOL-ANY-20..23).
   - **Registry seam** (`src/repl/builtin-guard.ts`: `setToolRegistryApi` / `getToolRegistryApi`, injected once at extension load in `src/index.ts`): `pi.getAllTools()` / `getActiveTools()` / `setActiveTools()` now reach the extension; `ctx.getAllTools?.()` stays a harmless fallback.
@@ -9,6 +20,15 @@
   - Battery (landed with the repair): `tests/unit/only-tool-activation.test.ts` (18), `tests/unit/only-tool-dispatch-activation.test.ts` (14), `tests/unit/only-tool-loadout.test.ts` (22), `tests/unit/only-tool-instructions.test.ts` (14); RF-ONLYTOOL-ANY-20..29 registered in `tests/REQUIREMENTS.md`.
   - Docs: `docs/ONLY_TOOL_MODE.md` (contract §6.2 invariants, §6.5 guarantees, §8 traceability), `docs/ONLY_TOOL_MODE_BUILTIN.md` (implementation status P9–P12, root causes), `docs/ONLY_TOOL_PROBE.md` + `scripts/onlytool-probe.sh` / `scripts/onlytool-probe-report.md` (live probe).
   - Separate structural finding, NOT caused by this repair: the suite wall time (~956 s) violates the documented < 5 s SLO (`vitest.config.ts`: `fileParallelism: false`, `pool: "forks"`, serial integration files).
+
+### Tests
+- New: `tests/unit/narrative-regression-fix.test.ts` (T1–T6), `tests/unit/reflection-toggle.test.ts` (T9–T13), `tests/unit/default-profile.test.ts` (T14–T20), shared harness `tests/unit/narrative-harness.ts`.
+- Amended under Restriction 15 exception (a), all registered in `AGENT_STATE.tests_modified`: `narrative-deadline`, `learner-pipeline-latency`, `learner-channel`, `defaults-off`, `learning-toggle`, `only-tool-flag`, `only-tool-execute`, `only-tool-dispatch-activation`, `only-tool-instructions`, `only-tool-envelope-errors`, `only-tool-toggle`, `learning-mode`, `polyrepl-menu-learning`, `polyrepl-panel-gate`, `consolidation-cooldown`, `repl-default`, `polyrepl-strict-hint-authority`, `polyrepl-shell-dispatch`, plus `tests/integration/tool.test.ts`, `tests/integration/narrative-conformance.test.ts` and `tests/e2e/only-tool-mode.test.ts`.
+- Report: `docs/REGRESSION_FIX.md` (§12 records the implementation status, the amended assertions and the deviations from the specification).
+
+### Known issues (not fixed in this release)
+- `tests/unit/repl/toolchain-bootstrap.test.ts` RF-BIN-05/07 fail on hosts exporting `POLYREPL_JULIA`/`POLYREPL_SBCL` (environmental: the test copies `process.env`).
+- Python-backed integration files still fail with `spawn uv ENOENT` when the spawned child does not inherit the `uv` PATH (C9 of the report).
 
 ## [0.25.0] - 2026-10-26
 

@@ -26,8 +26,6 @@ export const ptBr: Record<string, string> = {
   "menu.status.clmMirror": "Arquivo espelho do CLM",
   "menu.status.clmProtected": "Blocos protegidos do CLM",
   "menu.status.clmRoles": "Distribuição de papéis CLM",
-  "menu.status.typesafeai": "Kill switch do typesafeai",
-  "typesafeai.prompt.apiKey": "Digite TYPESAFE_API_KEY: ",
   "menu.status.builtins": "Ferramentas nativas ativas",
   "menu.status.extensions": "Ferramentas de outras extensões ativas",
   "menu.status.locale": "Idioma da interface",
@@ -61,9 +59,9 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.onlyTool": "onlyTool on|off",
   "menu.cmd.onlyTool.detail": "Modo TOOL: a ação do modelo vira uma chamada de ferramenta em vez de um script.",
   "menu.cmd.learning": "learning on|off|ativar|desativar",
-  "menu.cmd.learning.detail": "Aprendizado não supervisionado: telemetria + padrões. INATIVO por padrão; .agent/polyrepl-state.json; piso de 20 turnos.",
-  "menu.cmd.typesafeai": "typesafeai on|off|api-key|status",
-  "menu.cmd.typesafeai.detail": "Alterna o kill switch do typesafeai, guarda a API key (0o600) ou reporta. INATIVO por padrão.",
+  "menu.cmd.reflection": "reflection on|off|ativar|desativar",
+  "menu.cmd.reflection.detail": "Desliga a seção [REFLEXÃO] e poupa a análise do sub-LLM; o corpus do aprendizado para de crescer enquanto estiver desligado.",
+  "menu.cmd.learning.detail": "Aprendizado não supervisionado: telemetria + padrões. ATIVO por padrão; .agent/polyrepl-state.json; piso de 20 turnos.",
   "menu.cmd.libraries": "libraries install|status",
   "menu.cmd.libraries.detail": "Provisiona as bibliotecas de docs/LIBRARIES_REPORT.md no interpretador REPL. Síncrono.",
   "menu.cmd.binaries": "binaries install|status",
@@ -140,7 +138,7 @@ export const ptBr: Record<string, string> = {
   "tool.lockoutReadded": "polyrepl readicionado: o conjunto ativo de ferramentas estava vazio (prevenção de lockout). Intenções preservadas — rode /polyrepl on para restaurá-lo.",
 
   // Command description (RF-324)
-  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language|learning|typesafeai ativar|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro). O aprendizado não-supervisionado (telemetria + captura de padrões + consolidação) está INATIVO por padrão e é alternado via '/polyrepl learning on|off'.",
+  "cmd.description": "Gerencia as ferramentas do pi e alterna a ferramenta polyrepl unificada entre os backends Lua e Python. Subcomandos: '/polyrepl builtin|extension|lua|python|language|learning|on|desativar|off [locale]'. A ferramenta polyrepl é preservada pelos toggles builtin/extension; os modos lua/python são auto-exclusivos (ativar um desativa o outro). O aprendizado não-supervisionado (telemetria + captura de padrões + consolidação) está INATIVO por padrão e é alternado via '/polyrepl learning on|off'.",
 
   // Tool description (RF-325)
   "tool.description": "Execução REPL poliglota: passe `code` e (opcionalmente) `timeout_ms`. A ferramenta roteia para o backend selecionado pela dica persistida (definida por `/polyrepl lua on` ou `/polyrepl python on`); quando não há dica, o fallback é Python. Use polyrepl para TODA ação no sistema (ler/gravar/editar/pesquisar arquivos, execução, build, testes) — substitui ferramentas granulares E as antigas ferramentas luarepl/pyrepl. Prefira os helpers embutidos à stdlib pura — fs.read_file/fs.write_file/fs.ls, sh.run, json.encode/decode, text.peek, state.get/set — retornam (valor, erro), nunca lançam exceção. Descubra ANTES de programar: helpers.list(), helpers.help('<nome>'), helpers.search('<palavra>'). Servidores MCP configurados em .pi/mcp.json/.mcp.json/mcp-adapter.json são NATIVOS: chame mcp.call('<servidor>', '<ferramenta>', args) em Lua/Python/JS, mcp_call no shell (sem helper pack e sem ida e volta pelo agente); apenas UMA execução de ferramenta MCP é permitida por chamada do polyrepl — uma segunda exige a próxima execução do polyrepl. AGENT_STATE persiste entre turnos dentro do kernel; imprima apenas o necessário.",
@@ -207,6 +205,12 @@ export const ptBr: Record<string, string> = {
   // RF-SH-020: confirmação one-shot para comando destrutivo do shell.
   "notice.unsafe.armed": "[SHREPL] confirmação de comando destrutivo armada para o PRÓXIMO turno do shell (one-shot) — comandos destrutivos são permitidos uma vez, depois o gate fecha de novo.",
 "notice.learning.invalid": "uso: /polyrepl learning on|off",
+  "notice.reflection.on": "reflection: on",
+  "notice.reflection.off": "reflection: off (sem seção [REFLEXÃO])",
+  "notice.reflection.invalid": "uso: /polyrepl reflection on|off",
+  "learning.degraded.reflectionOff": "reflection off - o corpus do aprendizado está congelado",
+  "learning.degraded.budget": "orçamento narrativo excedido",
+  "learning.degraded.situation": "situação degradada",
 "notice.noLlm.context": "[no-llm] contexto indisponível — sintético",
 
 // Error notice inline labels

@@ -71,12 +71,12 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it("RF-636: the learner is OFF by default — absent file, absent key and corrupt file all mean OFF", () => {
-    expect(recallLearningActive(root)).toBe(false);
-    expect(recallLearningActive(path.join(root, "nonexistent"))).toBe(false);
+  it("RF-NARR-REG: the learner is ON by default — absent file and absent key mean ON, a corrupt file still means OFF", () => {
+    expect(recallLearningActive(root)).toBe(true);
+    expect(recallLearningActive(path.join(root, "nonexistent"))).toBe(true);
     fs.mkdirSync(path.dirname(stateFile(root)), { recursive: true });
     fs.writeFileSync(stateFile(root), JSON.stringify({ __polyrepl_last_used_language__: "python" }));
-    expect(recallLearningActive(root)).toBe(false);
+    expect(recallLearningActive(root)).toBe(true);
     fs.writeFileSync(stateFile(root), "{ corrupt");
     expect(recallLearningActive(root)).toBe(false);
   });
@@ -95,10 +95,8 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
   });
 
   it("RNF-631: no in-memory cache — an out-of-band write is honoured by the very next read", () => {
-    expect(recallLearningActive(root)).toBe(false); // amended default: OFF
+    expect(recallLearningActive(root)).toBe(true); // shipped default: ON
     fs.mkdirSync(path.dirname(stateFile(root)), { recursive: true });
-    fs.writeFileSync(stateFile(root), JSON.stringify({ [LEARNING_ACTIVE_KEY]: true }));
-    expect(recallLearningActive(root)).toBe(true);
     fs.writeFileSync(stateFile(root), JSON.stringify({ [LEARNING_ACTIVE_KEY]: false }));
     expect(recallLearningActive(root)).toBe(false);
     fs.writeFileSync(stateFile(root), JSON.stringify({ [LEARNING_ACTIVE_KEY]: true }));
@@ -120,12 +118,12 @@ describe("learning flag persistence (RF-630/RF-634/RF-636/RNF-631)", () => {
   it("RF-633: bare `/polyrepl learning` reports the current state without changing it", async () => {
     const h = harness(root);
     await h.run("learning");
-    expect(recallLearningActive(root)).toBe(false);
-    expect(h.notices[0]).toMatch(/off|desativado/i);
-    await h.run("learning on");
-    await h.run("learning");
     expect(recallLearningActive(root)).toBe(true);
-    expect(h.notices[2]).toMatch(/on|ativado/i);
+    expect(h.notices[0]).toMatch(/on|ativado/i);
+    await h.run("learning off");
+    await h.run("learning");
+    expect(recallLearningActive(root)).toBe(false);
+    expect(h.notices[2]).toMatch(/off|desativado/i);
   });
 
   it("RF-630: an invalid argument explains the usage and leaves the state untouched", async () => {

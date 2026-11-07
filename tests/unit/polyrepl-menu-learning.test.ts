@@ -135,7 +135,7 @@ describe("RF-326 + RF-630: menu.cmd.learning i18n keys exist in both locales", (
     expect(v.length).toBeGreaterThan(20);
     const lower = v.toLowerCase();
     expect(lower).toMatch(/unsupervised|learner|telemetry|pattern|consolidat/);
-    expect(lower).toMatch(/off by default|default off/);
+    expect(lower).toMatch(/on by default|default on/);
     expect(v).toMatch(/\.agent\/polyrepl-state\.json/);
     expect(v).toMatch(/20|threshold|floor/);
   });
@@ -264,13 +264,13 @@ describe("RF-630 + RF-631: the Status section reflects the live learning state",
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  it("RF-636 (option b): with no toggle written, the status reports the learner as OFF (default)", async () => {
+  it("RF-NARR-REG: with no toggle written, the status reports the learner as ON (the shipped default)", async () => {
     const pi = makeFakePi();
-    expect(recallLearningActive(tmpDir)).toBe(false);
+    expect(recallLearningActive(tmpDir)).toBe(true);
     const out = await runBare(pi);
     const label = escapeForRegex(catalogKey("en-us", "menu.status.learning"));
-    const no = escapeForRegex(catalogKey("en-us", "menu.status.no"));
-    expect(out).toMatch(new RegExp(label + "[^\\n]*?" + no));
+    const yes = escapeForRegex(catalogKey("en-us", "menu.status.yes"));
+    expect(out).toMatch(new RegExp(label + "[^\\n]*?" + yes));
   });
 
   it("RF-630 (option b): after `learning off`, the status reports OFF on the next bare /polyrepl", async () => {

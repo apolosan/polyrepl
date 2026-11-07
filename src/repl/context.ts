@@ -24,6 +24,7 @@ import { NarrativeDeadlineExceededError, type NarrativeDeadline } from "./narrat
 // fence-line + control-char strip the [SITUATION] path uses — a fence line inside
 // the body would close the [CONTEXT] fence early and swallow the following sections.
 import { normalizeSituation } from "./situation.js";
+import { parseContextReadOutputViaCoreSync } from "../wasm/sync-ops.js";
 /** RNF-22: hard cap for any context (specific or general), in chars. */
 export const CONTEXT_CAP = 2000;
 /** Prompt evidence caps — bound subcall size (print-gating discipline). */
@@ -308,6 +309,9 @@ export function buildContextWriteSnippet(state: AgentContextState): string {
 
 /** Parse the read-snippet output back into a PreviousContext (null when absent). */
 export function parseContextReadOutput(output: string): PreviousContext | null {
+  // RF-WASM-10: the WASM core owns the read-back parsing when it is warm.
+  const viaCore = parseContextReadOutputViaCoreSync(output);
+  if (viaCore !== null) return viaCore as unknown as PreviousContext;
   const trimmed = output.trim();
   if (trimmed === "") return null;
   const [b64, turnStr] = trimmed.split("\n");
