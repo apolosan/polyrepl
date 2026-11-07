@@ -71,7 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   killAllJsReplForTests();
   resetLearnerPythonCacheForTests();
-  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 type Ctx = Parameters<typeof jsreplTool.execute>[4];

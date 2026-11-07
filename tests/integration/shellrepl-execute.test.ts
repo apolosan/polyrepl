@@ -25,7 +25,7 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 afterEach(() => {
   resetShellSessionsForTests();
   resetHelpersGateForTests();
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   dirs.length = 0;
 });
 

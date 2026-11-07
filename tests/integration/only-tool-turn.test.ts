@@ -42,7 +42,7 @@ describe("RF-1107: onlyTool turn renders the tool call as [INPUT] and its output
     fs.mkdirSync(path.join(root, ".agent"), { recursive: true });
   });
   afterEach(() => {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("RF-1107a: the envelope carries the call in [INPUT] and the tool output in [OUTPUT]", async () => {
