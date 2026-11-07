@@ -12,10 +12,10 @@
 // and broke copy/paste. The fenced `text` block is portable and safe.
 import { t, CATALOGS as _CATALOGS_LABELS, recallLocale } from "../i18n/index.js";
 import { isContextDegradationNotice } from "./context.js";
-// RF-WASM-01: o envelope tambem existe no core WebAssembly
-// (`crates/polyrepl-core/src/envelope.rs`). Quando o core esta quente, a
-// renderizacao delega para ele; a implementacao TypeScript abaixo permanece a
-// ESPECIFICACAO executavel e o fallback (RF-WASM-06).
+// RF-WASM-01: the envelope also exists in the WebAssembly core
+// (`crates/polyrepl-core/src/envelope.rs`). When the core is warm, rendering
+// delegates to it; the TypeScript implementation below remains the executable
+// specification and the fallback (RF-WASM-06).
 import { buildEnvelopeViaCoreSync } from "../wasm/sync-ops.js";
 
 /** S14 (RF-736): hard budget for the [ENV] body, measured in bytes. */
@@ -39,6 +39,8 @@ export interface EnvelopeInput {
   mcp?: string;
   /** Optional execution reflection (P4E-style [REFLECTION] section). */
   reflection?: string;
+  /** RF-SF-06: strict-follow reflection switch — the closing notice is mandatory. */
+  strictFollowReflection?: boolean;
   /** RF-74: rolling session context — context_general only, plain user-facing language. */
   context?: string;
   /** RF-616: body of the [LEARNING] section; absent when the learner has no card yet. */
@@ -144,13 +146,17 @@ function buildCanonicalLabelMap(): Map<string, string> {
  * every time you need the current notice text.
  *
  * The legacy `REFLECTION_NOTICE` constant has been removed; callers must
- * invoke `getReflectionNotice()` to get the current notice (see `buildEnvelope`
- * usage at line ~189).
+ * invoke `getReflectionNotice()` to get the current notice text.
+ *
+ * RF-SF-02: the notice is chosen by a NAMED option (`{ strict }`) instead of a
+ * bare boolean, so a production call states what it is switching on. A bare
+ * boolean is still accepted for existing callers and means the same thing.
  */
-export function getReflectionNotice(): string {
+export function getReflectionNotice(options: { strict?: boolean } | boolean = {}): string {
   // No cache: must reflect the active locale on every call.
   // No fallback to a hardcoded `.en` suffix: the active locale is authoritative.
-  return t("reflection.notice");
+  const strict = typeof options === "boolean" ? options : options.strict === true;
+  return t(strict ? "strict_follow.reflection.notice" : "reflection.notice");
 }
 
 /**
@@ -161,8 +167,8 @@ export function getReflectionNotice(): string {
  * ```text blocks render as monospace plain text.
  */
 export function buildEnvelope(input: EnvelopeInput): string {
-  // RF-WASM-01: o core WebAssembly e dono da montagem quando esta quente.
-  // O locale e explicito para que ambos os caminhos usem a MESMA fonte.
+  // RF-WASM-01: the WebAssembly core owns the assembly when it is warm.
+  // The locale is explicit so both paths use the SAME source.
   const viaCore = buildEnvelopeViaCoreSync(input, recallLocale());
   if (viaCore !== null) return viaCore;
   return buildEnvelopeSections(input).map(renderSection).join("\n\n");
@@ -249,7 +255,7 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       ? [{ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const }]
       : []),
     { label: "OUTPUT", body: input.output, lang: "text" },
-    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice()}`, lang: "text" as const }] : []),
+    ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice({ strict: input.strictFollowReflection === true })}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
     { label: "END", body: "", lang: undefined },
   );

@@ -45,6 +45,15 @@ export interface CompleteOptions {
    */
   timeoutMs?: number;
   /**
+   * RF-NARR-LAT (2026-11-08): explicit OUTPUT-token budget for this call,
+   * forwarded as maxTokens in the provider request options. The narrative
+   * phases generate short bodies; without a cap the provider answers with
+   * 2500-3600 tokens (~20 s at the measured ~180 tok/s), which exhausts the
+   * shared narrative pool and starves the next phase. Unset = provider default
+   * (the REPL host-call path stays unbounded by this knob).
+   */
+  maxTokens?: number;
+  /**
    * RF-220: when true (default), extractAssistantText falls back to
    * ThinkingContent blocks when TextContent is absent. When false, the
    * strict pre-RF-220 behavior is preserved (throw EmptyResponseError on
@@ -629,6 +638,7 @@ export function createHostRegistryBackend(
         sessionId,
         resolveProviderSessionHeaders(model, sessionId),
         opts?.timeoutMs,
+        opts?.maxTokens,
       );
       const messages: Context["messages"] = [{ role: "user", content: prompt, timestamp: Date.now() }];
       // RF-NMCP-024: skipping specs() keeps the 25 KB tool schema AND the
@@ -694,6 +704,7 @@ function buildProviderOptions(
   sessionId: string | undefined,
   headers: Record<string, string> | undefined,
   timeoutMs?: number,
+  maxTokens?: number,
 ): Record<string, unknown> | undefined {
   const options: Record<string, unknown> = {};
   if (signal) options.signal = signal;
@@ -703,6 +714,10 @@ function buildProviderOptions(
   // legacy no-timeout call shape verbatim.
   if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0) {
     options.timeoutMs = timeoutMs;
+  }
+  // RF-NARR-LAT: same rule — only a finite, positive budget is sent.
+  if (typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0) {
+    options.maxTokens = maxTokens;
   }
   return Object.keys(options).length > 0 ? options : undefined;
 }

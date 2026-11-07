@@ -18,6 +18,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseSentinelLine, stripReplNoise } from "../src/repl/protocol.js";
 import { buildEnvelope } from "../src/repl/envelope.js";
+import {
+  buildReflectionFallback,
+  buildSituationFallback,
+  type ReflectionFallbackInput,
+  type SituationFallbackInput,
+} from "../src/repl/narrative-fallback.js";
 import { byTokens } from "../src/rlm/chunking.js";
 import { setLiveLocaleForTests, type LocaleId } from "../src/i18n/index.js";
 import { setSyncCoreEnabled } from "../src/wasm/sync-ops.js";
@@ -37,7 +43,13 @@ const OUT_DIR = resolve(ROOT, "tests", "fixtures", "wasm-core");
 /** One golden case: an op id, its input and the expected output. */
 interface GoldenCase {
   id: string;
-  op: "PARSE_SENTINEL" | "STRIP_NOISE" | "BUILD_ENVELOPE" | "CHUNK_BY_TOKENS" | "TRUNCATE_HEAD";
+  op:
+    | "PARSE_SENTINEL"
+    | "STRIP_NOISE"
+    | "BUILD_ENVELOPE"
+    | "CHUNK_BY_TOKENS"
+    | "TRUNCATE_HEAD"
+    | "NARRATIVE_FALLBACK";
   input: unknown;
   expected: unknown;
 }
@@ -312,6 +324,110 @@ for (const c of ENVELOPE_CASES) {
     op: "BUILD_ENVELOPE",
     input: { ...(c.input as Record<string, unknown>), locale: c.locale },
     expected,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// NARRATIVE_FALLBACK — narrative-fallback.ts::buildReflectionFallback /
+// buildSituationFallback. The golden vectors are the SHARED CONTRACT between
+// the two hand-written copies of the strings (TS spec + Rust port): no third
+// copy may be added. Fractional vectors pin RF-NARR-RES-06 truncation parity
+// (Math.trunc) — an integer-only vector cannot fail on that defect.
+// ---------------------------------------------------------------------------
+const NARRATIVE_REFLECTION_CASES: Array<{
+  id: string;
+  fields: ReflectionFallbackInput;
+}> = [
+  {
+    id: "narrative-fallback/reflection",
+    fields: {
+      reason: "PROVIDER_ERROR: 429",
+      status: "error",
+      durationMs: 1234,
+      bytes: 42,
+      outputBytes: 7,
+      stateDiff: "added=[alpha] removed=[]",
+      actionLine: "action: js script → error · 7B (1234ms)",
+      language: "js",
+    },
+  },
+  {
+    id: "narrative-fallback/reflection-fractional",
+    fields: {
+      reason: "PROVIDER_ERROR: 429",
+      status: "error",
+      durationMs: 1234.9,
+      bytes: 42.5,
+      outputBytes: 7.9,
+      stateDiff: "added=[alpha] removed=[]",
+      actionLine: "action: js script → error · 7B (1234ms)",
+      language: "js",
+    },
+  },
+  {
+    id: "narrative-fallback/reflection-capped",
+    fields: {
+      reason: "x".repeat(1500),
+      status: "ok",
+      durationMs: 1,
+      bytes: 2,
+      outputBytes: 3,
+      stateDiff: "none",
+      actionLine: "action: lua script → ok · 3B (1ms)",
+      language: "lua",
+    },
+  },
+];
+
+const NARRATIVE_SITUATION_CASES: Array<{
+  id: string;
+  fields: SituationFallbackInput;
+}> = [
+  {
+    id: "narrative-fallback/situation",
+    fields: {
+      reason: "situation unavailable - no sub-LLM",
+      envBody: "runtime facts: node 22, linux",
+      contextGeneral: "the agent fixed the budget",
+      language: "lua",
+      turn: 3,
+    },
+  },
+  {
+    id: "narrative-fallback/situation-fractional-turn",
+    fields: {
+      reason: "situation unavailable - quota",
+      envBody: "runtime facts: node 22, linux",
+      contextGeneral: "",
+      language: "python",
+      turn: 3.9,
+    },
+  },
+  {
+    id: "narrative-fallback/situation-minimal",
+    fields: {
+      reason: "situation unavailable - empty answer",
+      envBody: "",
+      language: "js",
+    },
+  },
+];
+
+for (const c of NARRATIVE_REFLECTION_CASES) {
+  add({
+    id: c.id,
+    op: "NARRATIVE_FALLBACK",
+    input: { kind: "reflection", ...c.fields },
+    expected: buildReflectionFallback(c.fields),
+  });
+}
+
+for (const c of NARRATIVE_SITUATION_CASES) {
+  add({
+    id: c.id,
+    op: "NARRATIVE_FALLBACK",
+    input: { kind: "situation", ...c.fields },
+    expected: buildSituationFallback(c.fields),
   });
 }
 

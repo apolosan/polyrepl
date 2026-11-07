@@ -31,12 +31,10 @@ export function runBuiltinGuard(projectRoot?: string): void {
   guard?.(projectRoot);
 }
 
-// RF-ONLYTOOL-ANY-22/23: host tool-registry seam for lazy dispatch-time activation
-// (JEV ruling, pane wM:p1B: activation is LAZY at dispatch time; pi 1.5.0 exposes no
-// ctx.getAllTools, so the registry is reachable only through the extension API,
-// injected once at extension load. Live-probe: `onlyTool: "read" is not exposed by
-// this host`). Kept here — the repo's single dependency-free seam — so round 1 tests
-// importing this module compile before the seam exists and fail on assertions.
+// Host tool-registry seam for LAZY dispatch-time activation: pi 1.5.0 exposes no
+// ctx.getAllTools, so the registry is reachable only through the extension API, which
+// src/index.ts injects once at load. Kept here — the repo's single dependency-free
+// seam — so tests that import this module compile without pulling in the host runtime.
 /** A registered tool as the host reports it. */
 export interface ToolRegistryApi {
   getAllTools(): Array<{ name: string; sourceInfo?: { source?: string } }>;

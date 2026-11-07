@@ -34,8 +34,15 @@ function readMaxDeclaredTools(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_DECLARED_TOOLS;
 }
 
-/** Test isolation: drop every manager (closes nothing by itself). */
+/**
+ * Test isolation: shut every manager down before dropping it. A live manager
+ * keeps its idle sweep timer and may journal into the project root, racing the
+ * tmpdir teardown (ENOTEMPTY). `shutdown()` clears the timer synchronously.
+ */
 export function resetMcpManagersForTests(): void {
+  for (const manager of [...managers.values()]) {
+    void manager.shutdown().catch(() => {});
+  }
   managers.clear();
 }
 

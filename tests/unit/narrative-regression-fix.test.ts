@@ -132,9 +132,21 @@ describe("RF-NARR-REG T2 (C5): the recommendations come from the payload on disk
   });
 });
 
-describe("RF-NARR-REG T4 (C1): the narrative budget must be raisable", () => {
-  it("RF-NARR-REG-T4: POLYREPL_NARRATIVE_TOTAL_MS accepts a budget above the old 12 s ceiling", () => {
-    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "45000" })).toBe(45000);
+describe("RF-NARR-REG T4 (C1): the narrative budget honors the 20 s ceiling", () => {
+  // RNF-SF-01 amends C1: the narrative budget is AT MOST 20 s. The old contract
+  // let POLYREPL_NARRATIVE_TOTAL_MS raise the budget to any value (the old ceiling
+  // was 120 s); the ceiling is now 20 s, so the variable may only LOWER the budget.
+  // The clamp is still honored (a value below the ceiling is taken verbatim) and a
+  // junk value still falls back to the default -- the case keeps its C1 intent.
+  it("RF-NARR-REG-T4: POLYREPL_NARRATIVE_TOTAL_MS never raises the budget above the 20 s ceiling", () => {
+    // Above the ceiling: clamped down to the ceiling, never honored as-is.
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "45000" })).toBe(20_000);
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "120000" })).toBe(20_000);
+    // Below the ceiling: the configured value is honored verbatim.
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "5000" })).toBe(5_000);
+    // Junk and absent: the documented default.
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "not-a-number" })).toBe(20_000);
+    expect(narrativeTotalMs({})).toBe(20_000);
   });
 });
 

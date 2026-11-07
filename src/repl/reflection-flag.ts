@@ -3,22 +3,22 @@
 // RF-NARR-REG (docs/REGRESSION_FIX.md §5.4): the per-project [REFLECTION] switch.
 //
 // The choice is persisted in `.agent/polyrepl-state.json` — the SAME file that holds the
-// language hint, the learner flag and the onlyTool flag. Every writer merges (sibling
-// keys are preserved); the reader fails OPEN (the reflection stays ON) so a corrupt or
-// unreadable file can never silently SILENCE a core envelope section.
+// language hint, the learner flag and the strict-follow switches. Every writer merges
+// through the shared `state-file.ts` seam (sibling keys are preserved); the reader fails
+// OPEN (the reflection stays ON) so a corrupt or unreadable file can never silently
+// SILENCE a core envelope section.
 //
 // Deliberate asymmetry with the learner flag (RF-636): `learning` fails CLOSED (OFF) so
 // enabling the unsupervised learner is always a deliberate act; the reflection is a core
 // section of the envelope, so it fails OPEN and keeps the current behaviour.
 //
-// Pattern: Feature Flag (pure parser + state-file reader/writer + one router branch),
-// the same shape as `learning-flag.ts`.
-import * as fs from "node:fs";
-import * as path from "node:path";
+// Pattern: Feature Flag (pure parser + the shared state-file seam), the same shape as
+// `learning-flag.ts`.
+import { readStateFile, writeStatePatch } from "./state-file.js";
 
 /** Reserved key inside `.agent/polyrepl-state.json`. */
 export const REFLECTION_ACTIVE_KEY = "__polyrepl_reflection_active__";
-/** State file shared with the language hint, the learner flag and the onlyTool flag. */
+/** State file shared with the language hint, the learner flag and the strict-follow switches. */
 export const REFLECTION_STATE_FILE = "polyrepl-state.json";
 
 export type ReflectionToggle =
@@ -44,26 +44,7 @@ export function parseReflectionToggle(raw: string | undefined): ReflectionToggle
 
 /** Persist the flag, preserving every other key. Errors are visible (RF-188 contract). */
 export function rememberReflectionActive(active: boolean, projectRoot?: string): void {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, REFLECTION_STATE_FILE);
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(statePath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      } catch (parseErr) {
-        // RF-188: surface parse errors so a corrupt state file is visible.
-        console.warn("polyrepl: polyrepl-state.json is corrupt; starting fresh", parseErr);
-      }
-    }
-    existing[REFLECTION_ACTIVE_KEY] = active;
-    fs.writeFileSync(statePath, JSON.stringify(existing));
-  } catch (e) {
-    // RF-188: persistence errors MUST be visible (no silent swallow).
-    console.warn(`polyrepl: failed to persist reflection active state "${active}"`, e);
-  }
+  writeStatePatch(projectRoot, { [REFLECTION_ACTIVE_KEY]: active }, `reflection active state "${active}"`);
 }
 
 /**
@@ -72,16 +53,9 @@ export function rememberReflectionActive(active: boolean, projectRoot?: string):
  * section is part of the shipped envelope, so a broken state file must not silence it.
  */
 export function recallReflectionActive(projectRoot?: string): boolean {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const p = path.join(root, ".agent", REFLECTION_STATE_FILE);
-    if (!fs.existsSync(p)) return true;
-    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    return data[REFLECTION_ACTIVE_KEY] !== false;
-  } catch (e) {
-    // RF-188: read errors MUST be visible (no silent swallow) — and they fail OPEN so a
-    // corrupt state file can never silently SILENCE the reflection section.
-    console.warn("polyrepl: failed to read reflection active state", e);
-    return true;
-  }
+  const read = readStateFile(projectRoot);
+  // Missing, unreadable or corrupt -> ON: the section is part of the shipped envelope, so
+  // a broken state file must not silence it (the seam already reported the corruption).
+  if (read.status !== "ok") return true;
+  return read.state[REFLECTION_ACTIVE_KEY] !== false;
 }

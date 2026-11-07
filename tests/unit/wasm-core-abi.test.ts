@@ -126,6 +126,50 @@ describe("WASM core ABI (RF-WASM-01)", () => {
     expect(core.call(CORE_OP.ECHO, new Uint8Array())).toEqual(new Uint8Array());
   });
 
+  it("RF-WASM-01: every abi.ts op doc comment sits on the symbol it describes", () => {
+    const src = readFileSync(
+      join(import.meta.dirname, "..", "..", "src", "wasm", "abi.ts"),
+      "utf8",
+    );
+    const docImmediatelyAbove = (symbol: string): string | null => {
+      const idx = src.indexOf(symbol);
+      expect(idx, `${symbol} must exist in abi.ts`).toBeGreaterThan(0);
+      const match = /\/\*\*([\s\S]*?)\*\/\s*$/.exec(src.slice(0, idx));
+      return match?.[1] ?? null;
+    };
+    expect(docImmediatelyAbove("CONTEXT_PARSE_READ_OUTPUT: 52")).toContain(
+      "parseContextReadOutput",
+    );
+    expect(docImmediatelyAbove("NARRATIVE_FALLBACK: 60")).toContain("narrative-fallback");
+    expect(docImmediatelyAbove("PARSE_SENTINEL: 10")).toContain("parseSentinelLine");
+    expect(docImmediatelyAbove("CONTEXT_FIND_BY_TOPIC: 51")).toContain("findContextByTopic");
+  });
+
+  it("RF-WASM-01: every ops.ts function doc comment sits on the function it describes", () => {
+    const src = readFileSync(
+      join(import.meta.dirname, "..", "..", "src", "wasm", "ops.ts"),
+      "utf8",
+    );
+    const docImmediatelyAbove = (symbol: string): string | null => {
+      const idx = src.indexOf(symbol);
+      expect(idx, `${symbol} must exist in ops.ts`).toBeGreaterThan(0);
+      const match = /\/\*\*([\s\S]*?)\*\/\s*$/.exec(src.slice(0, idx));
+      return match?.[1] ?? null;
+    };
+    expect(docImmediatelyAbove("export async function narrativeFallbackViaCore")).toContain(
+      "RF-NARR-RES-06",
+    );
+    expect(docImmediatelyAbove("export async function parseSentinelViaCore")).toContain(
+      "sentinel",
+    );
+    // The stray sentinel doc must not sit above narrativeFallbackViaCore.
+    expect(
+      /Parse one REPL sentinel frame[\s\S]{0,200}export async function narrativeFallbackViaCore/.test(
+        src,
+      ),
+    ).toBe(false);
+  });
+
   it("RF-WASM-06: a MISSING binary degrades to null — the extension keeps working", async () => {
     setCorePathOverride(null);
     expect(resolveCorePath()).toBeNull();

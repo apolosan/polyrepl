@@ -15,6 +15,7 @@
 // every turn) + Fallback (an unresolved Python yields NO pythonBin, so
 // `resolveLearnerCommand` keeps its documented PYREPL_PYTHON -> python3 chain).
 import { PythonBackend } from "./backend-python.js";
+import { stopConsolidationsForTests } from "./learning-telemetry.js";
 
 /** RF-79 discovery shape narrowed to what the learner CLI needs. */
 export interface LearnerPythonDiscovery {
@@ -41,6 +42,7 @@ const cache = new Map<string, LearnerPythonCommand | undefined>();
 
 /** RF-2015: test isolation — drop every memoized resolution. */
 export function resetLearnerPythonCacheForTests(): void {
+  stopConsolidationsForTests();
   cache.clear();
 }
 

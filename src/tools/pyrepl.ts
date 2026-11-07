@@ -1,4 +1,5 @@
-// `pyrepl` tool definition — Python REPL execution surface (M3b: Jupyter kernel).
+// Python backend tool module (M3b: Jupyter kernel), rendered through the consolidated
+// `polyrepl` tool (RF-99); this module is no longer registered with pi on its own.
 //
 // Identical envelope contract as the `luarepl` tool ([ENV]..[END]) but bound to
 // the Python/Jupyter backend; the `[INPUT]` fence language hint switches to
@@ -6,6 +7,7 @@
 //
 // `renderResult` returns a `Markdown` component (from `@earendil-works/pi-tui`)
 // whose theme is wired to `markdownTheme()` (from `@earendil-works/pi-coding-agent`).
+import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   type Theme,
   type AgentToolResult,
@@ -25,7 +27,7 @@ import { Type } from "typebox";
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
 import { markdownTheme } from "./pi-host.js";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
-// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { capModelText } from "./model-text-cap.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
@@ -160,12 +162,10 @@ export const pyreplTool = {
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     const timeoutMs = params.timeout_ms ?? 120_000;
-    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
 
-        // RF-typesafeai-credential-ts: best-effort load of TYPESAFE_API_KEY from disk
-    // so TS-side Jev entry points can see it. Idempotent.
 
 const t0 = Date.now();
     // F-REPLCORE-02a (jev D5): the interpreter bootstrap lives INSIDE the try that
@@ -373,6 +373,7 @@ const t0 = Date.now();
     const learningActive = pipeline.learningActive;
     const learningSections = pipeline.learningSections;
 const envelope = buildEnvelope({
+  strictFollowReflection: recallStrictFollow(projectRoot).reflection,
   mcp: mcpSectionForTurn(projectRoot),
       env,
       stateKeys,

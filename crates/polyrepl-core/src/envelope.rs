@@ -228,7 +228,18 @@ fn build_sections(input: &Value, locale: Locale) -> Vec<Section> {
     }
     sections.push(Section { label: "OUTPUT", body: text("output").unwrap_or_default(), lang: Some("text") });
     if let Some(reflection) = text("reflection") {
-        let notice = i18n::t("reflection.notice", None, None, locale);
+        // RF-SF-06: the strict-follow switch replaces the advisory notice with the
+        // mandatory one. The flag travels in the envelope input (camelCase, like the
+        // TypeScript EnvelopeInput); a missing flag keeps the advisory default.
+        let strict = input
+            .get("strictFollowReflection")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let notice = if strict {
+            i18n::t("strict_follow.reflection.notice", None, None, locale)
+        } else {
+            i18n::t("reflection.notice", None, None, locale)
+        };
         sections.push(Section {
             label: "REFLECTION",
             body: format!("{reflection}\n\n{notice}"),

@@ -18,6 +18,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { t } from "../i18n/index.js";
 import { BODIES_ENABLED_KEY } from "./learning-flag.js";
+import { effectiveStrictFollow } from "./strict-follow-flag.js";
 
 export const V3_STATUS_REL = path.join(".agent", "learning", "v3_status.json");
 export const RECOMMENDATIONS_REL = path.join(".agent", "learning", "recommendations.json");
@@ -123,7 +124,11 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
   // G3: no preamble; regime flag is preserved for back-compat but ignored in render.
   const framingEnabled = readBodiesEnabledFlag(projectRoot);
   const currentSignal = readCurrentSignal(projectRoot);
-  const notice = t("learning.recommendation.notice");
+  // RF-SF-05: the strict-follow switch replaces the advisory notice with the
+  // mandatory one (the default stays advisory).
+  const notice = effectiveStrictFollow(projectRoot).recommended_actions
+    ? t("strict_follow.recommended_actions.notice")
+    : t("learning.recommendation.notice");
   const fallbackNarrative = t("learning.v3.lineNoNarrative");
   // RF-2024/RF-2025: ONE item per payload line, in payload order. The letter follows the RENDERED
   // position, never the payload `rank`: deriving it from `rank` produced gaps ("b)", "c)") as soon
@@ -510,7 +515,7 @@ export const ACTION_SCRIPT_CAP = 400;
 export function actionTextForTurn(
   contextGeneral: string | undefined | null,
   code: string,
-  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  /** RF-1115: what was executed — a script (default) or a tool call (tool-call payload). */
   actionKind: "script" | "tool" = "script",
 ): string {
   const general = (contextGeneral ?? "").trim();

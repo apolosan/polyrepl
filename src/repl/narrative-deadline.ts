@@ -8,21 +8,23 @@
 // while the observed sub-LLM latency on the reference host is 3 s - 37 s per
 // narrative call. A window smaller than the work is unsatisfiable BY CONSTRUCTION:
 // the reflection was aborted at 12.013 s in production and the [SITUATION] call
-// (scheduled last) never started. The budget now clears the measured latency with
-// margin and is RAISABLE by the operator (the old MAX equalled the DEFAULT, so
-// POLYREPL_NARRATIVE_TOTAL_MS could not even be raised past 12 s).
+// (scheduled last) never started. The budget now defaults to 20 s.
+//
+// RNF-SF-01: 20 s is also the CEILING. POLYREPL_NARRATIVE_TOTAL_MS may only LOWER the
+// budget; there is no operator raise-cap anymore, so the configured value can never
+// exceed the documented 20 s ceiling.
 //
 // Propagate cancellation via AbortSignal; reject late results instead of racing.
 
-export const NARRATIVE_TOTAL_DEFAULT_MS = 30_000;
+export const NARRATIVE_TOTAL_DEFAULT_MS = 20_000;
 export const NARRATIVE_TOTAL_MIN_MS = 1_000;
-export const NARRATIVE_TOTAL_MAX_MS = 120_000;
+export const NARRATIVE_TOTAL_MAX_MS = 20_000;
 
 export const TURN_CEILING_MS = 60_000;
 export const NARRATIVE_FINALIZATION_RESERVE_MS = 500;
 export const HOST_CALL_CEILING_MS = TURN_CEILING_MS - NARRATIVE_FINALIZATION_RESERVE_MS;
 
-/** POLYREPL_NARRATIVE_TOTAL_MS, clamped to [1000, 12000]; junk/absent -> 12_000. */
+/** POLYREPL_NARRATIVE_TOTAL_MS, clamped to [1000, 20000]; junk/absent -> 20_000 (RF-NARR-LAT, RNF-SF-01). */
 export function narrativeTotalMs(
   env: Record<string, string | undefined> = process.env,
 ): number {

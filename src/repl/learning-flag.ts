@@ -13,8 +13,7 @@
  * other (RF-631/RNF-631). A read failure fails CLOSED to the documented default (OFF) so a corrupted
  * state file can never silently ENABLE the learner (RF-636 amended).
  */
-import * as fs from "node:fs";
-import * as path from "node:path";
+import { readStateFile, writeStatePatch } from "./state-file.js";
 
 /** Reserved key inside `.agent/polyrepl-state.json`. */
 export const LEARNING_ACTIVE_KEY = "__polyrepl_learning_active__";
@@ -72,26 +71,7 @@ export function parseLearningToggle(raw: string | undefined): LearningToggle {
 
 /** Persist the flag, preserving every other key. Errors are visible (RF-188 contract). */
 export function rememberLearningActive(active: boolean, projectRoot?: string): void {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, LEARNING_STATE_FILE);
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(statePath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      } catch (parseErr) {
-        // RF-188: surface parse errors so a corrupt state file is visible.
-        console.warn("polyrepl: polyrepl-state.json is corrupt; starting fresh", parseErr);
-      }
-    }
-    existing[LEARNING_ACTIVE_KEY] = active;
-    fs.writeFileSync(statePath, JSON.stringify(existing));
-  } catch (e) {
-    // RF-188: persistence errors MUST be visible (no silent swallow).
-    console.warn(`polyrepl: failed to persist learning active state "${active}"`, e);
-  }
+  writeStatePatch(projectRoot, { [LEARNING_ACTIVE_KEY]: active }, `learning active state "${active}"`);
 }
 
 /**
@@ -102,18 +82,12 @@ export function rememberLearningActive(active: boolean, projectRoot?: string): v
  * silently start a Python worker and a 200 MB corpus write on every turn.
  */
 export function recallLearningActive(projectRoot?: string): boolean {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-    if (!fs.existsSync(p)) return true;
-    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    return data[LEARNING_ACTIVE_KEY] !== false;
-  } catch (e) {
-    // RF-188: read errors MUST be visible (no silent swallow) — and they fail CLOSED to
-    // OFF, so a corrupt state file can never silently ENABLE the learner.
-    console.warn("polyrepl: failed to read learning active state", e);
-    return false;
-  }
+  const read = readStateFile(projectRoot);
+  // Missing file / absent key -> ON. CORRUPT file -> OFF (fail CLOSED, warning already
+  // emitted by the seam): a broken state file must not start a Python worker and a
+  // 200 MB corpus write on every turn.
+  if (read.status === "corrupt") return false;
+  return read.state[LEARNING_ACTIVE_KEY] !== false;
 }
 
 
@@ -147,15 +121,7 @@ export function clampMinSamples(value: unknown): number {
 }
 
 function readState(root: string): Record<string, unknown> {
-  try {
-    const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-    if (!fs.existsSync(p)) return {};
-    const data = JSON.parse(fs.readFileSync(p, "utf8")) as unknown;
-    return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
-  } catch (e) {
-    console.warn("polyrepl: failed to read learner knobs", e);
-    return {};
-  }
+  return readStateFile(root).state;
 }
 
 /** Resolved top-K for this project: persisted knob > default 3, always clamped (RF-2007). */
@@ -192,18 +158,7 @@ export function recallLearningMode(projectRoot?: string): LearningMode {
 
 /** Persist the ranker mode with the RF-634 merge discipline (sibling keys preserved). */
 export function rememberLearningMode(mode: LearningMode, projectRoot?: string): LearningMode {
-  const root = projectRoot ?? process.cwd();
-  const dir = path.join(root, ".agent");
-  const statePath = path.join(dir, LEARNING_STATE_FILE);
-  const merged = { ...readState(root), [LEARNING_MODE_KEY]: mode };
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${statePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(merged));
-    fs.renameSync(tmp, statePath);
-  } catch (e) {
-    console.warn(`polyrepl: failed to persist learner mode "${mode}"`, e);
-  }
+  writeStatePatch(projectRoot, { [LEARNING_MODE_KEY]: mode }, `learner mode "${mode}"`);
   return mode;
 }
 
@@ -211,48 +166,19 @@ export function rememberLearningMode(mode: LearningMode, projectRoot?: string): 
  * the language hint, the tool flag and the learner flag).
  */
 export function rememberLearningKnob(key: string, value: number, projectRoot?: string): number {
-  const root = projectRoot ?? process.cwd();
   const clamped = key === TOP_K_KEY ? clampTopK(value) : clampMinSamples(value);
-  const dir = path.join(root, ".agent");
-  const statePath = path.join(dir, LEARNING_STATE_FILE);
-  const merged = { ...readState(root), [key]: clamped };
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${statePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(merged));
-    fs.renameSync(tmp, statePath);
-  } catch (e) {
-    console.warn(`polyrepl: failed to persist learner knob "${key}"`, e);
-  }
+  writeStatePatch(projectRoot, { [key]: clamped }, `learner knob "${key}"`);
   return clamped;
 }
 
 /** Persist __polyrepl_learning_min_samples__ to polyrepl-state.json (T-flag-01). */
 export function setMinSamples(value: number): void {
   const n = Math.max(5, Math.min(500, Math.floor(Number(value) || 20)));
-  const root = process.cwd();
-  const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-  let st: Record<string, unknown> = {};
-  try {
-    st = JSON.parse(fs.readFileSync(p, "utf-8")) as Record<string, unknown>;
-  } catch {
-    st = {};
-  }
-  st["__polyrepl_learning_min_samples__"] = n;
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(st, null, 2), "utf-8");
+  writeStatePatch(undefined, { [MIN_SAMPLES_KEY]: n }, `min-samples "${n}"`);
 }
 
 /** Read __polyrepl_learning_min_samples__ with default 20 (T-flag-01). */
 export function getMinSamples(): number {
-  try {
-    const root = process.cwd();
-    const p = path.join(root, ".agent", LEARNING_STATE_FILE);
-    const st = JSON.parse(fs.readFileSync(p, "utf-8")) as Record<string, unknown>;
-    const n = Number(st["__polyrepl_learning_min_samples__"]);
-    if (Number.isFinite(n) && n >= 5 && n <= 500) return n;
-  } catch {
-    // fall through to default
-  }
-  return 20;
+  const n = Number(readStateFile(process.cwd()).state[MIN_SAMPLES_KEY]);
+  return Number.isFinite(n) && n >= MIN_SAMPLES_MIN && n <= MIN_SAMPLES_MAX ? n : MIN_SAMPLES_DEFAULT;
 }

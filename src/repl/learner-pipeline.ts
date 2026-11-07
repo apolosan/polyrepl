@@ -4,7 +4,7 @@
 // and SBCL backends.
 //
 // Lua, Python and JavaScript each had their own copy of this flow; Julia and
-// SBCL had NONE, so `/polyrepl learning on` and `/polyrepl typesafeai on` had
+// SBCL had NONE, so `/polyrepl learning on` had
 // no effect on those turns: no [LEARNING], no [SITUATION], no
 // [RECOMMENDED_ACTIONS], no [REFLECTION], no telemetry, no (environment,
 // action, score) pair and no JEV [reinforcement]. This module ports the jsrepl
@@ -65,6 +65,7 @@ import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
 import { recallLocale, t } from "../i18n/index.js";
 import { resolveExtensionRoot } from "./extension-root.js";
+import { resetLearnerChannelForTests } from "./learner-channel.js";
 
 /** RF-JR-93 / RF-LP-93 + D25: backends served by this shared pipeline (all six REPLs). */
 export type LearnerPipelineLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
@@ -81,7 +82,7 @@ export interface LearnerPipelineInput {
   projectRoot: string;
   language: LearnerPipelineLanguage;
   code: string;
-  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  /** RF-1115: what was executed — a script (default) or a tool call (tool-call payload). */
   actionKind?: "script" | "tool";
   ok: boolean;
   error?: string;
@@ -107,7 +108,7 @@ export interface LearnerPipelineInput {
   setTimeoutFn?: (fn: () => void, ms: number) => unknown;
   clearTimeoutFn?: (handle: unknown) => void;
   /** Test seam: direct sub-LLM query. Production leaves it undefined (built from ctx). */
-  llmQuery?: (prompt: string) => Promise<string>;
+  llmQuery?: (prompt: string, opts?: { maxTokens?: number }) => Promise<string>;
   /** RF-2015: backend-resolved learner interpreter (py passes its kernel python). */
   learnerPython?: LearnerPythonOptions;
   /** Test seam for the recommendations refresh channel (production resolves one). */
@@ -158,13 +159,64 @@ export const RECOMMEND_CAP_MS = 1_000;
  * AE + clustering work, so the shared 1 s narrative cap must never apply.
  */
 export const RECOMMEND_BACKGROUND_BUDGET_MS = 30_000;
+/**
+ * RNF-SF-01: the [REFLECTION] phase has its OWN cap. The sub-LLM call is bounded
+ * by it (and by the shared deadline), so the agent never waits longer than this
+ * for the reflection — the user budget is 20 s at most for the whole section.
+ *
+ * RF-NARR-LAT-01 (2026-11-08): the cap was 12 s while the journal shows the
+ * reflection call taking 12.3-14.5 s on the reference host (provider floor ~5 s
+ * per call). A window smaller than the work dropped the analysis on nearly every
+ * turn. 16 s clears the measured latency and still fits the 20 s user contract.
+ */
+export const REFLECTION_PHASE_CAP_MS = 16_000;
+/**
+ * RF-NARR-LAT-04: per-phase OUTPUT-token budgets. The provider answers with
+ * 2500-3600 tokens (~180 tok/s measured) when the budget is unset — about 20 s,
+ * the whole shared pool for ONE call, which starved every later phase.
+ * 400 tokens ~= 1300 chars fits CONTEXT_CAP (2000); 900 leaves room for the
+ * normalized reflection body under ANALYSIS_CAP (4000).
+ */
+export const CONTEXT_MAX_TOKENS = 400;
+export const SITUATION_MAX_TOKENS = 300;
+export const REFLECTION_MAX_TOKENS = 900;
 
 /**
- * D50: single-flight background recommend tracking, per project root. The job
- * is fire-and-track: the turn never awaits it. A new request while one is in
- * flight is dropped (coalesced), never queued behind abandoned work.
+ * D50: single-flight background-recommend tracking, per project root. The job is
+ * fire-and-track: the turn never awaits it, and a new request while one is in flight
+ * is dropped (coalesced), never queued behind abandoned work.
+ *
+ * One record per root replaces the four parallel maps this module used to keep
+ * (promise, channel, abort, signature): they were always written and cleared
+ * together, so separate containers only invited them to drift apart.
  */
-const backgroundRecommends = new Map<string, Promise<void>>();
+interface BackgroundJob {
+  /** The in-flight run, present only while the worker is working. */
+  promise?: Promise<void>;
+  /** The live learner channel, so a reset can dispose it (kills the worker). */
+  channel?: LearnerTurnChannel;
+  /** Abort handle: aborting POISONS the channel, the only way to stop the writer
+   *  before a teardown removes the project root (ENOTEMPTY). */
+  abort?: AbortController;
+  /** RF-NARR-RES-05b: the rendered environment signature of the last kick. */
+  signature?: string;
+  /**
+   * RF-NARR-RES-05 (ruling: option b): whether that last payload was a DEGRADED
+   * deterministic fallback. A degraded section renders the same text every turn, so
+   * the signature alone would freeze the refresh for as long as the provider fails.
+   */
+  degraded?: boolean;
+}
+
+const backgroundJobs = new Map<string, BackgroundJob>();
+
+function backgroundJobFor(projectRoot: string): BackgroundJob {
+  const existing = backgroundJobs.get(projectRoot);
+  if (existing !== undefined) return existing;
+  const created: BackgroundJob = {};
+  backgroundJobs.set(projectRoot, created);
+  return created;
+}
 
 /** Backend-resolved learner-CLI interpreter (RF-2015: the one carrying the learning deps). */
 export interface LearnerPythonOptions {
@@ -175,7 +227,23 @@ export interface LearnerPythonOptions {
 /** Test isolation helper — forget the per-session turn counters and background recommend tracking. */
 export function resetLearnerPipelineForTests(): void {
   learningTurnCounters.clear();
-  backgroundRecommends.clear();
+  for (const job of backgroundJobs.values()) {
+    try {
+      job.abort?.abort();
+    } catch {
+      /* already aborted */
+    }
+    // Every POOLED learner channel (recommend AND record lanes) owns a worker that
+    // writes into the project root; disposing them kills those workers, so no
+    // background process can recreate .agent while a test removes the tmpdir.
+    try {
+      job.channel?.dispose?.();
+    } catch {
+      /* already gone */
+    }
+  }
+  backgroundJobs.clear();
+  resetLearnerChannelForTests();
 }
 
 /**
@@ -196,8 +264,15 @@ function kickBackgroundRecommend(opts: {
   onError: (info: LearnerCliFailure) => void;
 }): boolean {
   const { projectRoot } = opts;
-  if (backgroundRecommends.has(projectRoot)) return false;
+  const job = backgroundJobFor(projectRoot);
+  if (job.promise !== undefined) return false;
   let channel: LearnerTurnChannel | undefined;
+  const abort = new AbortController();
+  job.abort = abort;
+  if (opts.signal) {
+    if (opts.signal.aborted) abort.abort();
+    else opts.signal.addEventListener("abort", () => abort.abort(), { once: true });
+  }
   const run = async (): Promise<void> => {
     let reported = false;
     const reportError = (info: LearnerCliFailure): void => {
@@ -221,12 +296,13 @@ function kickBackgroundRecommend(opts: {
         runtimeDir = "";
       }
       channel = opts.channel ?? learnerChannelFor({ command, argvPrefix, runtimeDir, cwd: projectRoot, lane: "recommend" });
+      job.channel = channel;
       await runRecommendCli(projectRoot, opts.envText, opts.topK, {
         ...(opts.pythonBin !== undefined ? { pythonBin: opts.pythonBin } : {}),
         ...(opts.argvPrefix !== undefined ? { argvPrefix: opts.argvPrefix } : {}),
         channel,
         timeoutMs: opts.timeoutMs,
-        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+        signal: abort.signal,
         execute: () => {
           throw new Error("background recommend: no sync fallback");
         },
@@ -248,13 +324,14 @@ function kickBackgroundRecommend(opts: {
     }
   };
   const done = run();
-  backgroundRecommends.set(projectRoot, done);
+  job.promise = done;
   // Clearing is idempotent and safe if a reset raced the completion.
   // The trailing catch is belt-and-braces: run() is total, but a floating
   // rejection must never escape into the host (unhandled rejection).
   void done
     .finally(() => {
-      if (backgroundRecommends.get(projectRoot) === done) backgroundRecommends.delete(projectRoot);
+      if (job.promise === done) job.promise = undefined;
+      if (job.abort === abort) job.abort = undefined;
     })
     .catch(() => {});
   return true;
@@ -263,7 +340,7 @@ function kickBackgroundRecommend(opts: {
 /**
  * Phase 1: run the [CONTEXT]/[SITUATION]/[RECOMMENDED_ACTIONS]/[LEARNING]
  * pipelines and generate the [REFLECTION], using the sub-LLM (RLM) when the
- * host provides a model and the JEV channel when typesafeai is enabled.
+ * host provides a model.
  *
  * D25 orchestration graph (one shared non-resetting deadline per turn):
  *   [CONTEXT] specific -> general -> ([SITUATION] -> [RECOMMENDED_ACTIONS])
@@ -289,8 +366,28 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // Per-phase bound: every narrative sub-call runs under the shared deadline,
   // which rejects before the call starts once expired (production queries are
   // additionally self-bounding; the double enforcement is idempotent).
-  const boundedQuery = (phase: string): ((prompt: string) => Promise<string>) | undefined =>
-    rawBase ? (prompt: string) => deadline.run(phase, () => rawBase(prompt)) : undefined;
+  // RNF-SF-01: a phase may carry its OWN cap: the reflection can never hold the
+  // turn longer than REFLECTION_PHASE_CAP_MS, whatever the shared budget says.
+  // RF-NARR-LAT-04: every narrative phase carries its own OUTPUT-token budget.
+  const boundedQuery = (
+    phase: string,
+    capMs?: number,
+    maxTokens?: number,
+  ): ((prompt: string) => Promise<string>) | undefined =>
+    rawBase
+      ? (prompt: string) =>
+          deadline.run(
+            phase,
+            () => rawBase(prompt, maxTokens === undefined ? undefined : { maxTokens }),
+            capMs,
+          )
+      : undefined;
+  // The [CONTEXT] chain keeps its own budget: the specific/merge bodies are the
+  // ones that used to run to 14 KB and consume the shared pool.
+  const contextQuery =
+    rawBase === undefined
+      ? undefined
+      : (prompt: string) => rawBase(prompt, { maxTokens: CONTEXT_MAX_TOKENS });
   const learningActive = recallLearningActive(input.projectRoot);
   const { card: learningCard } = readLearningState(input.projectRoot);
   // RF-CONF-13 (RF-751 parity): the proposal is taken once per session from the card, marked
@@ -339,7 +436,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
         durationMs: input.durationMs,
       },
       prevCtx,
-      rawBase,
+      contextQuery,
       undefined,
       input.language,
       uiLocale,
@@ -391,7 +488,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
         truncated: false,
         dumpOk: input.dumpOk,
       },
-      boundedQuery("reflection.query"),
+      boundedQuery("reflection.query", REFLECTION_PHASE_CAP_MS, REFLECTION_MAX_TOKENS),
       input.language,
       uiLocale,
       // Creating the channel is lazy; the warm worker only spawns on first use.
@@ -419,9 +516,11 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   let situationSection: string | undefined;
   let situationDegraded = false;
   if (learningActive && (hasEnv || hasContext)) {
+    // RF-2003/RF-2004: the rolling context handed to [SITUATION] is the NEW
+    // general (merge result) — [SITUATION] therefore follows the context chain.
     const situationResult = await generateSituation(
       { envBody: envText, contextGeneral, language: input.language, ok: input.ok },
-      boundedQuery("situation.query"),
+      boundedQuery("situation.query", undefined, SITUATION_MAX_TOKENS),
       uiLocale,
     );
     if (situationResult.state) {
@@ -445,7 +544,9 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       ...(situationResult.notice ? { notice: situationResult.notice } : {}),
     });
     situationSection = freshSituation ?? situationResult.notice;
-    situationDegraded = situationResult.state === undefined;
+    // RF-NARR-REG-C8: the deterministic fallback reports `state: null` (an absent
+    // sub-LLM reports `undefined`); both mean the section is NOT model-backed.
+    situationDegraded = situationResult.state == null;
   } else if (learningActive) {
     situationSection = SITUATION_EMPTY_ENV_NOTICE;
     appendEvent(journalPath, { event: "situation", llmUsed: false, notice: SITUATION_EMPTY_ENV_NOTICE });
@@ -457,7 +558,22 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // none completed yet (fail open instead of showing a stale or partial list).
   // A new request while one is in flight is dropped (coalesced), never queued.
   let learnerPython: LearnerPythonOptions = input.learnerPython ?? {};
-  if (learningActive && freshSituation !== undefined) {
+  // RF-NARR-RES-05: the refresh must not depend on the sub-LLM. Gating it on a FRESH
+  // situation froze the section on the same on-disk payload for ~15 turns whenever
+  // the situation degraded. The rendered section (LLM text or deterministic
+  // fallback) is always available while the learner is on.
+  const recommendEnvText = (freshSituation ?? situationSection ?? "").trim();
+  const recommendSignature = `${input.language}\u0000${recommendEnvText}`;
+  const previousJob = backgroundJobs.get(input.projectRoot);
+  const signatureChanged = previousJob?.signature !== recommendSignature;
+  // RF-NARR-RES-05 (ruling: option b): refresh when the rendered section CHANGED or
+  // when the previous payload was a DEGRADED fallback — a degraded section renders the
+  // same text every turn, so the signature alone froze it while the provider failed.
+  const previousDegraded = previousJob?.degraded === true;
+  if (learningActive && situationSection !== undefined && (signatureChanged || previousDegraded)) {
+    const job = backgroundJobFor(input.projectRoot);
+    job.signature = recommendSignature;
+    job.degraded = situationDegraded;
     // The learner CLI is a PYTHON module; backends without a Python session
     // resolve the interpreter that carries the learning deps (RF-2015).
     if (!input.learnerPython) {
@@ -467,7 +583,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     }
     kickBackgroundRecommend({
       projectRoot: input.projectRoot,
-      envText: freshSituation,
+      envText: recommendEnvText,
       topK: recallLearningTopK(input.projectRoot),
       pythonBin: learnerPython.pythonBin,
       argvPrefix: learnerPython.argvPrefix,
@@ -519,7 +635,7 @@ export interface LearnerTurnRecordInput {
   projectRoot: string;
   language: LearnerPipelineLanguage;
   code: string;
-  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  /** RF-1115: what was executed — a script (default) or a tool call (tool-call payload). */
   actionKind?: "script" | "tool";
   ok: boolean;
   error?: string;

@@ -1,0 +1,183 @@
+// tests/unit/narrative-latency-budget.test.ts
+//
+// RF-NARR-LAT (2026-11-08): the narrative phases must FIT the shared 20 s budget.
+//
+// Measured on the reference host (journal .agent/events.log + a live sub-LLM probe):
+//   - provider floor ~4-5 s per call, ~180 output tokens/s;
+//   - the [CONTEXT] call generated 3577 tokens (~14 KB) while the code keeps 2000
+//     chars -> it burned the whole shared pool and starved [SITUATION];
+//   - the [REFLECTION] call took 12.3-14.5 s while its own cap was 12 s -> the
+//     analysis was dropped ("analysis unavailable") in nearly every turn.
+//
+// The battery pins the invariants of the fix:
+//   RF-NARR-LAT-01  the provider request carries the phase token budget;
+//   RF-NARR-LAT-02  a call without a token budget keeps the legacy request shape;
+//   RF-NARR-LAT-03  the narrative query forwards the token budget to the backend;
+//   RF-NARR-LAT-04  every narrative phase asks the provider for a bounded body;
+//   RF-NARR-LAT-05  the reflection prompt bounds the findings (fits the budget);
+//   RF-NARR-LAT-06  a reflection outliving the old 12 s window still lands;
+import { describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import { createHostRegistryBackend, type HostRegistryLike } from "../../src/rlm/backend.js";
+import { narrativeQueryFor } from "../../src/repl/rlm-wiring.js";
+import { rememberLearningActive } from "../../src/repl/learning-flag.js";
+import {
+  runLearnerPipeline,
+  REFLECTION_PHASE_CAP_MS,
+  REFLECTION_MAX_TOKENS,
+  CONTEXT_MAX_TOKENS,
+  SITUATION_MAX_TOKENS,
+} from "../../src/repl/learner-pipeline.js";
+import {
+  baseInput,
+  flush,
+  makeClock,
+  makeFakeQuery,
+  makeTimers,
+  REFLECTION_SCORED,
+  SITUATION_TEXT,
+  SPECIFIC,
+  tmpRoot,
+} from "./narrative-harness.js";
+
+function fakeAssistant(text: string): never {
+  return {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    stopReason: "stop",
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
+  } as never;
+}
+function fakeModel(): never {
+  return { id: "test-model", provider: "test", api: "openai-completions" } as never;
+}
+function recordingRegistry(seen: { options?: Record<string, unknown> }): HostRegistryLike {
+  return {
+    complete: async (_m: unknown, _c: unknown, o: unknown) => {
+      seen.options = o as Record<string, unknown> | undefined;
+      return fakeAssistant("ok");
+    },
+  } as unknown as HostRegistryLike;
+}
+function kindOfPrompt(prompt: string): string {
+  if (prompt.includes("SITUATION CAPTURE")) return "situation";
+  if (prompt.includes("PREVIOUS GENERAL")) return "merge";
+  if (prompt.includes("ACTION EVIDENCE")) return "specific";
+  return "reflection";
+}
+
+describe("RF-NARR-LAT-01/02: the provider request carries the phase token budget", () => {
+  it("RF-NARR-LAT-01: the provider options carry maxTokens when the call sets one", async () => {
+    const seen: { options?: Record<string, unknown> } = {};
+    const backend = createHostRegistryBackend(recordingRegistry(seen), fakeModel());
+    await backend.complete("prompt", { maxTokens: 512 });
+    expect(seen.options?.maxTokens).toBe(512);
+  });
+  it("RF-NARR-LAT-02: a call without a token budget keeps the legacy request shape", async () => {
+    const seen: { options?: Record<string, unknown> } = {};
+    const backend = createHostRegistryBackend(recordingRegistry(seen), fakeModel());
+    await backend.complete("prompt");
+    expect(seen.options === undefined || !("maxTokens" in seen.options)).toBe(true);
+  });
+});
+
+describe("RF-NARR-LAT-03: the narrative query forwards the token budget", () => {
+  it("RF-NARR-LAT-03: narrativeQueryFor passes maxTokens to the sub-LLM call", async () => {
+    const captured: { maxTokens?: number } = {};
+    const rlm = {
+      llmQuery: async (_prompt: string, opts?: { maxTokens?: number }) => {
+        captured.maxTokens = opts?.maxTokens;
+        return "ok";
+      },
+    };
+    const query = narrativeQueryFor(rlm as never, undefined, undefined, { maxTokens: 768 });
+    await query?.("prompt");
+    expect(captured.maxTokens).toBe(768);
+  });
+});
+
+describe("RF-NARR-LAT-04: every narrative phase requests a bounded body", () => {
+  it("RF-NARR-LAT-04: the context, reflection and situation calls carry their own token budget", async () => {
+    const tmp = tmpRoot("narr-lat-04-");
+    try {
+      rememberLearningActive(true, tmp);
+      const c = makeClock();
+      const timers = makeTimers();
+      const fake = makeFakeQuery(c.clock);
+      fake.canned.set("specific", SPECIFIC);
+      fake.canned.set("reflection", REFLECTION_SCORED);
+      fake.canned.set("situation", SITUATION_TEXT);
+      const seen = new Map<string, number | undefined>();
+      const query = async (prompt: string, opts?: { maxTokens?: number }): Promise<string> => {
+        seen.set(kindOfPrompt(prompt), opts?.maxTokens);
+        return fake.query(prompt);
+      };
+      await runLearnerPipeline(
+        baseInput(tmp, c.clock, timers, {
+          llmQuery: query,
+          envBody: "runtime facts: node 22",
+          learnerPython: { pythonBin: "/nonexistent-python", argvPrefix: [] },
+          recommendChannel: { request: async () => ({ ok: true as const, result: {} }) },
+        }),
+      );
+      expect(seen.get("specific")).toBe(CONTEXT_MAX_TOKENS);
+      expect(seen.get("reflection")).toBe(REFLECTION_MAX_TOKENS);
+      expect(seen.get("situation")).toBe(SITUATION_MAX_TOKENS);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    }
+  });
+});
+
+describe("RF-NARR-LAT-05: the reflection body fits its token budget", () => {
+  it("RF-NARR-LAT-05: the reflection prompt asks for at most 8 findings", async () => {
+    const tmp = tmpRoot("narr-lat-05-");
+    try {
+      const c = makeClock();
+      const timers = makeTimers();
+      const fake = makeFakeQuery(c.clock);
+      fake.canned.set("specific", SPECIFIC);
+      fake.canned.set("reflection", REFLECTION_SCORED);
+      let reflectionPrompt = "";
+      const query = async (prompt: string): Promise<string> => {
+        if (kindOfPrompt(prompt) === "reflection") reflectionPrompt = prompt;
+        return fake.query(prompt);
+      };
+      await runLearnerPipeline(baseInput(tmp, c.clock, timers, { llmQuery: query }));
+      expect(reflectionPrompt).toContain("At most 8 findings");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    }
+  });
+});
+
+describe("RNF-NARR-LAT-01: the reflection phase window covers the measured latency", () => {
+  it("RNF-NARR-LAT-01: a reflection that outlives the old 12 s window still lands", async () => {
+    const tmp = tmpRoot("narr-lat-06-");
+    try {
+      const c = makeClock();
+      const timers = makeTimers();
+      const fake = makeFakeQuery(c.clock);
+      fake.canned.set("specific", SPECIFIC);
+      // The reflection stays pending: the old 12 s phase cap used to drop it.
+      const pending = runLearnerPipeline(
+        baseInput(tmp, c.clock, timers, { llmQuery: fake.query, narrativeTotalMs: 20_000 }),
+      );
+      await flush();
+      timers.fireMs(12_000);
+      fake.release("reflection", REFLECTION_SCORED);
+      const result = await pending;
+      expect(result.reflection).toContain("[score:+7]");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    }
+  });
+  it("RNF-NARR-LAT-02: the reflection phase cap stays inside the 20 s user contract", () => {
+    expect(REFLECTION_PHASE_CAP_MS).toBeGreaterThanOrEqual(15_000);
+    expect(REFLECTION_PHASE_CAP_MS).toBeLessThanOrEqual(20_000);
+  });
+  it("RNF-NARR-LAT-03: the sequential narrative chain fits the shared 20 s pool", () => {
+    expect(CONTEXT_MAX_TOKENS + SITUATION_MAX_TOKENS).toBeLessThanOrEqual(1536);
+    expect(REFLECTION_MAX_TOKENS).toBeLessThanOrEqual(1024);
+  });
+});

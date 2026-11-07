@@ -2,7 +2,7 @@
 //
 // A polyrepl turn carries ONE payload:
 //   { kind: "code", code }                    — the model sent a script (default mode)
-//   { kind: "tool", tool: ToolTurn }          — the model sent a tool call (onlyTool mode)
+//   { kind: "tool", tool: ToolTurn }          — the model sent a tool call (tool-call payload)
 //
 // The grammar for a tool call (RF-1102):
 //   @tool <name> {"arg":value}                — canonical, self-delimiting first line
@@ -51,7 +51,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Parse a tool call. Returns `null` for anything that is not a tool call — the MODE
- * decides the payload type (a script in onlyTool mode is an error, never a tool call).
+ * decides the payload type (a script in tool-call payload mode is an error, never a tool call).
  */
 export function parseToolCall(code: string): ToolCallSpec | null {
   const text = String(code ?? "").trim();

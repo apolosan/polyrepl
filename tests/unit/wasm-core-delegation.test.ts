@@ -19,6 +19,10 @@ import { resetSyncCoreForTests, setSyncCoreEnabled } from "../../src/wasm/sync-o
 import { parseSentinelLine, stripReplNoise } from "../../src/repl/protocol.js";
 import { buildEnvelope } from "../../src/repl/envelope.js";
 import { byTokens } from "../../src/rlm/chunking.js";
+import {
+  buildReflectionFallback,
+  buildSituationFallback,
+} from "../../src/repl/narrative-fallback.js";
 
 const ENV_LUA = { lua: "5.5.1", rep: "/tmp/lua", polyrepl: "0.26.0" };
 
@@ -75,6 +79,86 @@ describe("WASM core delegation (RF-WASM-01)", () => {
       nonce: "deadbeef",
     });
     expect(byTokens(1)("abcdefgh")).toHaveLength(2);
+  });
+
+  it("RF-NARR-RES-06: with the core warm, buildReflectionFallback dispatches into the core", async () => {
+    const core = await loadCore();
+    expect(core).not.toBeNull();
+    const spy = vi.spyOn(core!, "call");
+    buildReflectionFallback({
+      reason: "PROVIDER_ERROR: 429",
+      status: "error",
+      durationMs: 5,
+      bytes: 10,
+      outputBytes: 3,
+      stateDiff: "none",
+      actionLine: "action: js script → error · 3B (5ms)",
+      language: "js",
+    });
+    expect(spy).toHaveBeenCalled();
+    expect(spy.mock.calls[0]?.[0]).toBe(CORE_OP.NARRATIVE_FALLBACK);
+  });
+
+  it("RF-NARR-RES-06: with the core warm, buildSituationFallback dispatches into the core", async () => {
+    const core = await loadCore();
+    expect(core).not.toBeNull();
+    const spy = vi.spyOn(core!, "call");
+    buildSituationFallback({
+      reason: "situation unavailable - no sub-LLM",
+      envBody: "runtime facts: node 22, linux",
+      language: "lua",
+      turn: 3,
+    });
+    expect(spy).toHaveBeenCalled();
+    expect(spy.mock.calls[0]?.[0]).toBe(CORE_OP.NARRATIVE_FALLBACK);
+  });
+
+  it("RF-NARR-RES-06: the fallback text is IDENTICAL on both paths — the delegation is transparent", async () => {
+    const reflection = {
+      reason: "PROVIDER_ERROR: 429",
+      status: "error" as const,
+      durationMs: 1234.9,
+      bytes: 42.5,
+      outputBytes: 7,
+      stateDiff: "added=[alpha] removed=[]",
+      actionLine: "action: js script → error · 7B (1234ms)",
+      language: "js",
+    };
+    const situation = {
+      reason: "situation unavailable - quota",
+      envBody: "runtime facts: node 22, linux",
+      contextGeneral: "the agent fixed the budget",
+      language: "python",
+      turn: 3.9,
+    };
+    setSyncCoreEnabled(false);
+    const reflectionTs = buildReflectionFallback(reflection);
+    const situationTs = buildSituationFallback(situation);
+    setSyncCoreEnabled(true);
+    const core = await loadCore();
+    expect(core).not.toBeNull();
+    expect(buildReflectionFallback(reflection)).toBe(reflectionTs);
+    expect(buildSituationFallback(situation)).toBe(situationTs);
+    // The fractional values were truncated on BOTH paths (RF-NARR-RES-06).
+    expect(reflectionTs).toContain("- duration_ms: 1234");
+    expect(situationTs).toContain("- turn: 3");
+  });
+
+  it("RF-WASM-06: with the core COLD, the TypeScript implementation runs and the result is unchanged", () => {
+    // No loadCore() call — the core was never instantiated.
+    const text = buildReflectionFallback({
+      reason: "sub-LLM not active",
+      status: "ok",
+      durationMs: 5,
+      bytes: 10,
+      outputBytes: 3,
+      stateDiff: "none",
+      actionLine: "action: lua script → ok · 3B (5ms)",
+      language: "lua",
+    });
+    expect(text).toContain("- analysis: deterministic (no sub-LLM output)");
+    expect(text).toContain("- duration_ms: 5");
+    expect(text).toContain("sub-LLM not active");
   });
 
   it("RF-WASM-01: the observable result is IDENTICAL on both paths — the delegation is transparent", async () => {

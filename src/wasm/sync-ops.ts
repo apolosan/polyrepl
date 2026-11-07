@@ -189,3 +189,25 @@ export function parseContextReadOutputViaCoreSync(output: string): DecodedContex
     return null;
   }
 }
+
+/** Build the deterministic narrative fallback body through the core. `null`
+ *  when the core is unavailable; the caller then uses the TypeScript
+ *  specification (RF-NARR-RES-06, fallback RF-WASM-06). */
+export function narrativeFallbackViaCoreSync(
+  kind: "reflection" | "situation",
+  input: unknown,
+): string | null {
+  if (!syncEnabled) return null;
+  const core = coreIfLoaded();
+  if (!core) return null;
+  try {
+    const result = core.callJson<{ text?: string }>(CORE_OP.NARRATIVE_FALLBACK, {
+      ...(input as object),
+      kind,
+    });
+    return result?.text ?? null;
+  } catch (error) {
+    reportCoreFailure(error);
+    return null;
+  }
+}

@@ -5,9 +5,11 @@
  * otherwise runtime envelope rendering can fall back to a hard-coded English string for a
  * missing translation. This test scans both catalogs and asserts the key sets are equal.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { CATALOGS, setLiveLocaleForTests } from "../../src/i18n/index.js";
+import { getReflectionNotice } from "../../src/repl/envelope.js";
 
 function readCatalog(loc: string): Record<string, string> {
   const src = fs.readFileSync(
@@ -42,5 +44,50 @@ describe("i18n catalog parity (RF-761)", () => {
         expect(v.length, `empty value at ${loc}:${k}`).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+// RNF-SF-04 / RNF-SF-05: the strict-follow texts are USER-FACING locale strings. They
+// live in the catalogs (never hardcoded at the call site) and the pt-br copy must carry
+// its Portuguese diacritics — an unaccented copy is a misspelled Brazilian Portuguese
+// artifact, not a stylistic choice.
+describe("RNF-SF-04/RNF-SF-05: the strict-follow texts live in the catalogs", () => {
+  afterEach(() => {
+    setLiveLocaleForTests("en-us");
+  });
+
+  it("RNF-SF-04: the pt-br strict-follow texts keep their Portuguese diacritics", () => {
+    const pt = CATALOGS["pt-br"];
+    expect(pt["menu.cmd.strictFollow.detail"]).toContain("obrigatório");
+    expect(pt["menu.cmd.strictFollow.detail"]).toContain("REFLEXÃO");
+
+    const reflection = pt["strict_follow.reflection.notice"] ?? "";
+    expect(reflection).toContain("análises");
+    expect(reflection).toContain("são OBRIGATÓRIAS");
+    expect(reflection).toContain("próxima ação");
+    expect(reflection).toContain("intenção");
+    expect(reflection).toContain("é uma violação");
+
+    const recommended = pt["strict_follow.recommended_actions.notice"] ?? "";
+    expect(recommended).toContain("são OBRIGATÓRIOS");
+    expect(recommended).toContain("próxima ação");
+    expect(recommended).toContain("Tratá-los");
+    expect(recommended).toContain("é uma violação");
+  });
+
+  it("RNF-SF-05: the strict notice is RESOLVED through the active catalog", () => {
+    setLiveLocaleForTests("pt-br");
+    const ptNotice = getReflectionNotice({ strict: true });
+    expect(ptNotice).toBe(CATALOGS["pt-br"]["strict_follow.reflection.notice"]);
+    expect(ptNotice).toContain("OBRIGATÓRIAS");
+
+    setLiveLocaleForTests("en-us");
+    const enNotice = getReflectionNotice({ strict: true });
+    expect(enNotice).toBe(CATALOGS["en-us"]["strict_follow.reflection.notice"]);
+    expect(enNotice).toContain("MANDATORY");
+    expect(enNotice).not.toBe(ptNotice);
+
+    // The advisory notice resolves through the same seam (one switch, one catalogue).
+    expect(getReflectionNotice()).toBe(CATALOGS["en-us"]["reflection.notice"]);
   });
 });

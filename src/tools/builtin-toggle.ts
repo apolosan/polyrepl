@@ -4,10 +4,16 @@
 // Subdomains:
 //   - builtin    activate|on | deactivate|off     (pi built-in tools)
 //   - extension  activate|on | deactivate|off     (tools from OTHER extensions/MCP)
-//   - lua        activate|on | deactivate|off     (REPL mode switch — auto-exclusive with python)
-//   - python     activate|on | deactivate|off     (REPL mode switch — auto-exclusive with lua)
-//   - language   [<id>]                           (list or switch UI locale — RF-322/323)
+//   - <lang>     on | off                        (REPL mode switch: lua/python/js/julia/lisp/shell;
+//                                                  the language pair is auto-exclusive)
+//   - locale     [<id>]                           (list or switch UI locale — RF-322/323)
+//   - learning   on|off | top-k <N> | min-samples <N> | mode <knn|xmeans>   (RF-630/633/636, RF-785, RF-2005/2007)
+//   - reflection on|off                           (the [REFLECTION] section — RF-NARR-REG §5.4)
+//   - strict-follow [reflection|recommended_actions] on|off                   (RF-SF-01..04)
 //   - libraries  install|status                   (synchronous provisioning — RF-902/RF-903)
+//   - binaries   install|status                   (toolchain provisioning — RF-BIN-01..07)
+//   - caps       [learn|json]                     (capability index — RF-CAPS)
+//   - clm        on|off                           (CLM learner flag)
 //   - on|off|activate|deactivate                  (the polyrepl TOOL itself — RF-189)
 //
 // RF-324/RF-330: every user-facing string is routed through t() (the i18n
@@ -50,6 +56,11 @@ import {
   parseReflectionToggle,
   recallReflectionActive,
   rememberReflectionActive } from "../repl/reflection-flag.js";
+import {
+  effectiveStrictFollow,
+  parseStrictFollowToggle,
+  recallStrictFollow,
+  rememberStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   KNOWN_PACKS,
   buildCapabilityIndex,
@@ -440,6 +451,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.language"), detail: t("menu.cmd.language.detail") },
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
     { token: t("menu.cmd.reflection"), detail: t("menu.cmd.reflection.detail") },
+    { token: t("menu.cmd.strictFollow"), detail: t("menu.cmd.strictFollow.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
     { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
@@ -608,9 +620,8 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         notify(t("notice.unsafe.armed"), "warning");
         return;
       }
-      // RF-1101: `/polyrepl onlyTool on|off` — the model's action becomes a TOOL CALL
-      // instead of a script. Persisted in .agent/polyrepl-state.json; effective on the
-      // very next polyrepl invocation.
+      // RF-630/633: the unsupervised learner toggle. The choice is persisted in
+      // .agent/polyrepl-state.json and is effective on the very next polyrepl invocation.
       const learningCmd = parseLearningToggle(args ?? "");
       if (learningCmd.kind === "learning") {
         const learningRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
@@ -659,6 +670,56 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         }
         notify(
           recallReflectionActive(reflectionRoot) ? t("notice.reflection.on") : t("notice.reflection.off"),
+          "info",
+        );
+        return;
+      }
+      // RF-SF-01..04: /polyrepl strict-follow [reflection|recommended_actions] on|off
+      // hardens the closing notice of the [REFLECTION] and [RECOMMENDED_ACTIONS]
+      // sections: the agent must then act on AT LEAST ONE item of the section.
+      const strictCmd = parseStrictFollowToggle(args ?? "");
+      if (strictCmd.kind === "strict-follow") {
+        const strictRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        // RF-SF-10: the recommendations strictness is only meaningful while the
+        // unsupervised learner is ON — with it off there is nothing to follow, so
+        // the switch is REFUSED (and stays advisory until the learner is on).
+        const learnerOn = recallLearningActive(strictRoot);
+        const needsLearner = strictCmd.target === "recommended_actions"
+          || (strictCmd.target === "all" && strictCmd.state === "on");
+        if (strictCmd.state === "on" && needsLearner && !learnerOn) {
+          if (strictCmd.target === "recommended_actions") {
+            notify(t("notice.strictFollow.learningRequired"), "info");
+            return;
+          }
+          // "all" with the learner off: the reflection switch still applies.
+          rememberStrictFollow("reflection", true, strictRoot);
+          notify(t("notice.strictFollow.onReflectionOnly"), "info");
+          return;
+        }
+        if (strictCmd.state === "on" || strictCmd.state === "off") {
+          rememberStrictFollow(strictCmd.target, strictCmd.state === "on", strictRoot);
+          notify(
+            strictCmd.state === "on" ? t("notice.strictFollow.on") : t("notice.strictFollow.off"),
+            "info",
+          );
+          return;
+        }
+        if (strictCmd.state === "invalid") {
+          notify(t("notice.strictFollow.invalid"), "info");
+          return;
+        }
+        // RF-SF-03: report BOTH layers. `effectiveStrictFollow` masks a switch that was
+        // persisted while the learner was ON and then turned OFF, so the status would
+        // hide the user's stored choice; the persisted state is the one on disk, the
+        // effective one is what the next turn actually renders.
+        const persistedStrict = recallStrictFollow(strictRoot);
+        const effectiveStrict = effectiveStrictFollow(strictRoot);
+        notify(
+          t("notice.strictFollow.status", {
+            reflection: persistedStrict.reflection ? "on" : "off",
+            recommended_actions: persistedStrict.recommended_actions ? "on" : "off",
+            effective_recommended_actions: effectiveStrict.recommended_actions ? "on" : "off",
+          }),
           "info",
         );
         return;

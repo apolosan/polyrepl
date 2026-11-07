@@ -38,6 +38,7 @@ mod i18n_data;
 
 mod chunking;
 mod context;
+mod narrative;
 mod i18n;
 mod envelope;
 mod protocol;
@@ -74,6 +75,9 @@ pub mod op {
     pub const CONTEXT_FIND_BY_TOPIC: u32 = 51;
     /// Parse the context read-back output (context.ts::parseContextReadOutput).
     pub const CONTEXT_PARSE_READ_OUTPUT: u32 = 52;
+    /// Build the deterministic narrative fallback body
+    /// (`narrative-fallback.ts::buildReflectionFallback|buildSituationFallback`).
+    pub const NARRATIVE_FALLBACK: u32 = 60;
 }
 
 /// Error payload returned to the host for a malformed or unsupported input.
@@ -141,6 +145,7 @@ pub unsafe extern "C" fn poly_run(op: u32, in_ptr: *const u8, in_len: usize) -> 
         op::CONTEXT_SUGGEST_KEY => context::op_context_suggest_key(input),
         op::CONTEXT_FIND_BY_TOPIC => context::op_context_find_by_topic(input),
         op::CONTEXT_PARSE_READ_OUTPUT => context::op_context_parse_read_output(input),
+        op::NARRATIVE_FALLBACK => narrative::build(input),
         other => error_document(&format!("unknown op {other}")),
     };
 

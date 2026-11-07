@@ -228,6 +228,9 @@ export function writeProvisionState(root: string, state: ProvisionState, deps: P
   deps.fs.renameSync(tmp, file);
 }
 
+/** Env key per tool: the override the REPLs read to find the provisioned binary. */
+const TOOL_ENV_KEY: Record<ToolId, string> = { julia: "POLYREPL_JULIA", sbcl: "POLYREPL_SBCL" };
+
 /**
  * Apply the recorded binary paths to POLYREPL_JULIA / POLYREPL_SBCL.
  * Existing env values always win (a user override is authoritative).
@@ -238,17 +241,16 @@ export function applyProvisionedEnv(env: NodeJS.ProcessEnv = process.env, deps: 
   if (!root) return [];
   const state = readProvisionState(root, deps);
   const applied: ToolId[] = [];
-  const envKey: Record<ToolId, string> = { julia: "POLYREPL_JULIA", sbcl: "POLYREPL_SBCL" };
   for (const tool of ["julia", "sbcl"] as ToolId[]) {
     const entry = state.tools[tool];
     const path = entry?.path;
-    if (!path || env[envKey[tool]]) continue;
+    if (!path || env[TOOL_ENV_KEY[tool]]) continue;
     try {
       if (!deps.fs.existsSync(path)) continue;
     } catch {
       continue;
     }
-    env[envKey[tool]] = path;
+    env[TOOL_ENV_KEY[tool]] = path;
     applied.push(tool);
   }
   return applied;
@@ -630,6 +632,17 @@ export async function provision(
         results.push({ tool, status: "failed", reason: "no official build for this platform/arch" });
       }
     }
+    // RF-BIN-05/RF-BIN-07: the provisioner is AUTHORITATIVE for the tools it
+    // resolves in this call — the resolved path is exported to the env.
+    // RF-BIN-09: EXCEPT when the operator already owns the variable. The check runs
+    // BEFORE the assignment: exporting first and deferring to `applyProvisionedEnv`
+    // afterwards destroyed the user's POLYREPL_JULIA / POLYREPL_SBCL override.
+    for (const result of results) {
+      if (result.status !== "ready" && result.status !== "installed") continue;
+      if (!result.path) continue;
+      if (deps.env[TOOL_ENV_KEY[result.tool]]) continue;
+      deps.env[TOOL_ENV_KEY[result.tool]] = result.path;
+    }
     applyProvisionedEnv(deps.env, deps);
     return { root, results, state: readProvisionState(root, deps) };
   } finally {
@@ -656,7 +669,11 @@ export function autoProvisionToolchains(opts: { onNotice?: (message: string) => 
   // `/polyrepl binaries install` and the CLI remain available to tests.
   if (process.env.VITEST === "true" || process.env.NODE_ENV === "test") return;
   if (bootstrapping) return;
-  bootstrapping = provision()
+  // A tool the USER already pointed at is authoritative (RF-BIN-09): it is not
+  // re-provisioned and its override is never overwritten.
+  const tools = (["julia", "sbcl"] as ToolId[]).filter((tool) => !process.env[TOOL_ENV_KEY[tool]]);
+  if (tools.length === 0) return;
+  bootstrapping = provision({ tools })
     .then((report) => {
       const failed = report.results.filter((result) => result.status === "failed");
       if (failed.length > 0) {

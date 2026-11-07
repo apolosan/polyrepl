@@ -50,10 +50,18 @@ function makeDeps(opts: {
   const fetches: string[] = [];
   const runs: Array<{ cmd: string; args: string[] }> = [];
   const whichMap = new Map(Object.entries(opts.which ?? {}));
+  // RF-BIN-05/07 assert the PROVISIONED path; an ambient POLYREPL_JULIA/POLYREPL_SBCL
+  // in the host environment is a user override (RF-BIN-09) and must not leak in.
+  // A caller-supplied env stays authoritative (the RF-BIN-09 case passes one).
+  const baseEnv: NodeJS.ProcessEnv = { ...(opts.env ?? process.env) };
+  if (opts.env === undefined) {
+    delete baseEnv.POLYREPL_JULIA;
+    delete baseEnv.POLYREPL_SBCL;
+  }
   const deps: ProvisionDeps = {
     platform: opts.platform ?? "linux",
     arch: opts.arch ?? "x64",
-    env: { ...(opts.env ?? process.env), POLYREPL_TOOLCHAIN_DIR: opts.root },
+    env: { ...baseEnv, POLYREPL_TOOLCHAIN_DIR: opts.root },
     home: opts.root,
     now: opts.now ?? (() => Date.now()),
     fs: { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, statSync, readdirSync },
@@ -219,6 +227,29 @@ describe("RF-BIN-05..09: provisioning", () => {
     const userSet: NodeJS.ProcessEnv = { POLYREPL_TOOLCHAIN_DIR: root, POLYREPL_JULIA: "/my/julia" };
     applyProvisionedEnv(userSet, makeDeps({ root, env: userSet }).deps);
     expect(userSet.POLYREPL_JULIA).toBe("/my/julia");
+  });
+
+  it("RF-BIN-09: provision() never overwrites a user-supplied tool override", async () => {
+    // The operator pointed POLYREPL_JULIA at their own build. The provisioning loop
+    // used to export the resolved path BEFORE applyProvisionedEnv ran, so the user's
+    // override was lost; RF-BIN-09 makes the user authoritative, while RF-BIN-05/07
+    // keep the provisioner authoritative for every tool the user did NOT override.
+    const userEnv: NodeJS.ProcessEnv = { POLYREPL_TOOLCHAIN_DIR: root, POLYREPL_JULIA: "/my/julia" };
+    const { deps, fetches } = makeDeps({ root, env: userEnv });
+
+    const report = await provision({ force: true }, deps);
+
+    expect(report.results.map((result) => `${result.tool}:${result.status}`).sort()).toEqual([
+      "julia:installed",
+      "sbcl:installed",
+    ]);
+    expect(deps.env.POLYREPL_JULIA, "the user's Julia override was overwritten").toBe("/my/julia");
+    expect(deps.env.POLYREPL_SBCL).toBe(join(root, "sbcl-2.4.0", "bin", "sbcl"));
+    // Both tools were still provisioned and recorded: only the env export was skipped.
+    expect(fetches).toHaveLength(2);
+    const state = readProvisionState(root, deps);
+    expect(state.tools.julia?.strategy).toBe("tarball");
+    expect(state.tools.sbcl?.version).toBe("2.4.0");
   });
 });
 

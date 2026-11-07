@@ -1,10 +1,12 @@
-// `luarepl` tool definition — single Facade/Gateway action surface for the agent.
+// Lua backend tool module — rendered through the consolidated `polyrepl` tool (RF-99);
+// this module is no longer registered with pi on its own.
 //
 // `renderResult` returns a `Markdown` component (from `@earendil-works/pi-tui`)
 // whose theme is wired to `markdownTheme()` (from `@earendil-works/pi-coding-agent`).
 // The theme's `highlightCode` delegates to `cli-highlight`, so the `[INPUT]`
 // fence in our envelope (language: "lua") is rendered as Lua syntax-highlighted
 // code in the TUI. The rest of the envelope sections render as monospace text.
+import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   type Theme,
   type AgentToolResult,
@@ -19,7 +21,7 @@ import { Type } from "typebox";
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
 import { markdownTheme } from "./pi-host.js";
 import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
-// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
@@ -59,10 +61,9 @@ import { getPolyreplVersion } from "../version.js";
 // Kept as LUAREPL_VERSION for backward compatibility with the existing
 // public API (re-exports, snapshots, etc.).
 export const LUAREPL_VERSION: string = getPolyreplVersion();
-// RF-typesafeai-extension-root (parity with pyrepl.ts): resolved once at module load
-// so triggerSurfaceMark() in the v3 learner pipeline receives the same path the
-// extension would resolve on its own. resolveExtensionRoot fails loudly when it
-// cannot find the package root.
+// Resolved once so triggerSurfaceMark() in the v3 learner pipeline receives the same
+// path the extension would resolve on its own. resolveExtensionRoot fails loudly when
+// it cannot find the package root.
 const extensionRootPath = resolveExtensionRoot();
 /** D38/D39: managed rollover pool — one ready/pre-warm slot per root.
  *  Fresh session per turn (RF-03): the used interpreter is never reused;
@@ -147,13 +148,10 @@ export const luareplTool = {
     // session root so the guard reads the SAME state the command wrote.
     runBuiltinGuard(projectRoot);
     const timeoutMs = params.timeout_ms ?? 120_000;
-    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
 
-    // RF-typesafeai-credential-ts: best-effort load of the TYPESAFE_API_KEY from the
-    // credential file so TS-side Jev entry points can see it. Safe to call repeatedly;
-    // subsequent calls are idempotent ("env_already_set").
 
     const t0 = Date.now();
     // F-REPLCORE-02a (jev D5): the interpreter bootstrap lives INSIDE the try that
@@ -306,6 +304,7 @@ export const luareplTool = {
     const learningSections = pipeline.learningSections;
     const learnerOpts = pipeline.learnerPython;
     const envelope = buildEnvelope({
+      strictFollowReflection: recallStrictFollow(projectRoot).reflection,
       mcp: mcpSectionForTurn(projectRoot),
       // RF-CONF-03: this tool is the Lua surface; pyrepl owns the Python ENV shape.
       env: { lua: session.runtimeVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },

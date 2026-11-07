@@ -8,7 +8,7 @@
 //   paths only — a failed lua/python turn threw BEFORE `truncateHead`, and every
 //   infra-failure envelope was returned raw.
 //   F-REPLCORE-07 [S3]: `e.message` interpolations at the envelope build sites
-//   were unbounded, bypassing the <=500-char rule the onlyTool classifier already
+//   were unbounded, bypassing the <=500-char rule the tool-call classifier already
 //   enforces (RF-ANY-11).
 //
 // Both caps live here (one Chain of Responsibility step: capture -> clamp ->

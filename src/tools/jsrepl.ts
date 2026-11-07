@@ -5,6 +5,7 @@
 // collapses to the ## [JSREPL] preview. The delegate drives the REAL session
 // API (ReplSession + JsBackend) — regression guard for the field report
 //   "polyrepl / JSREPL: turn failed: session.runTurn is not a function".
+import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   type Theme,
   type AgentToolResult,
@@ -19,7 +20,7 @@ import { Type } from "typebox";
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
 import { markdownTheme } from "./pi-host.js";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
-// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { capModelText, describeError } from "./model-text-cap.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
@@ -34,6 +35,7 @@ import {
   buildTelemetryRecord,
   resolveSessionId,
   triggerConsolidationIfLearning,
+  stopConsolidationsForTests,
 } from "../repl/learning-telemetry.js";
 import {
   buildJsContextReadSnippet,
@@ -43,7 +45,7 @@ import {
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
-import { runLearnerPipeline } from "../repl/learner-pipeline.js";
+import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { ReplSession } from "../repl/session.js";
@@ -66,11 +68,15 @@ const learningTurnCounters = new Map<string, number>();
 
 /** RF-784: test isolation — kill all sessions. */
 export function killAllJsReplForTests(): void {
+  stopConsolidationsForTests();
   for (const sess of sessionByRoot.values()) {
     try { sess.kill?.(); } catch { /* ignore */ }
   }
   sessionByRoot.clear();
   lastStateKeys.clear();
+  // The fire-and-track recommend worker writes into the project root; stop it
+  // so a test teardown never races the background writer (ENOTEMPTY).
+  resetLearnerPipelineForTests();
 }
 
 /** RF-784/RF-797: pooled session, started once per project root (node bridge). */
@@ -155,11 +161,9 @@ export const jsreplTool = {
     const turnEntryMs = Date.now();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
-    // RF-typesafeai-credential-ts (JS surface): best-effort load of the
-    // TYPESAFE_API_KEY from the credential store so the JEV providers see it
     // even when JS is the first backend used in the process. Idempotent.
     const timeoutMs = Math.min(Math.max(paramsObj.timeout_ms ?? 120_000, 100), 1_800_000);
-    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     // NOTE: the tool parameter here is `paramsObj` — the module-level `params` is the
     // typebox SCHEMA, not the call arguments.
     const payload = readTurnPayload(paramsObj);
@@ -269,6 +273,7 @@ export const jsreplTool = {
       const reflection = pipeline.reflection;
 
       const envelope = buildEnvelope({
+        strictFollowReflection: recallStrictFollow(projectRoot).reflection,
         mcp: mcpSectionForTurn(projectRoot),
         env,
         stateKeys,

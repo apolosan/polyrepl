@@ -17,12 +17,13 @@
 // degradation, no substitute content) — design-patterns MCP 2026-08-28
 // (fallback-pattern / fault-tolerance).
 import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
+import { buildReflectionFallback } from "./narrative-fallback.js";
 import { CATALOGS, type LocaleId } from "../i18n/index.js";
 import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
 // B.3 + B.5 (Plan §6 Passo 2.1/2.2): optional Jev gate + escalate. The kernel is supplied
 // only when the production caller wires the PYREPL bridge (otherwise the flag stays
 // off and the existing behavior is preserved verbatim).
-// RF-typesafeai-toggle-reflect: when /polyrepl typesafeai on, the [REFLECTION]
+// RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal): when /polyrepl typesafeai on, the [REFLECTION]
 // section emits ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev.
 
 export interface ReflectionInput {
@@ -48,7 +49,7 @@ export interface ReflectionInput {
   truncated?: boolean;
   /** Whether the snapshot dump succeeded. */
   dumpOk: boolean;
-  /** RF-1115: what was executed — a script (default) or a tool call (onlyTool mode). */
+  /** RF-1115: what was executed — a script (default) or a tool call (tool-call payload). */
   actionKind?: "script" | "tool";
 }
 export interface ReflectionResult {
@@ -62,9 +63,19 @@ export interface ReflectionResult {
 }
 /** Injected sub-LLM call (Strategy seam; the per-turn rlm.llmQuery in production). */
 export type ReflectionLlmQuery = (prompt: string) => Promise<string>;
-/** Prompt evidence caps — bound the subcall size (print-gating discipline). */
-const PROMPT_SCRIPT_CAP = 4000;
-const PROMPT_OUTPUT_CAP = 4000;
+/**
+ * RNF-SF-02 evidence caps, in UTF-8 BYTES: 2 000 for the script and 2 000 for the
+ * output. Byte (not character) accounting is mandatory — a multi-byte script must
+ * never exceed the documented 4 000-byte evidence budget of the prompt.
+ */
+const PROMPT_SCRIPT_CAP = 2000;
+const PROMPT_OUTPUT_CAP = 2000;
+/**
+ * RNF-SF-02: the evidence the prompt carries (script + output), in bytes. The
+ * prompt is the sub-LLM input: every extra byte is paid in latency, so the
+ * evidence is bounded and the reflection answers from the bounded slice.
+ */
+export const REFLECTION_PROMPT_EVIDENCE_CAP = PROMPT_SCRIPT_CAP + PROMPT_OUTPUT_CAP;
 /** Safety cap on the generated body so a runaway response cannot bloat the envelope. */
 const ANALYSIS_CAP = 4000;
 const NOTICE_NO_LLM = "(analysis unavailable — sub-LLM not active this turn)";
@@ -103,10 +114,39 @@ function buildMarkerDirective(uiLocale?: LocaleId): string[] {
     "- Canonical English axis names ([what], [who], ...) remain accepted in the parser as fallback.",
   ];
 }
-function cap(text: string, max: number): string {
-  return text.length <= max
-    ? text
-    : text.slice(0, max) + `\n… [+${text.length - max} chars cut from prompt evidence]`;
+/**
+ * RNF-SF-02: the longest prefix of `text` whose UTF-8 encoding fits `maxBytes`.
+ * Iterating the string yields CODE POINTS, so a surrogate pair is never split.
+ */
+function utf8Prefix(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  let used = 0;
+  let out = "";
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, "utf8");
+    if (used + size > maxBytes) break;
+    out += ch;
+    used += size;
+  }
+  return out;
+}
+
+function cutMarker(cutBytes: number): string {
+  return `\n… [+${cutBytes} bytes cut from prompt evidence]`;
+}
+
+/**
+ * RNF-SF-02: bound `text` to `maxBytes` UTF-8 BYTES — the truncation marker is part
+ * of the cap, never appended on top of it.
+ */
+function cap(text: string, maxBytes: number): string {
+  const total = Buffer.byteLength(text, "utf8");
+  if (total <= maxBytes) return text;
+  // Reserve the widest marker (its byte count shrinks as the cut count shrinks), then
+  // fill the remaining budget with whole code points so no character is corrupted.
+  const keep = Math.max(0, maxBytes - Buffer.byteLength(cutMarker(total), "utf8"));
+  const prefix = utf8Prefix(text, keep);
+  return prefix + cutMarker(total - Buffer.byteLength(prefix, "utf8"));
 }
 /** RF-JR-93 / RF-LP-93: backend languages that can drive a reflected turn. */
 export type ReflectionLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
@@ -132,6 +172,17 @@ export function reflectionScriptLabel(
 ): string {
   const base = language === "js" ? "js" : language;
   return actionKind === "tool" ? `${base} tool call` : `${base} script`;
+}
+
+/** Pure: the AGENT_STATE key diff rendered for the prompt and the fallback body. */
+function stateDiffOf(prevKeys: readonly string[] | undefined, keys: readonly string[]): string {
+  const prev = new Set(prevKeys ?? []);
+  const curr = new Set(keys);
+  const added = [...curr].filter((k) => !prev.has(k));
+  const removed = [...prev].filter((k) => !curr.has(k));
+  return added.length === 0 && removed.length === 0
+    ? "none"
+    : `added=[${added.join(", ")}] removed=[${removed.join(", ")}]`;
 }
 
 /** Build the single reflection prompt from the turn evidence. RF-94: language-aware. */
@@ -195,16 +246,18 @@ function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguag
     '- RF-206 (declarative exception): [reinforcement] is the ONLY declarative sub-section — all other axes are interrogative. [reinforcement] carries a brief grounded statement PLUS "[score: ±N]" (integer -10..+10). Declarative phrasing is allowed ONLY on the [reinforcement] line.',
     "- [reinforcement] is MANDATORY: it MUST be the LAST finding and MUST carry [score: ±N] (integer -10..+10). Never omit it.",
     "- [prohibition] focus: question whether any action in the SCRIPT violates a principle of an invoked skill or of the global AGENTS.md directive; when no skill or directive principle applies, examine context violations (state, memory, files) or deviations from the user's most recent request instead.",
-    "- At most 12 findings. American English only. No preamble, no closing remarks.",
+    // RF-NARR-LAT-05: 8 findings fit REFLECTION_MAX_TOKENS (measured 180 tok/s);
+    // 12 findings produced 2400-3600 tokens and pushed the call past its phase cap.
+    "- At most 8 findings. American English only. No preamble, no closing remarks.",
     ...buildMarkerDirective(uiLocale),
   ].join("\n");
 }
 /**
- * RF-typesafeai-toggle-reflect: expected value in [-10, +10], or null when Jev unavailable.
+ * RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal): expected value in [-10, +10], or null when Jev unavailable.
  */
 
 /**
- * RF-typesafeai-toggle-reflect: provider injected into generateReflection for the Jev-only path.
+ * RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal): provider injected into generateReflection for the Jev-only path.
  */
 
 export async function generateReflection(
@@ -217,7 +270,8 @@ export async function generateReflection(
 ): Promise<ReflectionResult> {
   const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
-  // RF-typesafeai-toggle-reflect (round 4 amendment): when /polyrepl typesafeai on,
+  const stateDiff = stateDiffOf(inp.prevStateKeys, inp.stateKeys);
+  // RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal) (round 4 amendment): when /polyrepl typesafeai on,
   // the [REFLECTION] block does NOT collapse to a single Jev line. Instead:
   //   - if jevDeps is provided -> hybrid path: sub-LLM emits the prose axes
   //     (what/who/when/where/why/how/how_much/simplify/prohibition) and the
@@ -232,8 +286,21 @@ export async function generateReflection(
   // a hard failure keeps the gate open (never skip reflection on a failed turn),
   // a clean short turn closes the gate (skip the LLM), and a gray-zone turn calls Jev.
 
+  // RF-NARR-RES-02/03: the section is NEVER empty. When the sub-LLM is absent or fails,
+  // the notice keeps its documented text and the evidence body is appended verbatim.
+  const fallbackBody = (reason: string): string =>
+    `${reason}\n${buildReflectionFallback({
+      reason,
+      status: inp.ok ? "ok" : "error",
+      durationMs: inp.durationMs,
+      bytes: inp.scriptBytes,
+      outputBytes: inp.outputBytes,
+      stateDiff,
+      actionLine: actionSummary,
+      language,
+    })}`;
   if (!llmQuery) {
-    return { ok: inp.ok, actionSummary, analysis: NOTICE_NO_LLM, llmUsed: false };
+    return { ok: inp.ok, actionSummary, analysis: fallbackBody(NOTICE_NO_LLM), llmUsed: false };
   }
   try {
     const raw = (await llmQuery(buildReflectionPrompt(inp, language, uiLocale))).trim();
@@ -251,7 +318,7 @@ export async function generateReflection(
     return {
       ok: inp.ok,
       actionSummary,
-      analysis: `(analysis unavailable — sub-LLM generation failed: ${reason})`,
+      analysis: fallbackBody(`(analysis unavailable — sub-LLM generation failed: ${reason})`),
       llmUsed: false,
     };
   }

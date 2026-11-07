@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CORE_OP } from "../../src/wasm/abi.js";
 import { loadCore, resetCoreForTests } from "../../src/wasm/core.js";
+import { buildReflectionFallback } from "../../src/repl/narrative-fallback.js";
 
 interface GoldenCase {
   id: string;
@@ -51,6 +52,8 @@ function normalize(caseOp: string, expected: unknown): unknown {
       return { text: typeof exp === "string" ? exp : "" };
     case "TRUNCATE_HEAD":
       return expected;
+    case "NARRATIVE_FALLBACK":
+      return { text: typeof exp === "string" ? exp : "" };
     default:
       throw new Error(`unknown op in corpus: ${caseOp}`);
   }
@@ -62,6 +65,7 @@ const OP_IDS: Record<string, number> = {
   CHUNK_BY_TOKENS: CORE_OP.CHUNK_BY_TOKENS,
   BUILD_ENVELOPE: CORE_OP.BUILD_ENVELOPE,
   TRUNCATE_HEAD: CORE_OP.TRUNCATE_HEAD,
+  NARRATIVE_FALLBACK: CORE_OP.NARRATIVE_FALLBACK,
 };
 
 describe("WASM core conformance against the golden corpus (RF-WASM-01)", () => {
@@ -78,9 +82,55 @@ describe("WASM core conformance against the golden corpus (RF-WASM-01)", () => {
       "CHUNK_BY_TOKENS",
       "BUILD_ENVELOPE",
       "TRUNCATE_HEAD",
+      "NARRATIVE_FALLBACK",
     ]) {
       expect(ops.has(required)).toBe(true);
     }
+  });
+
+  it("RF-NARR-RES-06: the corpus pins BOTH fallback texts as the shared TypeScript↔Rust contract", () => {
+    // Finding 5: the golden vector IS the shared contract between the two
+    // hand-written copies of the fallback strings — no third copy may exist.
+    const narrative = CORPUS.cases.filter((c) => c.op === "NARRATIVE_FALLBACK");
+    const kinds = new Set(narrative.map((c) => (c.input as { kind?: string }).kind));
+    expect(kinds).toEqual(new Set(["reflection", "situation"]));
+  });
+
+  it("RF-NARR-RES-06: the corpus carries a FRACTIONAL golden vector — integers alone cannot pin truncation", () => {
+    const fractional = CORPUS.cases.find(
+      (c) => c.op === "NARRATIVE_FALLBACK" && /\d+\.\d+/.test(JSON.stringify(c.input)),
+    );
+    expect(fractional, "a narrative case with fractional numeric values").toBeDefined();
+    const expected = String(fractional!.expected);
+    // The specification TRUNCATES (Math.trunc) — never echoes the fraction, never falls to 0.
+    expect(expected).toContain("- duration_ms: 1234");
+    expect(expected).not.toContain("1234.9");
+    expect(expected).not.toContain("duration_ms: 0");
+  });
+
+  it("RF-NARR-RES-06: the shipped binary truncates fractional values like the TypeScript spec", async () => {
+    const fields = {
+      reason: "PROVIDER_ERROR: 429",
+      status: "error" as const,
+      durationMs: 1234.9,
+      bytes: 42.5,
+      outputBytes: 7.9,
+      stateDiff: "added=[alpha] removed=[]",
+      actionLine: "action: js script → error · 7B (1234ms)",
+      language: "js",
+    };
+    // Compute the TypeScript expectation FIRST, while the core is still cold
+    // (beforeEach reset it) — after loadCore() the spec fn itself would route
+    // through the core and the comparison would become tautological.
+    const expected = buildReflectionFallback(fields);
+    const core = await loadCore();
+    expect(core).not.toBeNull();
+    const viaBinary = core!.callJson<{ text: string }>(CORE_OP.NARRATIVE_FALLBACK, {
+      kind: "reflection",
+      ...fields,
+    });
+    expect(viaBinary.text).toBe(expected);
+    expect(viaBinary.text).toContain("- duration_ms: 1234");
   });
 
   it("RF-WASM-01: the shipped binary reproduces EVERY golden case", async () => {

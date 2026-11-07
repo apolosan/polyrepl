@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { withLocaleDirective } from "../i18n/prompts.js";
 import { type LocaleId } from "../i18n/index.js";
+import { buildSituationFallback } from "./narrative-fallback.js";
 
 export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
 /**
@@ -163,25 +164,34 @@ export async function generateSituation(
   llmQuery: ((prompt: string) => Promise<string>) | undefined,
   locale: LocaleId = "en-us",
 ): Promise<SituationResult> {
+  // RF-NARR-RES-04: a missing/failing sub-LLM NEVER leaves the section empty — the
+  // notice carries the environment facts the turn already collected.
+  const fallback = (reason: string): SituationResult => ({
+    state: null,
+    llmUsed: llmQuery !== undefined,
+    notice: buildSituationFallback({
+      reason,
+      envBody: evidence.envBody,
+      contextGeneral: evidence.contextGeneral,
+      language: evidence.language,
+      turn: evidence.turn,
+    }),
+  });
   if (!llmQuery) {
-    return { state: null, llmUsed: false, notice: "situation unavailable - no sub-LLM" };
+    return fallback("situation unavailable - no sub-LLM");
   }
   try {
     const prompt = buildSituationPrompt(evidence, locale);
     const raw = await llmQuery(prompt);
     const text = normalizeSituation(raw);
     if (text === "") {
-      return { state: null, llmUsed: true, notice: "situation unavailable - empty answer" };
+      return fallback("situation unavailable - empty answer");
     }
     return {
       state: { text, ts: new Date().toISOString(), section: "SITUATION", locale },
       llmUsed: true,
     };
   } catch (err) {
-    return {
-      state: null,
-      llmUsed: true,
-      notice: `situation unavailable - ${err instanceof Error ? err.message : String(err)}`,
-    };
+    return fallback(`situation unavailable - ${err instanceof Error ? err.message : String(err)}`);
   }
 }

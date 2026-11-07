@@ -74,6 +74,7 @@ fn normalize(case_op: &str, expected: &Value) -> Value {
         "CHUNK_BY_TOKENS" => serde_json::json!({ "chunks": expected.clone() }),
         "BUILD_ENVELOPE" => serde_json::json!({ "text": expected.as_str().unwrap_or("") }),
         "TRUNCATE_HEAD" => expected.clone(),
+        "NARRATIVE_FALLBACK" => serde_json::json!({ "text": expected.as_str().unwrap_or("") }),
         other => panic!("unknown op in corpus: {other}"),
     }
 }
@@ -85,6 +86,7 @@ fn op_id(name: &str) -> u32 {
         "CHUNK_BY_TOKENS" => op::CHUNK_BY_TOKENS,
         "TRUNCATE_HEAD" => op::TRUNCATE_HEAD,
         "BUILD_ENVELOPE" => op::BUILD_ENVELOPE,
+        "NARRATIVE_FALLBACK" => op::NARRATIVE_FALLBACK,
         other => panic!("unknown op in corpus: {other}"),
     }
 }
@@ -133,7 +135,13 @@ fn the_corpus_covers_every_ported_op() {
         .collect();
     seen.sort();
     seen.dedup();
-    for required in ["PARSE_SENTINEL", "STRIP_NOISE", "CHUNK_BY_TOKENS", "BUILD_ENVELOPE"] {
+    for required in [
+        "PARSE_SENTINEL",
+        "STRIP_NOISE",
+        "CHUNK_BY_TOKENS",
+        "BUILD_ENVELOPE",
+        "NARRATIVE_FALLBACK",
+    ] {
         assert!(seen.contains(&required), "the corpus must cover {required}");
     }
 }

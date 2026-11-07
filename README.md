@@ -196,14 +196,14 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 ### WASM core (ADR-0025)
 
 The extension's PURE domain logic — the REPL framing protocol, the envelope builder,
-the chunking strategies, the output truncation and the message catalogs — is compiled
+the chunking strategies, the output truncation, the narrative fallback and the message catalogs — is compiled
 from Rust to a `wasm32-unknown-unknown` module and shipped as `dist/polyrepl_core.wasm`.
 
 | Property | Value |
 |---|---|
 | Host imports | **zero** (no WASI, no `wasmtime`, no runtime dependency) |
 | Instantiation | 0.12 ms (plain `WebAssembly.instantiate`) |
-| Conformance | 56 golden cases replayed by `cargo test` AND by the shipped binary |
+| Conformance | 62 golden cases replayed by `cargo test` AND by the shipped binary |
 | Fallback | the TypeScript implementation (the executable specification) |
 
 The core is OPTIONAL: a missing or corrupt binary degrades to the TypeScript path

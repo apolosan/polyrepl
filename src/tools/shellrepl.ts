@@ -12,11 +12,12 @@
 // back under the sibling `.lock`, so a key written here is readable/modifiable
 // from Lua/Python/JS/Julia/SBCL and vice versa.
 //
-// Parity: the tool runs the same learner/JEV pipeline as Lua/Python/JS/Julia/
+// Parity: the tool runs the same learner pipeline as Lua/Python/JS/Julia/
 // SBCL (`runLearnerPipeline` + `recordLearnerTurn`), so `/polyrepl learning on`
-// and `/polyrepl typesafeai on` produce [CONTEXT]/[SITUATION]/
+// and the learner pipeline produces [CONTEXT]/[SITUATION]/
 // [RECOMMENDED_ACTIONS]/[LEARNING]/[REFLECTION]/telemetry/pair/consolidation
 // for shell turns too.
+import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import { Type } from "typebox";
 // RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
 // output cap and the markdown theme — the truncation lives in the WASM
@@ -32,11 +33,9 @@ import type {
   Theme,
   ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
-import {
-} from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
-// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { currentMcpTurn } from "../mcp/turn-budget.js";
@@ -54,11 +53,12 @@ import {
   buildShellContextWriteSnippet,
   parseJsContextReadOutput,
 } from "../repl/context.js";
-import { runLearnerPipeline, recordLearnerTurn } from "../repl/learner-pipeline.js";
+import { runLearnerPipeline, recordLearnerTurn, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 // ShellSession lives in the Node bridge (ESM) so unit tests and the tool share
 // one implementation. Types come from src/shell/bridge.d.mts.
 import { ShellSession, classifyShellFailure } from "../shell/bridge.mjs";
+import { stopConsolidationsForTests } from "../repl/learning-telemetry.js";
 
 /** Per-projectRoot live session (state persists across turns within a session). */
 const sessions = new Map<string, ShellSession>();
@@ -67,9 +67,13 @@ const lastStateKeys = new Map<string, string[]>();
 
 /** Tests: kill any live bash subprocess and clear the singleton map. */
 export function resetShellSessionsForTests(): void {
+  stopConsolidationsForTests();
   for (const s of sessions.values()) s.kill("SIGKILL");
   sessions.clear();
   lastStateKeys.clear();
+  // The fire-and-track recommend worker writes into the project root; stop it
+  // so a test teardown never races the background writer (ENOTEMPTY).
+  resetLearnerPipelineForTests();
 }
 
 /** Directory holding the bundled shell helpers (`*.sh`). */
@@ -210,12 +214,12 @@ export const shellreplTool = {
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 10_000, 100), 1_800_000);
-    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
 
-    // RF-typesafeai-credential-ts parity: publish TYPESAFE_API_KEY before the
-    // learner/JEV pipeline runs. Idempotent; never breaks the turn.
+    // The learner turn is recorded after this turn's telemetry is written: the record
+    // call is idempotent and never breaks the turn.
     const t0 = Date.now();
     let result: Awaited<ReturnType<ShellSession["execute"]>>;
     let discovery = { bin: "bash", version: "0" };
@@ -252,6 +256,7 @@ export const shellreplTool = {
         });
       } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
+        strictFollowReflection: recallStrictFollow(projectRoot).reflection,
         mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
         stateKeys: [],
@@ -300,9 +305,8 @@ export const shellreplTool = {
     const rawOutput = result.ok
       ? (result.output ?? "")
       : payload.kind === "tool"
-        ? // RF-ONLYTOOL-ANY-18 (RC-5c): a failed TOOL turn renders its text
-          // exactly ONCE — no duplicate join, no "shell turn failed" noise,
-          // no [DUMP][ERROR] echo (docs/ONLY_TOOL_MODE_BUILTIN.md §6 P3).
+        ? // A failed TOOL turn renders its text exactly ONCE — no duplicate join,
+          // no "shell turn failed" noise, no [DUMP][ERROR] echo.
           payload.tool.outputText
         : [
             result.output ?? "",
@@ -340,7 +344,7 @@ export const shellreplTool = {
       } catch { /* journal must never break a turn */ }
     }
 
-    // RF-SH-026 parity: the shared learner/JEV pipeline sees the same evidence
+    // RF-SH-026 parity: the shared learner pipeline sees the same evidence
     // as every other backend. [CONTEXT] read/write ride on AGENT_STATE.context
     // (JSON string in the shell session); degradation is always graceful.
     const pipeline = await runLearnerPipeline({
@@ -377,6 +381,7 @@ export const shellreplTool = {
     lastStateKeys.set(projectRoot, stateKeys);
 
     const envelope = buildEnvelope({
+      strictFollowReflection: recallStrictFollow(projectRoot).reflection,
       mcp: mcpSectionForTurn(projectRoot),
       env: {
         lang: "shell",

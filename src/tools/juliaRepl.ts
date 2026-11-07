@@ -10,10 +10,10 @@
 // which silently mislabelled Julia turns as Lua.
 //
 // RF-JR-93: full parity with the jsrepl learner surface — [CONTEXT],
-// [SITUATION], [RECOMMENDED_ACTIONS], [LEARNING], [REFLECTION] (with the JEV
-// [reinforcement] when typesafeai is on), telemetry and the
-// (environment, action, score) pair. Before this fix `/polyrepl learning on`
-// and `/polyrepl typesafeai on` had NO effect on Julia turns.
+// [SITUATION], [RECOMMENDED_ACTIONS], [LEARNING], [REFLECTION] (with
+// [reinforcement]), telemetry and the (environment, action, score) pair.
+// Before this fix `/polyrepl learning on` had no effect on this backend.
+import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import { Type } from "typebox";
 // RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
 // output cap and the markdown theme — the truncation lives in the WASM
@@ -33,7 +33,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
-// RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
+// RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
@@ -151,7 +151,7 @@ export const juliaReplTool = {
     // RF-CONF-12: publish the MCP socket contract before the session spawns (env inheritance).
     ensureMcpBroker(projectRoot);
     const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 60000, 100), 1_800_000);
-    // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
+    // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
 
@@ -183,6 +183,7 @@ export const juliaReplTool = {
         });
       } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
+        strictFollowReflection: recallStrictFollow(projectRoot).reflection,
         mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "julia", node: process.version.replace(/^v/, ""), rep: "julia", polyrepl: getPolyreplVersion() },
         stateKeys: [],
@@ -216,7 +217,7 @@ export const juliaReplTool = {
           : { ok: false as const, reason: "snapshot not present" })
       : { ok: false as const, reason: r.error || "turn failed before snapshot" };
 
-    // RF-JR-93: learner + JEV pipeline (context, situation, recommendations,
+    // RF-JR-93: learner pipeline (context, situation, recommendations,
     // learning, reflection). Degrades gracefully without a sub-LLM/JEV.
     const pipeline = await runLearnerPipeline({
       projectRoot,
@@ -244,6 +245,7 @@ export const juliaReplTool = {
     lastStateKeys.set(projectRoot, stateKeys);
 
     const envelope = buildEnvelope({
+      strictFollowReflection: recallStrictFollow(projectRoot).reflection,
       mcp: mcpSectionForTurn(projectRoot),
       env: { lang: "julia", node: process.version.replace(/^v/, ""), rep: "julia", polyrepl: getPolyreplVersion() },
       stateKeys,

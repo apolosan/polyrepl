@@ -241,6 +241,25 @@ export interface ConsolidationTriggerOptions {
  * process competing with the turn for CPU/IO. Automatic and non-blocking as before: the run itself
  * still happens out of band; only its frequency is now bounded.
  */
+/**
+ * The DETACHED consolidation child per project root. A test reset must be able
+ * to stop it: the consolidation writes into the project root .agent/learning
+ * directory and raced the tmpdir teardown (ENOTEMPTY).
+ */
+const consolidationChildren = new Set<{ kill?: (signal?: NodeJS.Signals) => boolean }>();
+
+/** Test isolation: kill every detached consolidation child. */
+export function stopConsolidationsForTests(): void {
+  for (const child of consolidationChildren.values()) {
+    try {
+      child.kill?.("SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+  consolidationChildren.clear();
+}
+
 export function triggerConsolidation(options: ConsolidationTriggerOptions): boolean {
   const cwd = runtimeDir(options.extensionRoot);
   if (!cwd) return false;
@@ -271,6 +290,12 @@ export function triggerConsolidation(options: ConsolidationTriggerOptions): bool
       env: { ...process.env, PYREPL_PROJECT_ROOT: options.projectRoot },
     });
     child.unref();
+    // A SET, not a map keyed by root: the cooldown can allow more than one
+    // consolidation per root, and every one of them writes into that root.
+    consolidationChildren.add(child);
+    child.once("exit", () => {
+      consolidationChildren.delete(child);
+    });
     return true;
   } catch {
     return false;

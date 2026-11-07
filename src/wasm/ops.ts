@@ -9,6 +9,17 @@
 import { CORE_OP, type DecodedChunk, type DecodedSentinel } from "./abi.js";
 import { loadCore } from "./core.js";
 
+/**
+ * RF-NARR-RES-06: the deterministic narrative fallback from the WASM core.
+ * Returns null when the core is unavailable so the caller uses the TypeScript spec.
+ */
+export async function narrativeFallbackViaCore(input: unknown): Promise<string | null> {
+  const core = await loadCore();
+  if (!core) return null;
+  const result = core.callJson<{ text?: string }>(CORE_OP.NARRATIVE_FALLBACK, input);
+  return result?.text ?? null;
+}
+
 /** Parse one REPL sentinel frame. Returns `null` when the core is unavailable. */
 export async function parseSentinelViaCore(
   line: string,

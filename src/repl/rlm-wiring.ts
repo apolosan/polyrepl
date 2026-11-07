@@ -100,7 +100,7 @@ export function buildSessionRlm(
 
 /** RF-NMCP-025: default per-narrative-call provider deadline (ms). */
 export const NARRATIVE_TIMEOUT_DEFAULT_MS = 20_000;
-/** RF-NMCP-025: clamp bounds — 250 ms floor, 12 s ceiling (D27). */
+/** RF-NMCP-025: clamp bounds — 100 ms floor, 600 s ceiling (D27/RF-NARR-REG). */
 export const NARRATIVE_TIMEOUT_MIN_MS = 100;
 export const NARRATIVE_TIMEOUT_MAX_MS = 600_000;
 
@@ -128,12 +128,16 @@ export function narrativeTimeoutMs(
  * `useTools: false` + the RF-NMCP-025 deadline + the turn's abort signal.
  * Returns undefined when no sub-LLM is wired so every generator keeps its
  * notice-only degradation path (RF-69 / RNF-27).
+ *
+ * RF-NARR-LAT-03: [options.maxTokens] is the phase OUTPUT-token budget and is
+ * forwarded verbatim to the backend — the caller owns the value per phase.
  */
 export function narrativeQueryFor(
   rlm: Rlm | null | undefined,
   signal?: AbortSignal,
   deadline?: NarrativeDeadline,
-): ((prompt: string) => Promise<string>) | undefined {
+  options?: { maxTokens?: number },
+): ((prompt: string, opts?: { maxTokens?: number }) => Promise<string>) | undefined {
   if (!rlm) return undefined;
   // RF-NARR-REG (C3): the PER-CALL timeout is the call's own budget and is no
   // longer silently reduced to the shared window's remainder. The shared deadline
@@ -165,6 +169,13 @@ export function narrativeQueryFor(
     }
   }
 
-  return (prompt: string) =>
-    rlm.llmQuery(prompt, { signal: combinedSignal, useTools: false, timeoutMs });
+  return (prompt: string, callOptions?: { maxTokens?: number }) => {
+    const budget = callOptions?.maxTokens ?? options?.maxTokens;
+    return rlm.llmQuery(prompt, {
+      signal: combinedSignal,
+      useTools: false,
+      timeoutMs,
+      ...(budget !== undefined ? { maxTokens: budget } : {}),
+    });
+  };
 }

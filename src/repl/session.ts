@@ -57,6 +57,8 @@ export type TurnResult =
   };
 export class ReplSession {
   private child: ChildProcess | null = null;
+  /** Spawn failure (missing interpreter / uv not on PATH) — surfaced, never uncaught. */
+  private spawnError: string | null = null;
   private leftover = "";
   private firstReadDone = false;
   private killedByUser = false;
@@ -189,6 +191,13 @@ export class ReplSession {
         ? spawn(interp.bin, [path.join(jsDir, "bridge.mjs")], spawnOpts) // RF-795: JSREPL launches the bridge directly
         : spawn(interp.bin, this.backend.spawnArgs(interp), spawnOpts);
     this.child = child;
+    this.spawnError = null;
+    // A failed spawn (missing interpreter, uv not on PATH) emits "error". Without a
+    // handler it escapes as an uncaught exception and can take the host down; the turn
+    // must fail with a readable reason instead (RF-79 degrade path).
+    child.on("error", (err) => {
+      this.spawnError = err instanceof Error ? err.message : String(err);
+    });
     child.on("exit", () => {
       if (this.child === child && !this.killedByUser) this.child = null;
     });
@@ -202,7 +211,7 @@ export class ReplSession {
       this.backend.preamble({ projectRoot: this.projectRoot, pythonSrcDir: pyDir, helpersDir }),
       180_000, // M3b: cold uv env + ipykernel first import can take 30-60s
     );
-    if (!initRes.ok) throw new Error(`failed to initialise REPL: ${initRes.error}`);
+    if (!initRes.ok) throw new Error(`failed to initialise REPL: ${this.spawnError ?? initRes.error}`);
     if (isPy) {
       // Helpers library for python: framework pack imported from disk (M3c lands the packs).
       const globalsChunk = this.backend.buildGlobalsChunk({
