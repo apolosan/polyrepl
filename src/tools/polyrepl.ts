@@ -64,19 +64,8 @@ import { serializeSession } from "./_session_queue.js";
 import { getPolyreplVersion } from "../version.js";
 import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
-// RF-1100/RF-1103: onlyTool mode — the model's action may be a TOOL CALL instead of a
-// script. The flag is read fresh on every invocation (the state file is the single
-// source of truth, RF-631 discipline); the payload grammar and the seam live in
-// `src/repl/turn-payload.ts`.
-import { recallOnlyTool } from "../repl/only-tool-flag.js";
-import { buildDoctorReport, classifyOnlyToolDispatch } from "../repl/only-tool-dispatch.js";
-// RF-ONLYTOOL-ANY-22/23/27 (JEV ruling, pane wM:p1B: lazy activation at dispatch time;
-// list from loadout.registered only, bounded 20 names / 600 chars). Pure helpers —
-// no fs, no process, no cycle back into this tool module.
-import { getToolRegistryApi } from "../repl/builtin-guard.js";
-import { familyOf, planActivation } from "../repl/only-tool-activation.js";
-import { summarizeTools } from "../repl/only-tool-loadout.js";
-import { parseToolCall, renderToolCall, type ToolTurn } from "../repl/turn-payload.js";
+// RF-1100/RF-1103: the turn payload seam — a script (default) or an executed tool
+// call. The payload grammar and the seam live in `src/repl/turn-payload.ts`.
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
 import { t } from "../i18n/index.js";
 // RF-188: static ESM imports — `require()` is undefined in ESM strict mode
@@ -460,17 +449,6 @@ export function recallExtensionUserPref(projectRoot?: string): boolean | null {
 
 
 /** RF-99: the SINGLE tool registered with pi. One tool, two backends. */
-// RF-ONLYTOOL-ANY-27/28 (JEV ruling, pane wM:p1B): last bounded dispatchable-list
-// block stored by the prepareLoadout host hook. The description getter appends it
-// from this in-module cache — the getter never calls host APIs, so older pi hosts
-// that ignore prepareLoadout still get the static catalog text. Live-probe:
-// `onlyTool: "read" is not exposed by this host`.
-let lastOnlyToolListBlock = "";
-
-/** Test isolation helper — clears the stored loadout snapshot. */
-export function resetOnlyToolLoadoutSnapshotForTests(): void {
-  lastOnlyToolListBlock = "";
-}
 
 export const polyreplTool = {
   name: "polyrepl",
@@ -478,32 +456,13 @@ export const polyreplTool = {
   // RF-325: locale-reactive getter — pi re-reads the tool definition whenever it
   // builds the system prompt, so a locale switch takes effect on the next turn.
   get description(): string {
-    // RF-1112/RF-1113 + RF-ONLYTOOL-ANY-28: the description is the MODE-AWARE contract
-    // the model reads. The session root (not the process cwd) decides the mode — a
-    // session opened in another directory must read its own state. The list block
-    // comes from the prepareLoadout snapshot above, never from a host call here.
-    const onlyTool = recallOnlyTool();
-    const base = onlyTool ? t("tool.description.onlyTool") : t("tool.description");
-    return onlyTool && lastOnlyToolListBlock !== "" ? base + lastOnlyToolListBlock : base;
+    return t("tool.description");
   },
-  // RF-325 + RF-ONLYTOOL-ANY-28: mode-aware guidelines (JEV ruling, pane wM:p1B).
-  // onlyTool mode states the TOOL-CALL contract; script mode keeps the 8 keys above
-  // EXACTLY as shipped. EVERY entry names polyrepl (pinned by
-  // tests/integration/registration.test.ts). Keys tool.guideline.onlyTool.1..8 exist
-  // in both catalogs (RF-ONLYTOOL-ANY-29).
+  // RF-325: locale-reactive promptGuidelines — pi re-reads the tool definition
+  // whenever it builds the system prompt, so a locale switch takes effect on the
+  // next turn. EVERY entry names polyrepl (pinned by
+  // tests/integration/registration.test.ts).
   get promptGuidelines(): string[] {
-    if (recallOnlyTool()) {
-      return [
-        t("tool.guideline.onlyTool.1"),
-        t("tool.guideline.onlyTool.2"),
-        t("tool.guideline.onlyTool.3"),
-        t("tool.guideline.onlyTool.4"),
-        t("tool.guideline.onlyTool.5"),
-        t("tool.guideline.onlyTool.6"),
-        t("tool.guideline.onlyTool.7"),
-        t("tool.guideline.onlyTool.8"),
-      ];
-    }
     return [
       t("tool.guideline.1"),
       t("tool.guideline.2"),
@@ -514,50 +473,6 @@ export const polyreplTool = {
       t("tool.guideline.7"),
       t("tool.guideline.8"),
     ];
-  },
-  // RF-ONLYTOOL-ANY-27 (JEV ruling, pane wM:p1B: hide every declared tool except
-  // polyrepl; list from loadout.registered only, bounded 20 names / 600 chars).
-  // The host calls this when present and ignores it on older pi. ONLY in onlyTool
-  // mode (read from the session root like the description getter) — otherwise
-  // undefined, so script mode keeps the static contract untouched.
-  prepareLoadout(loadout: {
-    declared: ReadonlyArray<{ name: string }>;
-    callable: ReadonlyArray<{ name: string }>;
-    registered: ReadonlyArray<{
-      name: string;
-      parameters?: unknown;
-      sourceInfo?: { source?: string };
-    }>;
-    getExposure?: (name: string) => unknown;
-    getNamespace?: (name: string) => string | undefined;
-    getPromptGuidelines?: (name: string) => readonly string[];
-  }):
-    | { descriptions?: Record<string, string>; hiddenDeclarations?: readonly string[] }
-    | undefined {
-    if (!recallOnlyTool()) return undefined;
-    const hiddenDeclarations = loadout.declared.map((d) => d.name).filter((n) => n !== "polyrepl");
-    // Family classification comes from the injected registry's sourceInfo.source;
-    // loadout.registered's own sourceInfo (same host facts) and getNamespace cover
-    // hosts whose injected snapshot lags the declared set.
-    const injected = getToolRegistryApi()?.getAllTools();
-    const registered = loadout.registered;
-    const familyOfName = (name: string) => {
-      if (injected) {
-        const fromInjected = familyOf(injected, name);
-        if (fromInjected !== undefined) return fromInjected;
-      }
-      const entry = registered.find((e) => e.name === name);
-      const source = entry?.sourceInfo?.source ?? loadout.getNamespace?.(name);
-      if (source === "builtin") return "builtin" as const;
-      if (source === "extension" || source === "sdk") return "extension" as const;
-      return entry !== undefined ? ("generic" as const) : undefined;
-    };
-    // polyrepl can never dispatch to itself — listing it would invite self-recursion.
-    const dispatchable = registered.filter((entry) => entry.name !== "polyrepl");
-    const { lines } = summarizeTools({ registered: dispatchable, familyOf: familyOfName });
-    const base = t("tool.description.onlyTool");
-    lastOnlyToolListBlock = lines.length > 0 ? `\n\nDispatchable tools:\n${lines.join("\n")}` : "";
-    return { descriptions: { polyrepl: base + lastOnlyToolListBlock }, hiddenDeclarations };
   },
   parameters: Type.Object({
     code: Type.String({ description: "Script to execute on the active REPL backend." }),
@@ -642,165 +557,44 @@ export const polyreplTool = {
       // No code change to envelope semantics here.
     }
 
-    // RF-1103/RF-1104: onlyTool mode — the action is a TOOL CALL, not a script.
-    // The mode is read fresh; the REPL path below is untouched.
-    const onlyTool = recallOnlyTool(projectRoot);
     const delegateParams: {
       code: string;
       timeout_ms?: number;
-      __toolTurn?: ToolTurn;
     } = { code: params.code, timeout_ms: params.timeout_ms };
-
-    let toolTurn: ToolTurn | undefined;
-    let toolCallSpec: ReturnType<typeof parseToolCall> | undefined = undefined;
-    if (onlyTool && params.code.trim() === "@doctor") {
-      // RF-ANY-19: session health report — a SUCCESS tool turn that executes no
-      // target tool (reachability only; doctor never runs a third-party tool).
-      const allTools = typeof ctx?.getAllTools === "function" ? ctx.getAllTools() : undefined;
-      delegateParams.__toolTurn = {
-        tool: "@doctor",
-        argsJson: "{}",
-        inputText: "@doctor",
-        outputText: buildDoctorReport({
-          executeToolAvailable: typeof ctx?.executeTool === "function",
-          callable: (ctx?.tools ?? []).map((t) => t.name),
-          allTools,
-        }),
-        isError: false,
-        durationMs: 0,
-      };
-      delegateParams.code = "";
-    } else if (onlyTool) {
-      toolCallSpec = parseToolCall(params.code);
-      if (!toolCallSpec) {
-        // A script in TOOL-CALL MODE is reported as a FAILED TURN (an error envelope),
-        // not as a thrown error — the same surface a failed script has always had. The
-        // routing still happens; NOTHING is executed.
-        delegateParams.__toolTurn = {
-          tool: "(rejected)",
-          argsJson: "{}",
-          inputText: params.code,
-          outputText:
-            "TOOL-CALL MODE (the default): `code` must be a tool call — first line " +
-            '`@tool <name> {"arg":value}` (or a JSON object {"tool":"<name>","args":{...}}). ' +
-            "A script is not accepted in this mode; `/polyrepl onlyTool off` restores the REPL script mode.",
-          isError: true,
-          durationMs: 0,
-        };
-        delegateParams.code = "";
-      } else {
-        // RF-ONLYTOOL-ANY-06/07/09/11/12 + RF-ONLYTOOL-ANY-22/23 (JEV ruling, pane wM:p1B:
-        // lazy activation at dispatch time; the builtin/extension veto is
-        // declaration-only, never reachability): pre-flight classification instead of
-        // throws. The registry prefers the injected extension API (pi 1.5.0 exposes no
-        // ctx.getAllTools); the ctx fallback stays harmless. A registered-but-inactive
-        // target activates its family IN MEMORY ONLY before the nested call; unknown
-        // targets keep the bounded in-envelope error path. Live-probe: `onlyTool:
-        // "read" is not exposed by this host`. A failure becomes an in-envelope FAILED
-        // TURN (bounded, actionable) and `toolCallSpec` is cleared so neither the MCP
-        // budget opens nor the pipeline executes.
-        const executeToolAvailable = typeof ctx?.executeTool === "function";
-        const api = getToolRegistryApi();
-        const registry =
-          api?.getAllTools() ??
-          (typeof ctx?.getAllTools === "function" ? ctx.getAllTools() : undefined) ??
-          [];
-        const callableNames = (ctx?.tools ?? []).map((t) => t.name);
-        if (executeToolAvailable && api) {
-          const plan = planActivation({ target: toolCallSpec.tool, callable: callableNames, registry });
-          if (plan && plan.names.length > 0) {
-            api.setActiveTools([...new Set([...api.getActiveTools(), ...plan.names])]);
-            for (const name of plan.names) {
-              if (!callableNames.includes(name)) callableNames.push(name);
-            }
-          }
-        }
-        const failure = classifyOnlyToolDispatch({
-          tool: toolCallSpec.tool,
-          callable: callableNames,
-          allTools: registry,
-          executeToolAvailable,
-        });
-        if (failure !== undefined) {
-          delegateParams.__toolTurn = {
-            tool: toolCallSpec.tool,
-            argsJson: JSON.stringify(toolCallSpec.args ?? {}),
-            inputText: renderToolCall(toolCallSpec.tool, toolCallSpec.args ?? {}),
-            outputText: failure,
-            isError: true,
-            durationMs: 0,
-          };
-          delegateParams.code = "";
-          toolCallSpec = undefined;
-        }
-      }
-    }
 
     // Forward to the underlying tool; AbortSignal passes through.
     // RF-NMCP-020: one polyrepl invocation = one MCP tool execution. The
     // budget opens INSIDE the serialized section (never while queued) and is
     // closed in a finally block, so a failed/timed-out turn cannot leak it.
-    //
-    // RF-1103/RNF-1108: in onlyTool mode the nested call runs BEFORE the
-    // session queue is taken — inside the MCP turn budget (the broker consumes
-    // exactly one `tools/call` per invocation) but OUTSIDE `serializeSession`.
-    // Holding the queue while a nested call runs would deadlock a nested
-    // polyrepl call: the queue waits on the previous tail with NO wait timeout.
-    const toolBudget = onlyTool && toolCallSpec ? beginMcpTurn({ projectRoot }) : null;
-    try {
-      if (onlyTool && toolCallSpec) {
-        const spec = toolCallSpec;
-        const startedAt = Date.now();
-        const outcome = await ctx!.executeTool!(spec.tool, spec.args, { signal });
-        const blocks = outcome?.result?.content ?? [];
-        const outputText = blocks
-          .filter((c) => c.type === "text")
-          .map((c) => c.text ?? "")
-          .join("\n");
-        toolTurn = {
-          tool: spec.tool,
-          argsJson: JSON.stringify(spec.args),
-          inputText: renderToolCall(spec.tool, spec.args),
-          outputText,
-          isError: outcome?.isError === true,
-          durationMs: Date.now() - startedAt,
-        };
-        delegateParams.__toolTurn = toolTurn;
-        delegateParams.code = "";
-      }
-      const delegateResult = (await serializeSession(
-        projectRoot,
-        async () => {
-          const turn = beginMcpTurn({ projectRoot });
-          try {
-            return await (delegate.execute as any)(
-              _toolCallId,
-              delegateParams,
-              signal,
-              _onUpdate,
-              ctx as any,
-            );
-          } finally {
-            endMcpTurn(turn);
-          }
-        },
-        { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
-      )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
-      // Thread the chosen language into result.details so renderResult can
-      // render the correct collapsed preview header WITHOUT any detection:
-      // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
-      // that already decided the routing.
-      return {
-        content: delegateResult.content,
-        details: {
-          ...delegateResult.details,
-          polyreplLanguage: language,
-          ...(toolTurn ? { polyreplMode: "tool", toolName: toolTurn.tool } : {}),
-        },
-      };
-    } finally {
-      if (toolBudget) endMcpTurn(toolBudget);
-    }
+    const delegateResult = (await serializeSession(
+      projectRoot,
+      async () => {
+        const turn = beginMcpTurn({ projectRoot });
+        try {
+          return await (delegate.execute as any)(
+            _toolCallId,
+            delegateParams,
+            signal,
+            _onUpdate,
+            ctx as any,
+          );
+        } finally {
+          endMcpTurn(turn);
+        }
+      },
+      { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
+    )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+    // Thread the chosen language into result.details so renderResult can
+    // render the correct collapsed preview header WITHOUT any detection:
+    // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
+    // that already decided the routing.
+    return {
+      content: delegateResult.content,
+      details: {
+        ...delegateResult.details,
+        polyreplLanguage: language,
+      },
+    };
   },
 
   renderCall(_args: { code?: string; language?: PolyreplLanguage }, _theme: Theme): Component {

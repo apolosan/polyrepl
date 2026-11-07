@@ -27,7 +27,6 @@ import {
   narrativeEffectiveBudgetMs,
   narrativeTotalMs,
 } from "./narrative-deadline.js";
-import { loadIntoEnv as loadCredentialIntoEnv } from "./credential_env.js";
 import {
   generateContext,
   type AgentContextState,
@@ -42,9 +41,7 @@ import {
 import { recallLearningActive, recallLearningTopK } from "./learning-flag.js";
 import { takeProactiveProposal, withProactiveProposal } from "./learning-proactive.js";
 import { recallReflectionActive } from "./reflection-flag.js";
-import { generateReflection, formatReflection, type JevScoreDeps, type JevScoreResult } from "./reflection.js";
-import { createJevScoreProvider } from "./jev_score_provider.js";
-import { createJevPythonChannel, type JevPythonChannel } from "./jev_python_channel.js";
+import { generateReflection, formatReflection } from "./reflection.js";
 import { learnerChannelFor, type LearnerTurnChannel } from "./learner-channel.js";
 import { learnerCliOptionsFor } from "./learner-python.js";
 import {
@@ -111,10 +108,6 @@ export interface LearnerPipelineInput {
   clearTimeoutFn?: (handle: unknown) => void;
   /** Test seam: direct sub-LLM query. Production leaves it undefined (built from ctx). */
   llmQuery?: (prompt: string) => Promise<string>;
-  /** Test/override seam for Jev scoring. undefined: build the real provider; null: none. */
-  jevScoreProvider?: JevScoreDeps | null;
-  /** Test/override seam for the Jev gate kernel. undefined: real channel; null: skip the gate. */
-  jevKernel?: JevPythonChannel | null;
   /** RF-2015: backend-resolved learner interpreter (py passes its kernel python). */
   learnerPython?: LearnerPythonOptions;
   /** Test seam for the recommendations refresh channel (production resolves one). */
@@ -159,8 +152,6 @@ const learningTurnCounters = new Map<string, number>();
  * narrative cap (it runs as a tracked background job with its own budget).
  * Kept exported: existing tests import the value. */
 export const RECOMMEND_CAP_MS = 1_000;
-/** D30: the Jev score gets its own 1,000 ms cap (bounded by the deadline's remainder). */
-export const JEV_CAP_MS = 1_000;
 /**
  * D50: independent budget for the background recommend. It is deliberately NOT
  * the narrative budget: the crossing turn legitimately runs ~10 s of local
@@ -324,10 +315,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     : { ok: false, output: input.rawOutput, error: input.error ?? "unknown" };
   const turnOutput = buildToolText(turnResult, null);
 
-  // RF-typesafeai-credential-ts: publish TYPESAFE_API_KEY before any JEV
   // channel is created (idempotent; never breaks the turn on credential I/O).
   try {
-    loadCredentialIntoEnv();
   } catch {
     /* never break the turn on credential I/O */
   }
@@ -387,24 +376,6 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const reflectionActive = recallReflectionActive(input.projectRoot);
   const reflectionTask = reflectionActive
     ? (async (): Promise<string> => {
-    const kernel = input.jevKernel === null ? undefined : (input.jevKernel ?? createJevPythonChannel());
-    // RF-typesafeai: the Jev score path is OPT-IN - only the literal env flag
-    // (POLYREPL_JEV_ALL=1) enables the REAL provider. Without it the sub-LLM
-    // score stands (the injected test seam stays injectable).
-    const jevRealEnabled = process.env.POLYREPL_JEV_ALL === "1";
-    const rawProvider = input.jevScoreProvider === null
-      ? undefined
-      : (input.jevScoreProvider ?? (jevRealEnabled ? createJevScoreProvider(createJevPythonChannel()) : undefined));
-    // D30: the Jev score gets its own 1,000 ms cap bounded by the remainder.
-    // Fail open: expiry/degradation yields a null score (never fabricated) and
-    // the hybrid path keeps the LLM prose + LLM score.
-    const jevDeps: JevScoreDeps | undefined = rawProvider
-      ? {
-          scoreReflection: (inp) => deadline.run("reflection.jev", () => rawProvider.scoreReflection(inp), JEV_CAP_MS).catch(
-            (): JevScoreResult => ({ score: null, reason: "jev budget exceeded" }),
-          ),
-        }
-      : undefined;
     return formatReflection(await generateReflection(
       {
         input: input.code,
@@ -423,10 +394,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       boundedQuery("reflection.query"),
       input.language,
       uiLocale,
-      // RF-typesafeai-any-repl: the JEV gate/escalate/score snippets are PYTHON.
       // Creating the channel is lazy; the warm worker only spawns on first use.
-      kernel,
-      jevDeps,
     ));
   })()
     : Promise.resolve(undefined);

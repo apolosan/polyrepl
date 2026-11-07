@@ -16,14 +16,12 @@
 // Design patterns: Strategy (llmQuery injected) + Fallback (notice-only
 // degradation, no substitute content) — design-patterns MCP 2026-08-28
 // (fallback-pattern / fault-tolerance).
-import { normalizeReflectionAnalysis, getResolver } from "./normalize-reflection.js";
+import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
 import { CATALOGS, type LocaleId } from "../i18n/index.js";
 import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
 // B.3 + B.5 (Plan §6 Passo 2.1/2.2): optional Jev gate + escalate. The kernel is supplied
 // only when the production caller wires the PYREPL bridge (otherwise the flag stays
 // off and the existing behavior is preserved verbatim).
-import { reflectionGate, type GateEvidence, type GateCtx } from "./reflection_jev_gate.js";
-import { reflectionEscalate, type EscalationEvidence } from "./reflection_jev_escalate.js";
 // RF-typesafeai-toggle-reflect: when /polyrepl typesafeai on, the [REFLECTION]
 // section emits ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev.
 
@@ -61,8 +59,6 @@ export interface ReflectionResult {
   analysis: string;
   /** True when the analysis body came from a sub-LLM call. */
   llmUsed: boolean;
-  /** RF-typesafeai-toggle-reflect: true when generated EXCLUSIVELY by Jev (no commentary). */
-  jevOnly?: boolean;
 }
 /** Injected sub-LLM call (Strategy seam; the per-turn rlm.llmQuery in production). */
 export type ReflectionLlmQuery = (prompt: string) => Promise<string>;
@@ -206,18 +202,10 @@ function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguag
 /**
  * RF-typesafeai-toggle-reflect: expected value in [-10, +10], or null when Jev unavailable.
  */
-export interface JevScoreResult {
-  score: number | null;
-  /** Reason string when score is null. */
-  reason?: string;
-}
 
 /**
  * RF-typesafeai-toggle-reflect: provider injected into generateReflection for the Jev-only path.
  */
-export interface JevScoreDeps {
-  scoreReflection: (inp: ReflectionInput) => Promise<JevScoreResult>;
-}
 
 export async function generateReflection(
   inp: ReflectionInput,
@@ -226,13 +214,6 @@ export async function generateReflection(
   language: ReflectionLanguage = "lua",
   /** RF-IO-15: UI locale hint for the per-locale subsection marker directive. */
   uiLocale?: LocaleId,
-  /** B.3/B.5 (Plan §6 Passo 2.1/2.2): PYREPL kernel for the optional Jev gate +
-   *  escalation. When undefined, the hook is skipped (default-off). */
-  kernel?: GateCtx["kernel"],
-  /** RF-typesafeai-toggle-reflect: Jev provider for the score-only path. When the
-   *  typesafeai toggle is ON AND this provider is supplied, the reflection emits
-   *  ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev. */
-  jevDeps?: JevScoreDeps,
 ): Promise<ReflectionResult> {
   const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
@@ -250,56 +231,6 @@ export async function generateReflection(
   // "always reflect" path. When POLYREPL_JEV_REFLECTION=1 and the kernel is provided,
   // a hard failure keeps the gate open (never skip reflection on a failed turn),
   // a clean short turn closes the gate (skip the LLM), and a gray-zone turn calls Jev.
-  if (kernel) {
-    const gateEvidence: GateEvidence = {
-      ok: inp.ok,
-      error: inp.error,
-      durationMs: inp.durationMs,
-      outputChars: inp.outputBytes,
-      outputTruncated: inp.truncated,
-      scriptChars: inp.scriptBytes,
-    };
-    const decision = await reflectionGate(gateEvidence, { kernel });
-    if (decision.decision === "closed") {
-      // B.3 closed gate: heuristic-only path (no LLM call). The user still gets the
-      // deterministic `action:` line; the [REFLECTION] body collapses to a notice.
-      return {
-        ok: inp.ok,
-        actionSummary,
-        analysis: "(reflection skipped by B.3 gate — heuristic only)",
-        llmUsed: false,
-      };
-    }
-    // B.5: optional escalation. Default-off (POLYREPL_JEV_REFLECTION_ESCALATE=1) routes
-    // the post-gate path to heuristic/subllm/both per Jev Noul.
-    if (process.env.POLYREPL_JEV_REFLECTION_ESCALATE === "1") {
-      const escEvidence: EscalationEvidence = {
-        ok: inp.ok,
-        error: inp.error,
-        durationMs: inp.durationMs,
-        outputChars: inp.outputBytes,
-        outputTruncated: inp.truncated,
-        gateNoul: decision.noul,
-      };
-      const escalation = await reflectionEscalate(escEvidence, { kernel });
-      if (escalation.mode === "heuristic") {
-        return {
-          ok: inp.ok,
-          actionSummary,
-          analysis: "(B.5 escalation: heuristic only)",
-          llmUsed: false,
-        };
-      }
-      // "both" continues to the LLM call below (after concatenating the heuristic
-      // line). For "subllm" the default path runs unchanged.
-    }
-  }
-  // RF-typesafeai-toggle-reflect (round 4 hybrid path): with a Jev provider the sub-LLM
-  // writes the prose and the Jev score OVERRIDES the [reinforcement] line. The hybrid
-  // helper owns that merge AND the graceful fallback when Jev is unavailable.
-  if (jevDeps) {
-    return generateReflectionHybrid(inp, llmQuery, language, uiLocale, jevDeps);
-  }
 
   if (!llmQuery) {
     return { ok: inp.ok, actionSummary, analysis: NOTICE_NO_LLM, llmUsed: false };
@@ -326,196 +257,6 @@ export async function generateReflection(
   }
 }
 /**
- * RF-typesafeai-toggle-reflect: Jev-only path. Emits ONLY the [reinforcement]
- * [score:+N] line (or a degradation notice). EXCLUSIVELY by Jev — never
- * falls through to the sub-LLM. Fail-closed when no provider is supplied.
- */
-async function generateReflectionJevOnly(
-  inp: ReflectionInput,
-  jevDeps?: JevScoreDeps,
-  uiLocale?: LocaleId,
-): Promise<ReflectionResult> {
-  if (!jevDeps) {
-    // Toggle ON but no provider — fail-closed to a degradation notice.
-    return {
-      ok: inp.ok,
-      actionSummary: `[${getReinforcementMarker(uiLocale)}] (Jev provider not configured)`,
-      analysis: "",
-      llmUsed: false,
-      jevOnly: true,
-    };
-  }
-  try {
-    const result = await jevDeps.scoreReflection(inp);
-    if (result.score === null) {
-      return {
-        ok: inp.ok,
-        actionSummary: `[${getReinforcementMarker(uiLocale)}] (Jev unavailable: ${result.reason ?? "unknown"})`,
-        analysis: "",
-        llmUsed: false,
-        jevOnly: true,
-      };
-    }
-    // RF-typesafeai-score-direct-scale: the Jev score is ALREADY on the integer
-    // [-10, +10] scale (RF-160 band); round + clamp are defensive only — no remap.
-    const clamped = Math.max(-10, Math.min(10, Math.round(result.score)));
-    const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;  // +0 included for canonical RF-160 format
-    return {
-      ok: inp.ok,
-      actionSummary: `[${getReinforcementMarker(uiLocale)}] [score:${signed}]`,
-      analysis: "",
-      llmUsed: false,
-      jevOnly: true,
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      ok: inp.ok,
-      actionSummary: `[${getReinforcementMarker(uiLocale)}] (Jev error: ${msg})`,
-      analysis: "",
-      llmUsed: false,
-      jevOnly: true,
-    };
-  }
-}
-
-/**
- * RF-typesafeai-toggle-reflect (round 4 hybrid path): when /polyrepl typesafeai on,
- * the [REFLECTION] block carries:
- *   - the deterministic action: line (always)
- *   - the sub-LLM-generated prose for ALL canonical axes (when llmQuery is provided)
- *   - the [reinforcement] line, sourced from Jev when jevDeps returns a score, or
- *     from the sub-LLM prose when Jev is unavailable / returns null / throws.
- *
- * jevOnly semantics:
- *   - true   when jevDeps was supplied AND Jev returned a score (the [reinforcement]
- *            axis came from Jev; the rest from LLM). The caller can use this flag
- *            for telemetry/audit.
- *   - false  when jevDeps was absent OR Jev failed (graceful sub-LLM fallback).
- *
- * Failure handling (NEVER throws):
- *   - llmQuery missing OR throws -> action: line + degradation notice, llmUsed=false
- *   - jevDeps missing OR throws  -> prose preserved (if llmQuery succeeded), LLM
- *                                   score preserved, jevOnly=false
- *   - jev returns null            -> prose preserved, LLM score preserved, reason shown
- */
-async function generateReflectionHybrid(
-  inp: ReflectionInput,
-  llmQuery: ReflectionLlmQuery | undefined,
-  language: ReflectionLanguage,
-  uiLocale: LocaleId | undefined,
-  jevDeps: JevScoreDeps | undefined,
-): Promise<ReflectionResult> {
-  const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
-  const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
-
-  // 1. Run the sub-LLM for the prose (all axes except [reinforcement]).
-  let llmBody = "";
-  let llmUsed = false;
-  if (llmQuery) {
-    try {
-      const raw = (await llmQuery(buildReflectionPrompt(inp, language, uiLocale))).trim();
-      // RF-172/RF-173/RF-174: deterministic normalization (dedupe axes, canonical order,
-      // enforce a scored [reinforcement] line). RF-IO-15: locale-aware markers.
-      const normalized = normalizeReflectionAnalysis(raw, uiLocale);
-      llmBody = clampReinforcementScore(normalized);
-      if (llmBody.length > ANALYSIS_CAP) {
-        llmBody = llmBody.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]";
-      }
-      llmUsed = true;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      llmBody = `(analysis unavailable — sub-LLM generation failed: ${reason})`;
-      llmUsed = false;
-    }
-  } else {
-    llmBody = NOTICE_NO_LLM;
-  }
-
-  // 2. Strip the LLM's [reinforcement] line so we can replace it with the Jev score.
-  const REINFORCEMENT_LINE_RE = /\d+\.\s*\[[^\]]+\]\s*[^\n]*(?:\[score:[^\]]+\])?[^\n]*\n?/g;
-  let proseLines = llmBody.split("\n");
-  // Identify which axis is the LLM's [reinforcement] line and remove ONLY that one.
-  // Use the canonical resolver to match the marker across locales.
-  const reinforcementIdx = proseLines.findIndex((line) => {
-    const m = line.match(/^\s*(?:\d+\.\s*)?\[([^\]]+)\]/);
-    if (!m) return false;
-    const marker = (m[1] ?? "").trim();
-    const resolver = hybridAxisResolver(uiLocale);
-    const axis = resolver(marker);
-    return axis === "reinforcement";
-  });
-  let llmScore = NaN;
-  if (reinforcementIdx >= 0) {
-    const line = proseLines[reinforcementIdx];
-    if (line !== undefined) {
-      const m = line.match(/\[score:\s*([+-]?\d+)\]/);
-      if (m && m[1]) {
-        const n = parseInt(m[1], 10);
-        if (!Number.isNaN(n)) llmScore = Math.max(-10, Math.min(10, n));
-      }
-    }
-    proseLines.splice(reinforcementIdx, 1);
-  }
-  const proseWithoutReinforcement = proseLines.filter((l) => l.trim().length > 0).join("\n");
-
-  // 3. Try Jev. On success -> replace [reinforcement]; on failure -> keep LLM prose + LLM score.
-  if (jevDeps) {
-    try {
-      const result = await jevDeps.scoreReflection(inp);
-      if (result.score !== null && result.score !== undefined) {
-        // RF-typesafeai-score-direct-scale: the Jev score is ALREADY on the integer
-        // [-10, +10] scale (RF-160 band); round + clamp are defensive only — no remap.
-        const clamped = Math.max(-10, Math.min(10, Math.round(result.score)));
-        const signed = clamped >= 0 ? `+${clamped}` : `${clamped}`;
-        const jevLine = `[${getReinforcementMarker(uiLocale)}] [score:${signed}]`;
-        // Legacy collapse: no llmQuery available -> emit ONLY the reinforcement
-        // line (no action: prefix, no analysis: block). formatReflection recognizes
-        // this by checking `analysis.length === 0 && jevOnly`.
-        if (!llmQuery) {
-          return { ok: inp.ok, actionSummary: jevLine, analysis: "", llmUsed: false, jevOnly: true };
-        }
-        const finalAnalysis = proseWithoutReinforcement
-          ? `${proseWithoutReinforcement}\n${jevLine}`
-          : jevLine;
-        return { ok: inp.ok, actionSummary, analysis: finalAnalysis, llmUsed, jevOnly: true };
-      }
-      // Jev returned null: preserve LLM prose + LLM score (graceful).
-      const notice = `(Jev unavailable: ${result.reason ?? "unknown"})`;
-      const fallbackReinforcement = Number.isNaN(llmScore)
-        ? `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] ${notice}`
-        : `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] [score:${llmScore >= 0 ? "+" : ""}${llmScore}] ${notice}`;
-      return { ok: inp.ok, actionSummary, analysis: fallbackReinforcement, llmUsed, jevOnly: false };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const notice = `(Jev error: ${msg})`;
-      const fallbackReinforcement = Number.isNaN(llmScore)
-        ? `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] ${notice}`
-        : `${proseWithoutReinforcement}\n[${getReinforcementMarker(uiLocale)}] [score:${llmScore >= 0 ? "+" : ""}${llmScore}] ${notice}`;
-      return { ok: inp.ok, actionSummary, analysis: fallbackReinforcement, llmUsed, jevOnly: false };
-    }
-  }
-
-  // 4. jevDeps not provided: just emit the (possibly LLM-only) prose untouched.
-  return { ok: inp.ok, actionSummary, analysis: llmBody, llmUsed, jevOnly: false };
-}
-
-// Marker -> canonical axis resolver. Built once per generateReflectionHybrid call
-// (cheap: ~20 ops) and used to identify the LLM's [reinforcement] line regardless
-// of the locale the LLM emitted (e.g. "[reforco]" in pt-br).
-let _hybridResolverCache: { locale: string | undefined; resolver: (m: string) => string | null } | null = null;
-function hybridAxisResolver(uiLocale: LocaleId | undefined): (m: string) => string | null {
-  const cacheKey = uiLocale ?? "__any__";
-  if (_hybridResolverCache && _hybridResolverCache.locale === cacheKey) {
-    return _hybridResolverCache.resolver;
-  }
-  const inner = getResolver(uiLocale);
-  const resolver = (marker: string) => inner(marker);
-  _hybridResolverCache = { locale: cacheKey, resolver };
-  return resolver;
-}
-/** Test helper — clear the cached hybrid resolver. */
-/**
  * RF-160: clamp any [score:+N] / [score:-N] markers in the normalized analysis
  * text to the canonical [-10, +10] range. Defensive against sub-LLM drift.
  * Idempotent: safe to apply multiple times.
@@ -531,16 +272,5 @@ function clampReinforcementScore(text: string): string {
 }
 
 export function formatReflection(result: ReflectionResult): string {
-  // RF-typesafeai-toggle-reflect (round 4): the jevOnly flag now means "Jev scored
-  // this turn", NOT "the whole block came from Jev". Legacy collapse (no prose,
-  // no analysis) is signalled by `analysis === ""`:
-  //   - jevOnly=true AND analysis="" → actionSummary IS the reinforcement line
-  //     (legacy collapse, e.g. when no llmQuery was available)
-  //   - jevOnly=true AND analysis!="" → action line + prose + Jev-derived score
-  //     (hybrid path: sub-LLM wrote the prose, Jev overrode the score)
-  //   - jevOnly=false              → action line + prose (pure sub-LLM or graceful fallback)
-  if (result.jevOnly && result.analysis.length === 0) {
-    return result.actionSummary;
-  }
   return `${result.actionSummary}\nanalysis:\n${result.analysis}`;
 }

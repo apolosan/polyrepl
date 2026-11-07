@@ -28,7 +28,6 @@ import {
 } from "../../src/repl/learner-pipeline.js";
 import { rememberLearningActive } from "../../src/repl/learning-flag.js";
 import { SITUATION_EMPTY_ENV_NOTICE } from "../../src/repl/situation.js";
-import { parseReinforcementScore } from "../../src/repl/learning-v3.js";
 import { readEvents, journalPathFor } from "../../src/repl/journal.js";
 import { resetProactiveRequestsForTests } from "../../src/repl/learning-proactive.js";
 
@@ -112,7 +111,6 @@ describe("RF-NARR-DEADLINE: identical section sets across the six languages", ()
           stateKeys: [],
           dumpOk: true,
           ctx: {},
-          jevKernel: null,
           llmQuery: query,
           turnEntryMs: Date.now(),
           readContext: async () => null,
@@ -155,7 +153,6 @@ describe("RF-NARR-DEADLINE: identical section sets across the six languages", ()
           stateKeys: [],
           dumpOk: true,
           ctx: {},
-          jevKernel: null,
           turnEntryMs: Date.now(),
           readContext: async () => null,
           writeContext: async () => {},
@@ -199,7 +196,6 @@ describe("RF-NARR-DEADLINE: identical section sets across the six languages", ()
           stateKeys: [],
           dumpOk: true,
           ctx: {},
-          jevKernel: null,
           turnEntryMs: Date.now(),
           readContext: async () => null,
           writeContext: async () => {},
@@ -237,7 +233,6 @@ describe("RF-NARR-DEADLINE D25: overlap holds end to end with a 300 ms registry"
         stateKeys: [],
         dumpOk: true,
         ctx: {},
-        jevKernel: null,
         llmQuery: query,
         turnEntryMs: Date.now(),
         readContext: async () => null,
@@ -259,7 +254,6 @@ describe("RF-NARR-DEADLINE D25: overlap holds end to end with a 300 ms registry"
 });
 
 const SITUATION = "The working copy is clean and the previous turn succeeded.";
-const JEV_ENV_ENABLE = "POLYREPL_JEV_ALL";
 
 function writeLearningState(root: string, active: boolean): void {
   const dir = path.join(root, ".agent");
@@ -312,46 +306,6 @@ function makeToolLessRegistry() {
   };
 }
 
-describe("RF-typesafeai-any-repl D43(1): the Jev provider decides the score in every language", () => {
-  it("typesafeai ON: the injected provider score wins over the LLM score, all six backends", async () => {
-    const saved = process.env[JEV_ENV_ENABLE];
-    process.env[JEV_ENV_ENABLE] = "1";
-    try {
-      for (const language of LANGUAGES) {
-        const tmp = tmpRoot("narr-jev-");
-        try {
-          resetLearnerPipelineForTests();
-          const result = await runLearnerPipeline({
-            projectRoot: tmp,
-            language,
-            code: "print('hi')",
-            ok: true,
-            durationMs: 5,
-            rawOutput: "hi\n",
-            stateKeys: [],
-            dumpOk: true,
-            ctx: {},
-            jevKernel: null,
-            llmQuery: makeCannedQuery(),
-            jevScoreProvider: {
-              scoreReflection: async () => ({ score: 9 }),
-            },
-            turnEntryMs: Date.now(),
-            readContext: async () => null,
-            writeContext: async () => {},
-          });
-          expect(parseReinforcementScore(result.reflection), `${language}: provider score`).toBe(9);
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      }
-    } finally {
-      if (saved === undefined) delete process.env[JEV_ENV_ENABLE];
-      else process.env[JEV_ENV_ENABLE] = saved;
-    }
-  }, 30_000);
-});
-
 describe("RNF-2010 D43(2): the learning decision flows through learningSectionsFor in every language", () => {
   it("learning OFF omits every learning section, all six backends", async () => {
     for (const language of LANGUAGES) {
@@ -371,7 +325,6 @@ describe("RNF-2010 D43(2): the learning decision flows through learningSectionsF
           stateKeys: [],
           dumpOk: true,
           ctx: {},
-          jevKernel: null,
           llmQuery: makeCannedQuery(),
           turnEntryMs: Date.now(),
           readContext: async () => null,
@@ -406,7 +359,6 @@ describe("RNF-2010 D43(2): the learning decision flows through learningSectionsF
           stateKeys: [],
           dumpOk: true,
           ctx: {},
-          jevKernel: null,
           llmQuery: makeCannedQuery(),
           turnEntryMs: Date.now(),
           readContext: async () => null,
@@ -445,7 +397,6 @@ describe("RF-NMCP-024 D43(3): the narrative query is tool-less in every language
           stateKeys: [],
           dumpOk: true,
           ctx: { modelRegistry: registry, model: { id: "test-model" } },
-          jevKernel: null,
           turnEntryMs: Date.now(),
           readContext: async () => null,
           writeContext: async () => {},
@@ -484,7 +435,6 @@ describe("RF-2003 D44: empty env with fresh context still runs the situation cal
           stateKeys: [],
           dumpOk: true,
           ctx: {},
-          jevKernel: null,
           llmQuery: query,
           turnEntryMs: Date.now(),
           readContext: async () => null,

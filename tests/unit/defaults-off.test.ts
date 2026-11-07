@@ -41,7 +41,6 @@ import {
 import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
 import {
   generateReflection,
-  type JevScoreDeps,
   type ReflectionInput,
 } from "../../src/repl/reflection.js";
 import { CATALOGS, resetLiveLocaleForTests } from "../../src/i18n/index.js";

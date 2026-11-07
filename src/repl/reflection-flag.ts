@@ -12,7 +12,7 @@
 // section of the envelope, so it fails OPEN and keeps the current behaviour.
 //
 // Pattern: Feature Flag (pure parser + state-file reader/writer + one router branch),
-// the same shape as `learning-flag.ts`, `only-tool-flag.ts` and the typesafeai kill switch.
+// the same shape as `learning-flag.ts`.
 import * as fs from "node:fs";
 import * as path from "node:path";
 

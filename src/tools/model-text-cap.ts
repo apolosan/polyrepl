@@ -24,9 +24,7 @@ import {
 import { buildToolText, type TruncationShape } from "./format.js";
 
 /**
- * RF-ANY-11 parity: no error text ever exceeds this bound. Equal by contract to
- * `MAX_DISPATCH_ERROR_CHARS` in `src/repl/only-tool-dispatch.ts` (pinned by
- * `tests/unit/tool-envelope-resilience.test.ts`).
+ * RF-ANY-11: no error text ever exceeds this bound.
  */
 export const MAX_ERROR_TEXT_CHARS = 500;
 

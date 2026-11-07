@@ -111,7 +111,6 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.extension", key: "menu.cmd.extension" },
   { id: "cmd.lua", key: "menu.cmd.lua" },
   { id: "cmd.clm", key: "menu.cmd.clm" },
-  { id: "cmd.onlyTool", key: "menu.cmd.onlyTool" },
   { id: "cmd.python", key: "menu.cmd.python" },
   { id: "cmd.js", key: "menu.cmd.js" },
   { id: "cmd.julia", key: "menu.cmd.julia" },

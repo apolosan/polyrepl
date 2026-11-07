@@ -6,7 +6,7 @@
 // agent discovers every /polyrepl subdomain. Three defects are covered here:
 //
 //   RF-UX-CMD-01  the subtitle lists the REAL backend set (no stale count)
-//   RF-UX-CMD-02  every shipped subdomain is LISTED (onlyTool was missing)
+//   RF-UX-CMD-02  every shipped subdomain is LISTED
 //   RF-UX-CMD-03  the menu and the panel agree on the command set (parity)
 //   RF-UX-CMD-04  no command line is wider than the terminal-friendly budget
 //   RF-UX-CMD-05  the long detail is still AVAILABLE (shortened in the menu,
@@ -81,10 +81,13 @@ describe("RF-UX-CMD: the COMMANDS section of the /polyrepl menu", () => {
     expect(subtitle).not.toMatch(/five languages|five backends|cinco linguagens/);
   });
 
-  it("RF-UX-CMD-02: every shipped subdomain is LISTED in COMMANDS (onlyTool included)", async () => {
+  it("RF-UX-CMD-02: every shipped subdomain is LISTED in COMMANDS", async () => {
     const lines = commandLines(await menuText());
     const tokens = lines.map((l) => /^\s*\[ \] \/polyrepl ([A-Za-z0-9.-]+)/.exec(l)?.[1] ?? "");
-    expect(tokens, "no command tokens parsed").toContain("onlyTool");
+    // Every shipped subdomain must be discoverable in the menu.
+    for (const subdomain of ["builtin", "extension", "lua", "python", "js", "julia", "lisp", "shell", "clm"]) {
+      expect(tokens, `${subdomain} must be listed`).toContain(subdomain);
+    }
     // The bare tool toggle is shipped too — it must stay discoverable.
     expect(tokens).toContain("on");
   });

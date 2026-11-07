@@ -1,18 +1,20 @@
-// Test helper: opt a project into the legacy REPL SCRIPT mode.
+// Test helper: pin a project to the REPL SCRIPT mode.
 //
-// TOOL-CALL MODE IS THE DEFAULT (user instruction, 2026-10-24): the consolidated
-// `polyrepl` tool's default action is a tool call, so a test that exercises the REPL
-// script path must say so explicitly. The helper MERGES the opt-out into the shared
-// state file — it never clobbers a sibling key such as the language hint — and stays
-// hermetic (the preference lives in the test's own tmp dir).
+// The consolidated `polyrepl` tool executes a SCRIPT on the active backend (the
+// TOOL-CALL mode was removed). The helper still ENSURES the shared state file
+// exists — the sibling keys (language hint, learner flag, UI locale) live there
+// and the Memento writers merge into it — and it never clobbers a sibling key
+// such as the language hint. It stays hermetic (the state lives in the test's
+// own tmp dir).
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ONLY_TOOL_KEY, ONLY_TOOL_STATE_FILE } from "../../src/repl/only-tool-flag.js";
 
-/** Select the legacy REPL script mode for `root` (the tool's default is TOOL mode). */
+const STATE_FILE = "polyrepl-state.json";
+
+/** Ensure the shared polyrepl state file exists for `root` (sibling keys preserved). */
 export function useReplScriptMode(root: string): void {
   const dir = path.join(root, ".agent");
-  const target = path.join(dir, ONLY_TOOL_STATE_FILE);
+  const target = path.join(dir, STATE_FILE);
   let existing: Record<string, unknown> = {};
   try {
     if (fs.existsSync(target)) {
@@ -22,8 +24,8 @@ export function useReplScriptMode(root: string): void {
       }
     }
   } catch {
-    /* a corrupt state file is replaced by the explicit preference */
+    /* a corrupt state file is replaced by an explicit, empty state */
   }
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(target, JSON.stringify({ ...existing, [ONLY_TOOL_KEY]: false }));
+  fs.writeFileSync(target, JSON.stringify(existing));
 }

@@ -49,7 +49,6 @@ import { capModelText, describeError } from "./model-text-cap.js";
 import { backendGuidelines } from "./conformance.js";
 import { consumeUnsafeConfirm } from "../repl/unsafe-confirm.js";
 import { runBuiltinGuard } from "../repl/builtin-guard.js";
-import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import {
   buildShellContextReadSnippet,
   buildShellContextWriteSnippet,
@@ -217,7 +216,6 @@ export const shellreplTool = {
 
     // RF-typesafeai-credential-ts parity: publish TYPESAFE_API_KEY before the
     // learner/JEV pipeline runs. Idempotent; never breaks the turn.
-    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
     const t0 = Date.now();
     let result: Awaited<ReturnType<ShellSession["execute"]>>;
     let discovery = { bin: "bash", version: "0" };

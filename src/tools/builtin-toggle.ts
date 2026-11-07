@@ -31,14 +31,6 @@ import {
   handleToolActivationSubcommand,
 } from "./repl-toggle.js";
 import { rememberUnsafeConfirm } from "../repl/unsafe-confirm.js";
-// RF-1101: the `/polyrepl onlyTool on|off` subdomain — a persisted mode, independent
-// from the language toggles.
-import {
-  parseOnlyToolToggle,
-  recallOnlyTool,
-  recallOnlyToolExplicitTrue,
-  rememberOnlyTool,
-} from "../repl/only-tool-flag.js";
 import { recallLanguage, rememberBuiltinUserPref, rememberExtensionUserPref, recallToolActive, recallBuiltinUserPref, recallExtensionUserPref } from "./polyrepl.js";
 import { activateExtensions, deactivateExtensions } from "./extension-toggle.js";
 import * as fs from "node:fs";
@@ -209,21 +201,6 @@ export function applyToolActivationGuard(
     if (extensionPref === false) {
       deactivateExtensions(api);
     } else if (extensionPref === true) {
-      activateExtensions(api);
-    }
-    // RF-ONLYTOOL-ANY-02 (docs/ONLY_TOOL_MODE_BUILTIN.md §6 P2, decision D1):
-    // an EXPLICIT `/polyrepl onlyTool on` forces the TARGET FAMILIES active at
-    // this boundary — the mode cannot promise dispatches to tools it stripped.
-    // Session-only: prefs on disk are never rewritten, so `/polyrepl off` (or the
-    // flag going away) restores the RF-12 baseline on the next boundary. Strict
-    // `=== true` (recallOnlyToolExplicitTrue): the default-on flag must NOT flip
-    // the shipped builtin-off baseline for fresh installs. Escape hatch for
-    // regressions: POLYREPL_ONLYTOOL_AUTOACTIVATE=0.
-    if (
-      recallOnlyToolExplicitTrue(root) &&
-      process.env.POLYREPL_ONLYTOOL_AUTOACTIVATE !== "0"
-    ) {
-      activateBuiltins(api);
       activateExtensions(api);
     }
     return;
@@ -465,7 +442,6 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.reflection"), detail: t("menu.cmd.reflection.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
     { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
-    { token: t("menu.cmd.onlyTool"), detail: t("menu.cmd.onlyTool.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
     { token: t("menu.cmd.binaries"), detail: t("menu.cmd.binaries.detail") },
     { token: t("menu.cmd.toolOnOff"), detail: t("menu.cmd.toolOnOff.detail") },
@@ -635,27 +611,6 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-1101: `/polyrepl onlyTool on|off` — the model's action becomes a TOOL CALL
       // instead of a script. Persisted in .agent/polyrepl-state.json; effective on the
       // very next polyrepl invocation.
-      const onlyToolCmd = parseOnlyToolToggle(args ?? "");
-      if (onlyToolCmd.kind === "onlyTool") {
-        const onlyToolRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
-        if (onlyToolCmd.state === "on" || onlyToolCmd.state === "off") {
-          rememberOnlyTool(onlyToolCmd.state === "on", onlyToolRoot);
-          notify(
-            onlyToolCmd.state === "on" ? t("notice.onlyTool.on") : t("notice.onlyTool.off"),
-            "info",
-          );
-          return;
-        }
-        if (onlyToolCmd.state === "invalid") {
-          notify(t("notice.onlyTool.invalid"), "warning");
-          return;
-        }
-        notify(
-          recallOnlyTool(onlyToolRoot) ? t("notice.onlyTool.on") : t("notice.onlyTool.off"),
-          "info",
-        );
-        return;
-      }
       const learningCmd = parseLearningToggle(args ?? "");
       if (learningCmd.kind === "learning") {
         const learningRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();

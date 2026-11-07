@@ -5,8 +5,8 @@
 // `record-turn` after it). On the reference host each cold start was 14.1 s (uv resolution +
 // the `learning/__init__` graph) behind a 25 s budget, and `execFileSync` BLOCKS the event loop:
 // a stuck `uv` froze the whole turn (191 journaled `spawnSync uv ETIMEDOUT`) and held the
-// `serializeSession` queue. This module keeps ONE Python child per session (the same pattern as
-// `jev_python_channel.ts`) and speaks JSON lines to it, so a turn pays the cold start at most once
+// `serializeSession` queue. This module keeps ONE Python child per session and speaks JSON
+// lines to it, so a turn pays the cold start at most once
 // per session and never blocks the event loop.
 //
 // Layering (design patterns: Gateway + Singleton + Serialized Chain):

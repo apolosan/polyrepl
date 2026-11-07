@@ -9,7 +9,7 @@
  *           happen BEFORE `truncateHead`; shell/julia/lisp/js returned the
  *           envelope raw), with the untruncated text recoverable on disk.
  *   RF-ANY-11  an interpolated `e.message` is clamped to 500 chars before it
- *           reaches an envelope, using the SAME bound as the onlyTool classifier.
+ *           reaches an envelope.
  *
  * Two layers are pinned here, on purpose:
  *   1. BEHAVIOR of the shared helpers (`clampErrorText`, `describeError`,
@@ -32,7 +32,6 @@ import {
   clampErrorText,
   describeError,
 } from "../../src/tools/model-text-cap.js";
-import { MAX_DISPATCH_ERROR_CHARS } from "../../src/repl/only-tool-dispatch.js";
 import { polyreplTool } from "../../src/tools/polyrepl.js";
 
 const ROOT = path.resolve(".");
@@ -69,10 +68,6 @@ describe("RF-ANY-11: an interpolated runtime message is clamped before it reache
     expect(clamped.length).toBe(MAX_ERROR_TEXT_CHARS);
     expect(clamped.startsWith(head)).toBe(true);
     expect(clamped).not.toContain("x".repeat(MAX_ERROR_TEXT_CHARS + 1));
-  });
-
-  it("RF-ANY-11: the envelope bound equals the onlyTool classifier bound (one contract, two sites)", () => {
-    expect(MAX_ERROR_TEXT_CHARS).toBe(MAX_DISPATCH_ERROR_CHARS);
   });
 
   it("RF-ANY-11: a thrown non-Error is stringified and clamped, never lost", () => {
@@ -190,34 +185,18 @@ describe("RF-04: every backend routes its model-facing text through the shared g
 });
 
 describe("RF-04: a >50 KB FAILED turn is capped end-to-end (both failure transports)", () => {
-  /** A nested tool that fails with a 60 KB body: the failed-turn equivalent of a big dump. */
   const HUGE = 60_000;
-
-  function ctxFor(cwd: string, executed: { count: number }) {
-    return {
-      cwd,
-      tools: [{ name: "fake_tool" }],
-      executeTool: async () => {
-        executed.count += 1;
-        return {
-          result: { content: [{ type: "text" as const, text: "E".repeat(HUGE) }], details: {} },
-          isError: true,
-        };
-      },
-    };
-  }
 
   function stateFile(cwd: string, language: string): void {
     fs.mkdirSync(path.join(cwd, ".agent"), { recursive: true });
     fs.writeFileSync(
       path.join(cwd, ".agent", "polyrepl-state.json"),
-      JSON.stringify({ __polyrepl_only_tool__: true, __polyrepl_last_used_language__: language }),
+      JSON.stringify({ __polyrepl_last_used_language__: language }),
     );
   }
 
   it("RF-REPLCORE-06: the THROWING path (lua) ships a truncated envelope and the full text on disk", async () => {
     stateFile(root, "lua");
-    const executed = { count: 0 };
     const execute = polyreplTool.execute as unknown as (
       id: string,
       params: unknown,
@@ -228,12 +207,19 @@ describe("RF-04: a >50 KB FAILED turn is capped end-to-end (both failure transpo
 
     let thrown = "";
     try {
-      await execute("cap-lua", { code: "@tool fake_tool {}" }, undefined, undefined, ctxFor(root, executed));
+      // 60 KB of output and THEN a script error: the failed-turn envelope
+      // carries the whole output, so the model-facing text must be capped.
+      await execute(
+        "cap-lua",
+        { code: `print(string.rep("E", ${HUGE}))\nerror("boom")` },
+        undefined,
+        undefined,
+        { cwd: root },
+      );
     } catch (error) {
       thrown = error instanceof Error ? error.message : String(error);
     }
 
-    expect(executed.count).toBe(1);
     expect(thrown, "lua is expected to throw the envelope on a failed turn").not.toBe("");
     expect(thrown).toContain("Output truncated:");
     expect(thrown.length).toBeLessThan(HUGE);
@@ -244,7 +230,6 @@ describe("RF-04: a >50 KB FAILED turn is capped end-to-end (both failure transpo
 
   it("RF-REPLCORE-06: the RETURNING path (shell) ships a truncated envelope, not a raw one", async () => {
     stateFile(root, "shell");
-    const executed = { count: 0 };
     const execute = polyreplTool.execute as unknown as (
       id: string,
       params: unknown,
@@ -253,11 +238,21 @@ describe("RF-04: a >50 KB FAILED turn is capped end-to-end (both failure transpo
       ctx: unknown,
     ) => Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }>;
 
-    const result = await execute("cap-shell", { code: "@tool fake_tool {}" }, undefined, undefined, ctxFor(root, executed));
+    // 60 KB of output followed by a DEGRADED failure (command not found): the
+    // failed turn is RETURNED (not thrown) and must still be capped.
+    const result = await execute(
+      "cap-shell",
+      { code: `head -c ${HUGE} /dev/zero | tr '\\0' 'E'\nnonexistent_command_xyz` },
+      undefined,
+      undefined,
+      { cwd: root },
+    );
     const text = result.content.map((c) => c.text).join("\n");
 
-    expect(executed.count).toBe(1);
     expect(text).toContain("Output truncated:");
     expect(text.length).toBeLessThan(HUGE);
+    const full = path.join(root, ".agent", "last-full-output.log");
+    expect(fs.existsSync(full)).toBe(true);
+    expect(fs.statSync(full).size).toBeGreaterThan(HUGE);
   }, 120_000);
 });

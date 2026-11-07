@@ -21,7 +21,6 @@ import {
   type HookEvent, type HookHandler,
 } from "../../../src/clm/hooks.js";
 import { canEditMirror, beginTurnGuard, endTurnGuard } from "../../../src/clm/mirror-guard.js";
-import { recordToolCall, getToolCount, clearTurn } from "../../../src/clm/one-tool-per-turn.js";
 import {
   shouldCompactTurn, compactTurn,
 } from "../../../src/clm/per-turn-compact.js";

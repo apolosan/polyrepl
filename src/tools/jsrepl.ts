@@ -46,7 +46,6 @@ import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
 import { runLearnerPipeline } from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
-import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { ReplSession } from "../repl/session.js";
 import { JsBackend } from "../repl/backend-js.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
@@ -159,7 +158,6 @@ export const jsreplTool = {
     // RF-typesafeai-credential-ts (JS surface): best-effort load of the
     // TYPESAFE_API_KEY from the credential store so the JEV providers see it
     // even when JS is the first backend used in the process. Idempotent.
-    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
     const timeoutMs = Math.min(Math.max(paramsObj.timeout_ms ?? 120_000, 100), 1_800_000);
     // RF-1103: the turn payload — a script (default) or an executed tool call (onlyTool mode).
     // NOTE: the tool parameter here is `paramsObj` — the module-level `params` is the

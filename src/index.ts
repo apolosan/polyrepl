@@ -54,7 +54,6 @@ import { loadCore } from "./wasm/core.js";
 // its ~940 ms import cost during the extension load.
 import { loadPiHost } from "./tools/pi-host.js";
 // RF-1113: the TOOL-mode flag is resolved from the session's project root.
-import { rememberOnlyToolRoot } from "./repl/only-tool-flag.js";
 import {
   polyreplTool,
   recallBuiltinUserPref,
@@ -121,7 +120,6 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     applyRf12Baseline(pi, root);
     applyToolActivationGuard(pi, root);
   });
-  // RF-ONLYTOOL-ANY-22/23 (JEV ruling, pane wM:p1B: lazy activation at dispatch time;
   // pi 1.5.0 has no ctx.getAllTools, so the registry comes from the extension API).
   // Injected ONCE at load; the only module-level bridge. Dispatch reads it via
   // getToolRegistryApi() and activates in memory only — never persisted.
@@ -134,7 +132,6 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, _ctx) => {
     // RF-1113: the TOOL-mode flag is read from the SESSION's project root (the tool
     // description getter has no ctx), so the session root must be remembered here.
-    rememberOnlyToolRoot((_ctx as { cwd?: string } | undefined)?.cwd);
     // Resolve the real host session ID before any tools or panels query CLM state.
     clmSessionId(_ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined);
     // RF-BIN-AUTO: apply any previously provisioned Julia/SBCL paths to the

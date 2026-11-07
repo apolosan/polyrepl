@@ -177,7 +177,6 @@ export function baseInput(
     clearTimeoutFn: timers.clearTimeoutFn,
     turnEntryMs: clock.t,
     narrativeTotalMs: 12_000,
-    jevKernel: null,
     readContext: async () => null,
     writeContext: async () => {},
     ...overrides,

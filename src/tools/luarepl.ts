@@ -22,7 +22,6 @@ import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (onlyTool mode).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
-import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import {
   actionTextForTurn,
@@ -155,7 +154,6 @@ export const luareplTool = {
     // RF-typesafeai-credential-ts: best-effort load of the TYPESAFE_API_KEY from the
     // credential file so TS-side Jev entry points can see it. Safe to call repeatedly;
     // subsequent calls are idempotent ("env_already_set").
-    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
 
     const t0 = Date.now();
     // F-REPLCORE-02a (jev D5): the interpreter bootstrap lives INSIDE the try that

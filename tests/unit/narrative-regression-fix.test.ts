@@ -132,29 +132,6 @@ describe("RF-NARR-REG T2 (C5): the recommendations come from the payload on disk
   });
 });
 
-describe("RF-NARR-REG T3 (C4): a failed prose must not destroy the machine-readable reward", () => {
-  it("RF-NARR-REG-T3: the Jev score survives a failed prose call and stays parseable", async () => {
-    const tmp = tmpRoot("narr-reg-t3-");
-    try {
-      process.env[ENV_JEV] = "1";
-      const c = makeClock();
-      const timers = makeTimers();
-      const fake = makeFakeQuery(c.clock);
-      fake.canned.set("specific", SPECIFIC);
-      fake.canned.set("reflection", new Error("provider timeout"));
-      const result = await runLearnerPipeline(
-        baseInput(tmp, c.clock, timers, {
-          llmQuery: fake.query,
-          jevScoreProvider: { scoreReflection: async () => ({ score: 9 }) },
-        }),
-      );
-      expect(parseReinforcementScore(result.reflection)).toBe(9);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("RF-NARR-REG T4 (C1): the narrative budget must be raisable", () => {
   it("RF-NARR-REG-T4: POLYREPL_NARRATIVE_TOTAL_MS accepts a budget above the old 12 s ceiling", () => {
     expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "45000" })).toBe(45000);

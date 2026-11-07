@@ -23,13 +23,11 @@ const { juliaExecCalls, sbclExecCalls } = vi.hoisted(() => ({
 const { llmStub } = vi.hoisted(() => ({
   llmStub: vi.fn(async (_prompt: string) => "[reinforcement]\nStub analysis of the turn.\n[score: +7]"),
 }));
-const { jevExecute } = vi.hoisted(() => ({ jevExecute: vi.fn(async () => "") }));
 const { recommendSpy, recordSpy } = vi.hoisted(() => ({
   recommendSpy: vi.fn(),
   recordSpy: vi.fn(),
 }));
 const { consolidationSpy } = vi.hoisted(() => ({ consolidationSpy: vi.fn() }));
-const { credentialSpy } = vi.hoisted(() => ({ credentialSpy: vi.fn() }));
 
 vi.mock("../../../src/repl/julia-session.js", () => ({
   getJuliaSession: () => ({
@@ -56,15 +54,8 @@ vi.mock("../../../src/repl/rlm-wiring.js", () => ({
   narrativeQueryFor: (rlm: { llmQuery: (prompt: string, opts?: unknown) => Promise<string> } | null | undefined) =>
     rlm ? (prompt: string) => rlm.llmQuery(prompt, { useTools: false }) : undefined,
 }));
-vi.mock("../../../src/repl/jev_python_channel.js", () => ({
-  createJevPythonChannel: () => ({ execute: jevExecute }),
-}));
 vi.mock("../../../src/repl/learner-python.js", () => ({
   learnerCliOptionsFor: async () => ({}),
-}));
-vi.mock("../../../src/repl/credential_env.js", () => ({
-  loadIntoEnv: credentialSpy,
-  resetCredentialEnvForTests: () => undefined,
 }));
 vi.mock("../../../src/repl/learning-v3.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/repl/learning-v3.js")>();
@@ -123,7 +114,7 @@ afterEach(() => {
   else process.env.POLYREPL_JEV_ALL = originalJev;
 });
 
-describe("RF-JR-93: Julia learner + JEV wiring", () => {
+describe("RF-JR-93: Julia learner wiring", () => {
   it("learning ON renders [LEARNING]/[SITUATION]/[CONTEXT]/[REFLECTION], records the pair and writes telemetry", async () => {
     writeLearningState(root, true);
     writeLearningCard(root);
@@ -144,9 +135,6 @@ describe("RF-JR-93: Julia learner + JEV wiring", () => {
     expect(readFileSync(join(root, ".agent", "learning", "telemetry.jsonl"), "utf8").trim().split("\n").length).toBe(1);
     // [CONTEXT] write-back went through the Julia snippet (base64 JSON frame).
     expect(juliaExecCalls.some((code) => code.includes("base64decode") && code.includes("context"))).toBe(true);
-    // RF-typesafeai-credential-ts parity: the credential loader runs before the
-    // JEV channel so a Julia-only process still sees TYPESAFE_API_KEY.
-    expect(credentialSpy).toHaveBeenCalledTimes(1);
   });
 
   it("learning OFF omits [LEARNING]/[SITUATION] and never calls the learner CLI, but still reflects", async () => {
@@ -161,19 +149,9 @@ describe("RF-JR-93: Julia learner + JEV wiring", () => {
     expect(recommendSpy).not.toHaveBeenCalled();
     expect(recordSpy).not.toHaveBeenCalled();
   });
-
-  it("RF-typesafeai-toggle-reflect: typesafeai ON reaches the JEV channel for the [reinforcement] score", async () => {
-    writeLearningState(root, false);
-    process.env.POLYREPL_JEV_ALL = "1";
-
-    const envelope = await runTool(juliaReplTool, root);
-
-    expect(envelope).toContain("## [REFLECTION]");
-    expect(jevExecute).toHaveBeenCalled();
-  });
 });
 
-describe("RF-LP-93: SBCL learner + JEV wiring", () => {
+describe("RF-LP-93: SBCL learner wiring", () => {
   it("learning ON renders the learner sections and writes the Lisp context frame", async () => {
     writeLearningState(root, true);
     writeLearningCard(root);
@@ -190,6 +168,5 @@ describe("RF-LP-93: SBCL learner + JEV wiring", () => {
     expect(existsSync(join(root, ".agent", "learning", "telemetry.jsonl"))).toBe(true);
     // [CONTEXT] write-back went through the SBCL snippet (base64 JSON frame).
     expect(sbclExecCalls.some((code) => code.includes("base64-decode-string") && code.includes("context"))).toBe(true);
-    expect(credentialSpy).toHaveBeenCalledTimes(1);
   });
 });

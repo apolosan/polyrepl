@@ -8,7 +8,6 @@ import { runAnnotationsCommand } from "./annotation-commands.js";
 import { runManualCompact } from "./manual-compact.js";
 import { registerHook, dispatchHook } from "./hooks.js";
 import { canEditMirror, beginTurnGuard } from "./mirror-guard.js";
-import { recordToolCall } from "./one-tool-per-turn.js";
 import { shouldCompactTurn, compactTurn } from "./per-turn-compact.js";
 import { getCompactOverride } from "./native-override.js";
 import { canEditBlock, isUserMessageProtected } from "./user-message-guard.js";
@@ -128,7 +127,6 @@ export function registerClmSurface(pi: MinimalExtensionAPI): void {
     const turnId = event.turnId ?? "default";
     if (event.toolName) {
       beginTurnGuard(turnId);
-      recordToolCall(turnId, event.toolName);
     }
     if (event.toolName !== "polyrepl" && event.toolName && event.intent === "edit" && event.blockId) {
       const guard = canEditMirror(turnId, event.toolName as string);

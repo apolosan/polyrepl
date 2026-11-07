@@ -175,17 +175,17 @@ it("RF-FRAMEWORK-DEBUG.5: POLYREPL_FRAMEWORK_DEBUG=0 silences stderr", () => {
     expect(r.stdout).toMatch(/^OK True True/m);
   });
 
-  it("RF-FRAMEWORK-DEBUG.12: `from helpers.credentials_store import ...` does not emit stderr noise", () => {
-    // Mirrors the exact import path used by tests/e2e/typesafeai-ux.test.ts
-    // and tests/unit/tools/typesafeai-toggle.test.ts (the `set_key` import).
-    // The package import triggers framework.py auto-register; the contract
-    // is that the import succeeds AND stderr stays silent in default mode.
+  it("RF-FRAMEWORK-DEBUG.12: `from helpers.<pack> import ...` does not emit stderr noise", () => {
+    // Mirrors the exact import path used by the helper packs at runtime (the
+    // `from helpers.<pack> import <fn>` form). The package import triggers
+    // framework.py auto-register; the contract is that the import succeeds AND
+    // stderr stays silent in default mode.
     const script = [
       "import sys",
       `sys.path.insert(0, ${JSON.stringify(SRC_PYTHON)})`,
       `sys.path.insert(0, ${JSON.stringify(HELPERS_DIR)})`,
-      "from helpers.credentials_store import set_key",
-      "print('OK', callable(set_key))",
+      "from helpers.text import lines",
+      "print('OK', callable(lines))",
     ].join("\n");
     const r = runPy(script, { POLYREPL_FRAMEWORK_DEBUG: undefined });
     expect(r.status).toBe(0);

@@ -49,7 +49,6 @@ import {
   resolveHelpersPayload,
   suggestHelperForError,
 } from "../repl/capabilities.js";
-import { loadIntoEnv as loadCredentialIntoEnv } from "../repl/credential_env.js";
 import { recallLocale } from "../i18n/index.js";
 import {
   buildContextReadSnippet,
@@ -167,7 +166,6 @@ export const pyreplTool = {
 
         // RF-typesafeai-credential-ts: best-effort load of TYPESAFE_API_KEY from disk
     // so TS-side Jev entry points can see it. Idempotent.
-    try { loadCredentialIntoEnv(); } catch { /* never break the turn on credential I/O */ }
 
 const t0 = Date.now();
     // F-REPLCORE-02a (jev D5): the interpreter bootstrap lives INSIDE the try that

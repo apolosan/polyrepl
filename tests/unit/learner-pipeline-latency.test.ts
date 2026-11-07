@@ -20,7 +20,6 @@ import * as path from "node:path";
 import {
   runLearnerPipeline,
   resetLearnerPipelineForTests,
-  JEV_CAP_MS,
   type LearnerPipelineInput,
 } from "../../src/repl/learner-pipeline.js";
 import { rememberLearningActive } from "../../src/repl/learning-flag.js";
@@ -162,7 +161,6 @@ function baseInput(
     clearTimeoutFn: timers.clearTimeoutFn,
     turnEntryMs: clock.t,
     narrativeTotalMs: 12_000,
-    jevKernel: null,
     readContext: async () => null,
     writeContext: async () => {},
     ...overrides,
@@ -426,7 +424,7 @@ describe("RF-NARR-DEADLINE D29 + RNF-23: context call count follows previous-gen
   });
 });
 
-describe("RF-NARR-DEADLINE D30: the 1,000 ms caps for recommendations and Jev", () => {
+describe("RF-NARR-DEADLINE D30: the 1,000 ms cap for recommendations", () => {
   it("a stalled recommendations refresh does not block the turn and the section is omitted", async () => {
     const tmp = tmpRoot("narr-rec-");
     try {
@@ -463,44 +461,26 @@ describe("RF-NARR-DEADLINE D30: the 1,000 ms caps for recommendations and Jev", 
     }
   });
 
-  it("a stalled Jev score falls back to the LLM score; the late score never lands", async () => {
-    const tmp = tmpRoot("narr-jev-");
+  it("the reflection reinforcement score is parsed from the sub-LLM prose", async () => {
+    const tmp = tmpRoot("narr-reflect-");
     rememberLearningActive(false, tmp);
-    const saved = process.env[ENV_ENABLE];
-    process.env[ENV_ENABLE] = "1";
     try {
       const c = makeClock();
       const timers = makeTimers();
       const fake = makeFakeQuery(c.clock);
       fake.canned.set("specific", SPECIFIC);
       fake.canned.set("reflection", REFLECTION_SCORED);
-      let resolveJev: ((v: { score: number | null; reason?: string }) => void) | undefined;
-      const jevScoreProvider = {
-        scoreReflection: () =>
-          new Promise<{ score: number | null; reason?: string }>((resolve) => {
-            resolveJev = resolve;
-          }),
-      };
-      const p = runLearnerPipeline(
+      const result = await runLearnerPipeline(
         baseInput(tmp, c.clock, timers, {
           llmQuery: fake.query,
-          jevScoreProvider,
         }),
       );
-      await flush();
-      expect(timers.pending.some((h) => !h.cleared && h.ms === JEV_CAP_MS)).toBe(true);
-      timers.fireMs(JEV_CAP_MS);
-      resolveJev?.({ score: 9 });
-      const result = await p;
       expect(parseReinforcementScore(result.reflection)).toBe(7);
     } finally {
-      if (saved === undefined) delete process.env[ENV_ENABLE];
-      else process.env[ENV_ENABLE] = saved;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
-
 describe("RF-NARR-DEADLINE D33: expiry stops calls and writes, degradation never throws", () => {
   it("mid-flight expiry: merge never starts and no post-expiry write happens", async () => {
     const tmp = tmpRoot("narr-exp-");
