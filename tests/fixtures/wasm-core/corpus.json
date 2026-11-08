@@ -760,6 +760,19 @@
       "expected": "situation unavailable - empty answer\n- language: js\n- interpretation: deterministic (no sub-LLM output)"
     },
     {
+      "id": "narrative-fallback/situation-bom-trim",
+      "op": "NARRATIVE_FALLBACK",
+      "input": {
+        "kind": "situation",
+        "reason": "situation unavailable - BOM",
+        "envBody": "﻿  runtime facts: node 22, linux ﻿",
+        "contextGeneral": "﻿the agent fixed the budget \t",
+        "language": "js",
+        "turn": 1
+      },
+      "expected": "situation unavailable - BOM\n- language: js\n- turn: 1\n- env: runtime facts: node 22, linux\n- context: the agent fixed the budget\n- interpretation: deterministic (no sub-LLM output)"
+    },
+    {
       "id": "truncate-head/0/-/-",
       "op": "TRUNCATE_HEAD",
       "input": {

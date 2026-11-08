@@ -19,7 +19,7 @@
 //   RF-NARR-RES-05  [RECOMMENDED_ACTIONS] refreshes even when the situation degraded;
 //   RF-NARR-RES-06  the deterministic fallback is pure and bounded.
 import { describe, expect, it } from "vitest";
-import * as fs from "node:fs";
+import { rmrf } from "../helpers/tmpdir.js";
 import { runLearnerPipeline } from "../../src/repl/learner-pipeline.js";
 import {
   buildReflectionFallback,
@@ -66,7 +66,7 @@ describe("RF-NARR-RES-01: a long script must not silence the narrative", () => {
       expect(result.reflection).toContain("NARRATIVE_DEADLINE_EXCEEDED");
       expect(result.situationSection).toContain("node 22");
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 });
@@ -82,7 +82,7 @@ describe("RF-NARR-RES-02/03: the reflection always carries evidence", () => {
       expect(result.reflection).toContain("duration_ms: 5");
       expect(result.reflection).toContain("status: ok");
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
   it("RF-NARR-RES-03: a failing sub-LLM keeps the notice and appends the evidence", async () => {
@@ -99,7 +99,7 @@ describe("RF-NARR-RES-02/03: the reflection always carries evidence", () => {
       expect(result.reflection).toContain("duration_ms: 5");
       expect(result.reflection).toContain("action: lua script");
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 });
@@ -127,7 +127,7 @@ describe("RF-NARR-RES-04: the situation always carries the environment facts", (
       expect(result.situationSection).toContain("NARRATIVE_DEADLINE_EXCEEDED");
       expect(result.situationSection).toContain("node 22");
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 });
@@ -159,7 +159,7 @@ describe("RF-NARR-RES-05: the recommendations refresh independently", () => {
       );
       expect(requested).toBe(1);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 
@@ -205,7 +205,7 @@ describe("RF-NARR-RES-05: the recommendations refresh independently", () => {
       expect(second.situationSection).toBe(first.situationSection);
       expect(requested, "a degraded fallback must not freeze the recommendations").toBe(2);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 });

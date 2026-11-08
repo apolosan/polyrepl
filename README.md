@@ -203,7 +203,7 @@ from Rust to a `wasm32-unknown-unknown` module and shipped as `dist/polyrepl_cor
 |---|---|
 | Host imports | **zero** (no WASI, no `wasmtime`, no runtime dependency) |
 | Instantiation | 0.12 ms (plain `WebAssembly.instantiate`) |
-| Conformance | 62 golden cases replayed by `cargo test` AND by the shipped binary |
+| Conformance | 63 golden cases replayed by `cargo test` AND by the shipped binary |
 | Fallback | the TypeScript implementation (the executable specification) |
 
 The core is OPTIONAL: a missing or corrupt binary degrades to the TypeScript path

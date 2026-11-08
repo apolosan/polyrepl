@@ -383,6 +383,7 @@ const NARRATIVE_SITUATION_CASES: Array<{
   id: string;
   fields: SituationFallbackInput;
 }> = [
+
   {
     id: "narrative-fallback/situation",
     fields: {
@@ -409,6 +410,21 @@ const NARRATIVE_SITUATION_CASES: Array<{
       reason: "situation unavailable - empty answer",
       envBody: "",
       language: "js",
+    },
+  },
+  {
+    id: "narrative-fallback/situation-bom-trim",
+    fields: {
+      // RF-NARR-RES-06 parity edge (round-2 review P2): JS `String.prototype`
+      // `.trim()` strips U+FEFF (ZWNBSP/BOM) in addition to White_Space; Rust
+      // `str::trim()` does NOT. The vector pins both trimmed fields carrying
+      // BOM padding: the TypeScript spec strips it, so the corpus case must
+      // FAIL on the Rust port until the trim helper matches the spec.
+      reason: "situation unavailable - BOM",
+      envBody: "\uFEFF\u00A0 runtime facts: node 22, linux \uFEFF",
+      contextGeneral: "\uFEFFthe agent fixed the budget \t",
+      language: "js",
+      turn: 1,
     },
   },
 ];

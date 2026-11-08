@@ -10,6 +10,7 @@
 //     advisory text with a different colour;
 //   - the WASM envelope path and the TypeScript fallback render the SAME notice.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { rmrf } from "../../helpers/tmpdir.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -41,7 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   setLiveLocaleForTests("en-us", process.cwd());
   setSyncCoreEnabled(true);
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+  rmrf(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
 });
 
 describe("RF-SF-05: the [RECOMMENDED_ACTIONS] notice follows the strict-follow switch", () => {

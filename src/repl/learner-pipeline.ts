@@ -113,6 +113,13 @@ export interface LearnerPipelineInput {
   learnerPython?: LearnerPythonOptions;
   /** Test seam for the recommendations refresh channel (production resolves one). */
   recommendChannel?: LearnerTurnChannel;
+  /**
+   * RF-2015 test seam: inject the interpreter resolver instead of the internal
+   * probe chain. Only honored on the thunk branch (`learnerPython` unset and no
+   * fresh situation); otherwise `runLearnerPipeline` short-circuits and leaves
+   * this undefined — existing behavior preserved.
+   */
+  resolvePython?: (signal: AbortSignal) => Promise<LearnerPythonOptions>;
   /** Language-specific read of `AGENT_STATE.context` (base64 JSON frame). */
   readContext: () => Promise<PreviousContext | null>;
   /** Language-specific write of `AGENT_STATE.context`. */
@@ -617,21 +624,21 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
         onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
       });
     }
+    const resolvePythonForCli =
+      (signal: AbortSignal): Promise<LearnerPythonOptions> =>
+        learnerCliOptionsFor(input.projectRoot, {
+          // An ABORTED resolution unwinds into this sink during teardown;
+          // journaling there would recreate .agent/ while the test rmdir
+          // walks the root (ENOTEMPTY). Only real failures are journal-worthy.
+          onDegrade: (reason) => {
+            if (!signal.aborted) appendEvent(journalPath, { event: "learner_python_unresolved", reason });
+          },
+        },
+        signal,
+      );
     const resolvePython =
       input.learnerPython === undefined && freshSituation === undefined
-        ? (signal: AbortSignal): Promise<LearnerPythonOptions> =>
-            learnerCliOptionsFor(
-              input.projectRoot,
-              {
-                // An ABORTED resolution unwinds into this sink during teardown;
-                // journaling there would recreate .agent/ while the test rmdir
-                // walks the root (ENOTEMPTY). Only real failures are journal-worthy.
-                onDegrade: (reason) => {
-                  if (!signal.aborted) appendEvent(journalPath, { event: "learner_python_unresolved", reason });
-                },
-              },
-              signal,
-            )
+        ? input.resolvePython ?? resolvePythonForCli
         : undefined;
     kickBackgroundRecommend({
       projectRoot: input.projectRoot,

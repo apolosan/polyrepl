@@ -17,7 +17,7 @@
 //   RF-NARR-LAT-05  the reflection prompt bounds the findings (fits the budget);
 //   RF-NARR-LAT-06  a reflection outliving the old 12 s window still lands;
 import { describe, expect, it } from "vitest";
-import * as fs from "node:fs";
+import { rmrf } from "../helpers/tmpdir.js";
 import { createHostRegistryBackend, type HostRegistryLike } from "../../src/rlm/backend.js";
 import { narrativeQueryFor } from "../../src/repl/rlm-wiring.js";
 import { rememberLearningActive } from "../../src/repl/learning-flag.js";
@@ -124,7 +124,7 @@ describe("RF-NARR-LAT-04: every narrative phase requests a bounded body", () => 
       expect(seen.get("reflection")).toBe(REFLECTION_MAX_TOKENS);
       expect(seen.get("situation")).toBe(SITUATION_MAX_TOKENS);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 });
@@ -146,7 +146,7 @@ describe("RF-NARR-LAT-05: the reflection body fits its token budget", () => {
       await runLearnerPipeline(baseInput(tmp, c.clock, timers, { llmQuery: query }));
       expect(reflectionPrompt).toContain("At most 8 findings");
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
 });
@@ -169,7 +169,7 @@ describe("RNF-NARR-LAT-01: the reflection phase window covers the measured laten
       const result = await pending;
       expect(result.reflection).toContain("[score:+7]");
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+      rmrf(tmp, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
     }
   });
   it("RNF-NARR-LAT-02: the reflection phase cap stays inside the 20 s user contract", () => {

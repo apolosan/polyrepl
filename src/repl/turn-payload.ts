@@ -35,7 +35,7 @@ export interface ToolTurn {
   durationMs: number;
 }
 
-export type TurnPayload =
+type TurnPayload =
   | { kind: "code"; code: string }
   | { kind: "tool"; tool: ToolTurn };
 
@@ -104,7 +104,7 @@ export function renderToolCall(tool: string, args: unknown): string {
   return `${tool}(${JSON.stringify(obj)})`;
 }
 
-export interface ToolTurnResultOptions {
+interface ToolTurnResultOptions {
   /**
    * RF-ANY-18b: render the failure text ONCE. The shell backend already does this
    * (it feeds the tool text as `output` and keeps `error` empty); the other five

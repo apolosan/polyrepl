@@ -63,7 +63,7 @@ export interface EnvelopeInput {
     }
     | { ok: false; reason: string };
 }
-export interface EnvelopeSection {
+interface EnvelopeSection {
   /**
    * Section marker label (e.g. "ENV", "STATE", "INPUT", "OUTPUT", "END").
    * "DUMP" is deliberately ABSENT (RF-UX-NODUMP): this union is the WRITER's
@@ -431,7 +431,7 @@ export function buildCollapsedPreview(
 // exceeded, a truncation marker is appended on a single line.
 export const INTELLIGENCE_CAP_CHARS = 600;
 
-export interface IntelligenceSection {
+interface IntelligenceSection {
   advice: {
     missing_imports: string[];
     risk_flags: string[];

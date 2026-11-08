@@ -56,7 +56,8 @@ import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
 
 const extensionRootPath = resolveExtensionRoot();
-export const JSREPL_VERSION: string = getPolyreplVersion();
+// RF-96 alias: no external importer (verified by repo-wide -w grep); used only by the [ENV] line below.
+const JSREPL_VERSION: string = getPolyreplVersion();
 
 /** Per-project session pool (one ReplSession per projectRoot, JS backend). */
 const sessionByRoot = new Map<string, ReplSession>();

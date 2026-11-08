@@ -11,6 +11,7 @@
 //   - a bare "strict-follow" reports the status; an invalid usage NEVER changes state;
 //   - a corrupt state file fails SAFE (both OFF) and the corruption is visible.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rmrf } from "../../helpers/tmpdir.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -34,7 +35,7 @@ beforeEach(() => {
 
 afterEach(() => {
   warn.mockRestore();
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+  rmrf(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
 });
 
 function statePath(): string {

@@ -24,7 +24,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type {
   AgentToolResult,
-  ExtensionAPI,
   Theme,
   ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
@@ -135,8 +134,6 @@ export const juliaReplTool = {
     ctx?: {
       cwd?: string;
       sessionManager?: { getSessionId?: () => unknown };
-      modelRegistry?: unknown;
-      model?: unknown;
     },
   ): Promise<AgentToolResult<Record<string, unknown>>> {
     if (signal?.aborted) throw new Error("[CANCELLED] julia turn aborted before start");

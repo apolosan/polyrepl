@@ -4,6 +4,7 @@
 //   "polyrepl / JSREPL: turn failed: session.runTurn is not a function"
 // (the delegate called a nonexistent session API and never started a session).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { rmrf } from "../helpers/tmpdir.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -27,7 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   killAllJsReplForTests();
   resetLiveLanguageForTests();
-  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  rmrf(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 interface ToolResult {

@@ -9,6 +9,7 @@
 //   - an invalid usage reports the usage line and changes NOTHING;
 //   - the new subdomain is discoverable in the menu AND in the panel (parity).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rmrf } from "../helpers/tmpdir.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -34,7 +35,7 @@ afterEach(() => {
   process.chdir(originalCwd);
   resetLiveLanguageForTests();
   setLiveLocaleForTests("en-us", process.cwd());
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+  rmrf(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
 });
 
 function makeFakePi() {

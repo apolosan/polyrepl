@@ -13,6 +13,7 @@
 // RF-2003/RF-2004 (JS surface): [SITUATION] and the recorded pair receive the rolling
 //   context (learner ON).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rmrf } from "../helpers/tmpdir.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -71,7 +72,7 @@ beforeEach(() => {
 afterEach(() => {
   killAllJsReplForTests();
   resetLearnerPythonCacheForTests();
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  rmrf(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 type Ctx = Parameters<typeof jsreplTool.execute>[4];

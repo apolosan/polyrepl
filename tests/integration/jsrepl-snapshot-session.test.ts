@@ -6,6 +6,7 @@
 // restore snippet was syntactically invalid the whole JSREPL was unusable in any project
 // that already had a snapshot on disk.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { rmrf } from "../helpers/tmpdir.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   killAllJsReplForTests();
-  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  rmrf(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe("RF-795/RF-768: JSREPL startup restores an existing snapshot (field symptom)", () => {

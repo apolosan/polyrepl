@@ -4,7 +4,8 @@
 // [SHREPL] envelope, persists AGENT_STATE across calls and honors the one-shot
 // [HELPERS] gate.
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from "node:fs";
+import { rmrf } from "../helpers/tmpdir.js";
+import { mkdtempSync, existsSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { shellreplTool, resetShellSessionsForTests, shellStatePath } from "../../src/tools/shellrepl.js";
@@ -25,7 +26,7 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 afterEach(() => {
   resetShellSessionsForTests();
   resetHelpersGateForTests();
-  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  for (const d of dirs) rmrf(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   dirs.length = 0;
 });
 

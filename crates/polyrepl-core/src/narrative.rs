@@ -15,6 +15,30 @@ fn num(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(trunc_i64).unwrap_or(0)
 }
 
+/// Matches JavaScript `String.prototype.trim()` exactly (RF-NARR-RES-06,
+/// ADR-0025 §2: the TypeScript spec is the executable specification). JS trims
+/// White_Space PLUS ZWNBSP/BOM (U+FEFF); Rust `str::trim()` only trims
+/// White_Space, so a U+FEFF would survive the port and diverge the body
+/// byte-for-byte. One helper serves both trim sites (env + context).
+fn trim_like_js(s: &str) -> &str {
+    let is_js_whitespace = |c: char| c.is_whitespace() || c == '\u{FEFF}';
+    let head = s
+        .char_indices()
+        .find(|(_, c)| !is_js_whitespace(*c))
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    if head == s.len() {
+        return "";
+    }
+    let tail = s
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !is_js_whitespace(*c))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    &s[head..tail]
+}
+
 fn cap_chars(s: String) -> String {
     if s.chars().count() <= FALLBACK_TEXT_CAP {
         s
@@ -54,12 +78,12 @@ pub fn build(input: &[u8]) -> Vec<u8> {
                 lines.push(format!("- turn: {}", turn));
             }
             let env = text(&v, "envBody");
-            if !env.trim().is_empty() {
-                lines.push(format!("- env: {}", env.trim()));
+            if !trim_like_js(&env).is_empty() {
+                lines.push(format!("- env: {}", trim_like_js(&env)));
             }
             let ctx = text(&v, "contextGeneral");
-            if !ctx.trim().is_empty() {
-                lines.push(format!("- context: {}", ctx.trim()));
+            if !trim_like_js(&ctx).is_empty() {
+                lines.push(format!("- context: {}", trim_like_js(&ctx)));
             }
             lines.push("- interpretation: deterministic (no sub-LLM output)".to_string());
             lines.join("\n")
@@ -99,6 +123,27 @@ mod tests {
 
     /// RF-NARR-RES-06: fractional numeric fields TRUNCATE like TypeScript
     /// `Math.trunc` — never rejected into 0, never dropped from the body.
+    /// RF-NARR-RES-06: the trim contract matches JS `String.prototype.trim()` —
+    /// U+FEFF (ZWNBSP/BOM) is stripped like White_Space, on BOTH fields, at both
+    /// the presence check and the emission (an env of only BOM padding emits no
+    /// `- env:` line, exactly as the TypeScript spec does).
+    #[test]
+    fn rf_narr_res_06_trim_matches_the_js_trim_set() {
+        // BOM-only env: JS `"".trim()` equivalent — no `- env:` line at all.
+        let bom_only = text_of(
+            r#"{"kind":"situation","reason":"r","language":"js","envBody":"\uFEFF"}"#,
+        );
+        assert!(!bom_only.contains("- env:"), "{bom_only}");
+        // A real U+FEFF in both fields is stripped; inner content survives.
+        let trimmed = text_of(
+            r#"{"kind":"situation","reason":"r","language":"js","envBody":"\uFEFF facts \uFEFF","contextGeneral":"\uFEFFctx\t"}"#,
+        );
+        assert!(trimmed.contains("- env: facts"), "{trimmed}");
+        assert!(trimmed.contains("- context: ctx"), "{trimmed}");
+        // Rust `str::trim` keeps U+FEFF — the pre-fix divergence is pinned shut.
+        assert!(!trimmed.contains('\u{FEFF}'), "{trimmed}");
+    }
+
     #[test]
     fn rf_narr_res_06_fractional_numeric_fields_truncate_like_typescript() {
         let reflection = text_of(
