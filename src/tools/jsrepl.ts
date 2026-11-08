@@ -5,7 +5,6 @@
 // collapses to the ## [JSREPL] preview. The delegate drives the REAL session
 // API (ReplSession + JsBackend) — regression guard for the field report
 //   "polyrepl / JSREPL: turn failed: session.runTurn is not a function".
-import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   type Theme,
   type AgentToolResult,
@@ -273,7 +272,6 @@ export const jsreplTool = {
       const reflection = pipeline.reflection;
 
       const envelope = buildEnvelope({
-        strictFollowReflection: recallStrictFollow(projectRoot).reflection,
         mcp: mcpSectionForTurn(projectRoot),
         env,
         stateKeys,
@@ -290,7 +288,7 @@ export const jsreplTool = {
         // the six backends, but buildEnvelope no longer renders a [DUMP] section.
         // The journal keeps `dumpOk` as before — the outcome never disappears.
         dump,
-      });
+      }, { projectRoot });
       lastStateKeys.set(projectRoot, stateKeys);
 
       // RF-2004: register the (environment, action, SCORE) pair of this turn.

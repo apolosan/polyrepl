@@ -17,7 +17,6 @@
 // and the learner pipeline produces [CONTEXT]/[SITUATION]/
 // [RECOMMENDED_ACTIONS]/[LEARNING]/[REFLECTION]/telemetry/pair/consolidation
 // for shell turns too.
-import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import { Type } from "typebox";
 // RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
 // output cap and the markdown theme — the truncation lives in the WASM
@@ -256,7 +255,6 @@ export const shellreplTool = {
         });
       } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
-        strictFollowReflection: recallStrictFollow(projectRoot).reflection,
         mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
         stateKeys: [],
@@ -265,7 +263,7 @@ export const shellreplTool = {
         // F-REPLCORE-07: an OS/interpreter message is clamped to the RF-ANY-11 bound.
         output: `Shell session error: ${describeError(e)}`,
         dump: { ok: false as const, reason: "session error" },
-      });
+      }, { projectRoot });
       // F-REPLCORE-06: the infra-failure envelope is model-facing text and goes
       // through the same 50KB/2000-line gate as every other turn.
       const capped = capModelText(envelope, projectRoot);
@@ -381,7 +379,6 @@ export const shellreplTool = {
     lastStateKeys.set(projectRoot, stateKeys);
 
     const envelope = buildEnvelope({
-      strictFollowReflection: recallStrictFollow(projectRoot).reflection,
       mcp: mcpSectionForTurn(projectRoot),
       env: {
         lang: "shell",
@@ -404,7 +401,7 @@ export const shellreplTool = {
       context: pipeline.contextSection,
       reflection: pipeline.reflection,
       dump: dumpSection,
-    });
+    }, { projectRoot });
 
     await recordLearnerTurn({
       projectRoot,

@@ -37,10 +37,10 @@ export const CORE_OP = {
   CONTEXT_SUGGEST_KEY: 50,
   /** Find a context entry by topic overlap (`context-store.ts::findContextByTopic`). */
   CONTEXT_FIND_BY_TOPIC: 51,
-  /** Build the deterministic narrative fallback body (`narrative-fallback.ts::buildReflectionFallback|buildSituationFallback`). */
-  NARRATIVE_FALLBACK: 60,
   /** Parse the context read-back output (`context.ts::parseContextReadOutput`). */
   CONTEXT_PARSE_READ_OUTPUT: 52,
+  /** Build the deterministic narrative fallback body (`narrative-fallback.ts::buildReflectionFallback|buildSituationFallback`). */
+  NARRATIVE_FALLBACK: 60,
 } as const;
 
 /** The operation identifier type. */

@@ -70,12 +70,12 @@ describe("RF-SF-05: the [RECOMMENDED_ACTIONS] notice follows the strict-follow s
 
 describe("RF-SF-06: the [REFLECTION] notice follows the strict-follow switch", () => {
   it("RF-SF-06: OFF keeps the shipped advisory notice", () => {
-    expect(getReflectionNotice(false)).toContain("reflective guidance");
-    expect(getReflectionNotice(false)).not.toMatch(/at least one/i);
+    expect(getReflectionNotice({ strict: false })).toContain("reflective guidance");
+    expect(getReflectionNotice({ strict: false })).not.toMatch(/at least one/i);
   });
 
   it("RF-SF-06: ON replaces it with a notice that OBLIGES one reflection finding", () => {
-    const strict = getReflectionNotice(true);
+    const strict = getReflectionNotice({ strict: true });
     expect(strict).not.toContain("reflective guidance");
     expect(strict).toMatch(/at least one/i);
     expect(strict).toMatch(/execute|modify/i);
@@ -83,7 +83,7 @@ describe("RF-SF-06: the [REFLECTION] notice follows the strict-follow switch", (
 
   it("RNF-SF-05: the pt-BR locale carries its own strict reflection notice", () => {
     setLiveLocaleForTests("pt-br", process.cwd());
-    const strict = getReflectionNotice(true);
+    const strict = getReflectionNotice({ strict: true });
     expect(strict).toMatch(/pelo menos uma/i);
   });
 });

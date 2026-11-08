@@ -55,6 +55,7 @@ let root = "";
 let countFile = "";
 let homeBackup: string | undefined;
 let depotBackup: string | undefined;
+let uvOfflineBackup: string | undefined;
 
 function envelopeOf(result: { content: Array<{ type: string; text?: string }> }): string {
   return result.content.find((c) => c.type === "text")?.text ?? "";
@@ -86,6 +87,13 @@ beforeEach(() => {
   process.env.HOME = root; // isolate user-level MCP configs
   // HOME rotation must not hide Julia's package depot (precompiled stdlib).
   if (homeBackup) process.env.JULIA_DEPOT_PATH = depotBackup ?? path.join(homeBackup, ".julia");
+  // Restriction 15 (c), infrastructure-only: a cold per-test uv cache makes uv
+  // resolve pythons and wheels over the network (30-60 s), blowing the 30 s cap
+  // and racing the teardown rmdir (ENOTEMPTY). Hermetic uv fails fast instead;
+  // no assertion changes behaviour.
+  uvOfflineBackup = process.env.UV_OFFLINE;
+  process.env.UV_OFFLINE = "1";
+  process.env.UV_NO_CACHE = "1";
   const server = path.join(root, "fake-server.mjs");
   fs.writeFileSync(server, FAKE_SERVER);
   countFile = path.join(root, "executions.log");
@@ -129,6 +137,9 @@ afterEach(async () => {
   resetMcpTurnForTests();
   resetLiveLanguageForTests();
   if (homeBackup !== undefined) process.env.HOME = homeBackup;
+  if (uvOfflineBackup === undefined) delete process.env.UV_OFFLINE;
+  else process.env.UV_OFFLINE = uvOfflineBackup;
+  delete process.env.UV_NO_CACHE;
   if (depotBackup !== undefined) process.env.JULIA_DEPOT_PATH = depotBackup;
   else delete process.env.JULIA_DEPOT_PATH;
   fs.rmSync(root, { recursive: true, force: true });

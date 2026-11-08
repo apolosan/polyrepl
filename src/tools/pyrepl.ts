@@ -7,7 +7,6 @@
 //
 // `renderResult` returns a `Markdown` component (from `@earendil-works/pi-tui`)
 // whose theme is wired to `markdownTheme()` (from `@earendil-works/pi-coding-agent`).
-import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   type Theme,
   type AgentToolResult,
@@ -64,7 +63,7 @@ import {
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
-import { runLearnerPipeline } from "../repl/learner-pipeline.js";
+import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { ReplSession, TurnSessionPool } from "../repl/session.js";
@@ -100,6 +99,10 @@ export { setHelpersSectionVisible, consumeHelpersSection } from "../repl/helpers
 export async function resetSessionsForTests(): Promise<void> {
   await sessionPool.reset();
   lastStateKeys.clear();
+  // The fire-and-track recommend worker (and the uv probe it may spawn) writes into
+  // the project root; stop it so a test teardown never races the background writer
+  // (ENOTEMPTY). jsrepl/shellrepl already do this — the seam stays identical.
+  resetLearnerPipelineForTests();
 }
 
 async function getSession(projectRoot: string): Promise<ReplSession> {
@@ -372,9 +375,8 @@ const t0 = Date.now();
     // there now, under the adaptive per-turn deadline).
     const learningActive = pipeline.learningActive;
     const learningSections = pipeline.learningSections;
-const envelope = buildEnvelope({
-  strictFollowReflection: recallStrictFollow(projectRoot).reflection,
-  mcp: mcpSectionForTurn(projectRoot),
+    const envelope = buildEnvelope({
+      mcp: mcpSectionForTurn(projectRoot),
       env,
       stateKeys,
       agentVersion: session.agentVersion,
@@ -385,37 +387,36 @@ const envelope = buildEnvelope({
       helpers: helpersCatalog,
       learning: learningSections.learning,
       context: contextSection,
-  situation: learningSections.situation,
-  recommendedActions: learningSections.recommendedActions,
+      situation: learningSections.situation,
+      recommendedActions: learningSections.recommendedActions,
       // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
       dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
       reflection: pipeline.reflection,
+    }, { projectRoot });
 
-    });
-
-// RF-2004: register the (environment, action, SCORE) pair of this turn. The score is the
-// [reinforcement] [score:+/-N] value carried by the reflection; it is MANDATORY and is
-// rejected by the Python validator when absent or outside [-10, +10] (RNF-2008).
-if (learningActive) {
-  const turnScore = parseReinforcementScore(envelope);
-  if (turnScore !== undefined) {
-    await runRecordTurnCli(
-      projectRoot,
-      pipeline.situationFresh,
-      actionTextForTurn(pipeline.contextGeneral, turnInput),
-      turnScore,
-      undefined,
-      {
-        pythonBin: session.interpreterBin || undefined,
-        argvPrefix: session.interpreterArgv.slice(1),
-        ...(signal ? { signal } : {}),
-        onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
-      },
-    );
-  } else {
-    appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
-  }
-}
+    // RF-2004: register the (environment, action, SCORE) pair of this turn. The score is the
+    // [reinforcement] [score:+/-N] value carried by the reflection; it is MANDATORY and is
+    // rejected by the Python validator when absent or outside [-10, +10] (RNF-2008).
+    if (learningActive) {
+      const turnScore = parseReinforcementScore(envelope);
+      if (turnScore !== undefined) {
+        await runRecordTurnCli(
+          projectRoot,
+          pipeline.situationFresh,
+          actionTextForTurn(pipeline.contextGeneral, turnInput),
+          turnScore,
+          undefined,
+          {
+            pythonBin: session.interpreterBin || undefined,
+            argvPrefix: session.interpreterArgv.slice(1),
+            ...(signal ? { signal } : {}),
+            onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
+          },
+        );
+      } else {
+        appendEvent(journalPath, { event: "pair_skipped", reason: "no-reinforcement-score" });
+      }
+    }
     const envelopeBytes = Buffer.byteLength(envelope);
     // RF-580/581/582: AUTOMATIC learning telemetry for EVERY turn (independent of what the model
     // did) plus the DETACHED consolidation trigger. Failures here never affect the turn.

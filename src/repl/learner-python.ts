@@ -57,9 +57,14 @@ export function isJsInterpreterBinary(bin: string): boolean {
   return base === "node" || base === "nodejs" || base.startsWith("node") && /[0-9.-]/.test(base.slice(4));
 }
 
-function defaultDiscover(projectRoot: string): () => Promise<LearnerPythonDiscovery> {
+function defaultDiscover(
+  projectRoot: string,
+  signal?: AbortSignal,
+): () => Promise<LearnerPythonDiscovery> {
   return async () => {
-    const discovery = await new PythonBackend().discover({ projectRoot });
+    // RF-NARR-RES-05 round-2: the resolution may be aborted (test teardown) —
+    // the signal cancels the uv probe chain instead of leaving it running.
+    const discovery = await new PythonBackend().discover({ projectRoot, ...(signal !== undefined ? { signal } : {}) });
     return { bin: discovery.bin, version: discovery.version, args: discovery.args ?? [] };
   };
 }
@@ -74,9 +79,10 @@ function defaultDiscover(projectRoot: string): () => Promise<LearnerPythonDiscov
 export async function resolveLearnerPython(
   projectRoot: string,
   opts: LearnerPythonOptions = {},
+  signal?: AbortSignal,
 ): Promise<LearnerPythonCommand | undefined> {
   if (cache.has(projectRoot)) return cache.get(projectRoot);
-  const discover = opts.discover ?? defaultDiscover(projectRoot);
+  const discover = opts.discover ?? defaultDiscover(projectRoot, signal);
   let resolved: LearnerPythonCommand | undefined;
   try {
     const found = await discover();
@@ -101,8 +107,9 @@ export async function resolveLearnerPython(
 export async function learnerCliOptionsFor(
   projectRoot: string,
   opts: LearnerPythonOptions = {},
+  signal?: AbortSignal,
 ): Promise<{ pythonBin?: string; argvPrefix?: string[] }> {
-  const resolved = await resolveLearnerPython(projectRoot, opts);
+  const resolved = await resolveLearnerPython(projectRoot, opts, signal);
   if (!resolved) return {};
   return { pythonBin: resolved.command, argvPrefix: resolved.argvPrefix };
 }

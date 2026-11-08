@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentMcpTurn, type McpTurnBudget } from "../mcp/turn-budget.js";
+import { resetLearnerPipelineForTests } from "./learner-pipeline.js";
+import { stopConsolidationsForTests } from "./learning-telemetry.js";
 
 const BRIDGE_PATH = resolve(fileURLToPath(import.meta.url), "../../julia/bridge.jl");
 const PROJECT_PATH = dirname(BRIDGE_PATH);
@@ -202,6 +204,11 @@ export function getJuliaSession(projectRoot = ""): JuliaReplSession {
   return session;
 }
 export function resetJuliaSessionsForTests(): void {
+  stopConsolidationsForTests();
   for (const session of sessions.values()) session.kill();
   sessions.clear();
+  // The Julia turns run the shared learner pipeline too; its background
+  // recommend worker and detached consolidation writer both touch the project
+  // root, so the reset must stop them or teardown races them (ENOTEMPTY).
+  resetLearnerPipelineForTests();
 }

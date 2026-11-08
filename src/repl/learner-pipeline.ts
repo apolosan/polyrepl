@@ -261,6 +261,16 @@ function kickBackgroundRecommend(opts: {
   channel?: LearnerTurnChannel;
   timeoutMs: number;
   signal?: AbortSignal;
+  /**
+   * RF-2015 resolution OFF the turn's critical path: when the caller supplies a
+   * Python there is nothing to resolve (the thunk is omitted); otherwise the
+   * resolution is AWAITED INSIDE the tracked background job — one per root,
+   * abort-bound — so a turn never waits for the interpreter probe chain
+   * (PythonBackend.discover spawns uv probes; under the MCP harness HOME is
+   * the tmp project root, so an on-turn probe hung the turn 30 s and left the
+   * uv child writing into the tmpdir at teardown — the MCP-regression ENOTEMPTY).
+   */
+  resolvePython?: (signal: AbortSignal) => Promise<LearnerPythonOptions>;
   onError: (info: LearnerCliFailure) => void;
 }): boolean {
   const { projectRoot } = opts;
@@ -277,6 +287,9 @@ function kickBackgroundRecommend(opts: {
     let reported = false;
     const reportError = (info: LearnerCliFailure): void => {
       if (reported) return;
+      // Teardown guard: an aborted job unwinding into the sink would journal
+      // into .agent/ while the test rmdir walks the root (ENOTEMPTY).
+      if (abort.signal.aborted) return;
       reported = true;
       try {
         opts.onError(info);
@@ -285,9 +298,25 @@ function kickBackgroundRecommend(opts: {
       }
     };
     try {
+      // The resolution runs here (inside the job): an aborted job never spawns
+      // a worker, and a resolution aborted mid-flight is discarded instead of
+      // racing a teardown. The job's abort signal cancels the uv probe chain.
+      let resolvedPython: LearnerPythonOptions | undefined;
+      if (opts.resolvePython !== undefined && !abort.signal.aborted) {
+        // The job's abort travels WITH the resolution: an aborted job kills its
+        // in-flight uv probe child instead of leaving it running at teardown.
+        resolvedPython = await opts.resolvePython(abort.signal);
+      }
+      if (abort.signal.aborted) return;
+      const effectivePython: LearnerPythonOptions = resolvedPython
+        ? {
+            pythonBin: opts.pythonBin ?? resolvedPython.pythonBin,
+            argvPrefix: opts.argvPrefix ?? resolvedPython.argvPrefix,
+          }
+        : { pythonBin: opts.pythonBin, argvPrefix: opts.argvPrefix };
       const { command, argvPrefix } = resolveLearnerCommand({
-        ...(opts.pythonBin !== undefined ? { pythonBin: opts.pythonBin } : {}),
-        ...(opts.argvPrefix !== undefined ? { argvPrefix: opts.argvPrefix } : {}),
+        ...(effectivePython.pythonBin !== undefined ? { pythonBin: effectivePython.pythonBin } : {}),
+        ...(effectivePython.argvPrefix !== undefined ? { argvPrefix: effectivePython.argvPrefix } : {}),
       });
       let runtimeDir = "";
       try {
@@ -298,8 +327,8 @@ function kickBackgroundRecommend(opts: {
       channel = opts.channel ?? learnerChannelFor({ command, argvPrefix, runtimeDir, cwd: projectRoot, lane: "recommend" });
       job.channel = channel;
       await runRecommendCli(projectRoot, opts.envText, opts.topK, {
-        ...(opts.pythonBin !== undefined ? { pythonBin: opts.pythonBin } : {}),
-        ...(opts.argvPrefix !== undefined ? { argvPrefix: opts.argvPrefix } : {}),
+        ...(effectivePython.pythonBin !== undefined ? { pythonBin: effectivePython.pythonBin } : {}),
+        ...(effectivePython.argvPrefix !== undefined ? { argvPrefix: effectivePython.argvPrefix } : {}),
         channel,
         timeoutMs: opts.timeoutMs,
         signal: abort.signal,
@@ -575,12 +604,35 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     job.signature = recommendSignature;
     job.degraded = situationDegraded;
     // The learner CLI is a PYTHON module; backends without a Python session
-    // resolve the interpreter that carries the learning deps (RF-2015).
-    if (!input.learnerPython) {
+    // resolve the interpreter that carries the learning deps (RF-2015). The
+    // resolution stays ON the turn path ONLY where the parent ran it (a FRESH
+    // sub-LLM situation — the record lane then carries the resolved
+    // interpreter). On the degraded/no-sub-LLM path the parent never resolved
+    // here, so the resolution moves INSIDE the tracked background job: the
+    // turn returns without awaiting the uv probe chain (regression fix), the
+    // degrade event, the coalescing, the 30 s budget and the abort/Signal
+    // propagation are unchanged, and `input.learnerPython` short-circuits it.
+    if (!input.learnerPython && freshSituation !== undefined) {
       learnerPython = await learnerCliOptionsFor(input.projectRoot, {
         onDegrade: (reason) => appendEvent(journalPath, { event: "learner_python_unresolved", reason }),
       });
     }
+    const resolvePython =
+      input.learnerPython === undefined && freshSituation === undefined
+        ? (signal: AbortSignal): Promise<LearnerPythonOptions> =>
+            learnerCliOptionsFor(
+              input.projectRoot,
+              {
+                // An ABORTED resolution unwinds into this sink during teardown;
+                // journaling there would recreate .agent/ while the test rmdir
+                // walks the root (ENOTEMPTY). Only real failures are journal-worthy.
+                onDegrade: (reason) => {
+                  if (!signal.aborted) appendEvent(journalPath, { event: "learner_python_unresolved", reason });
+                },
+              },
+              signal,
+            )
+        : undefined;
     kickBackgroundRecommend({
       projectRoot: input.projectRoot,
       envText: recommendEnvText,
@@ -590,6 +642,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       channel: input.recommendChannel,
       timeoutMs: RECOMMEND_BACKGROUND_BUDGET_MS,
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      ...(resolvePython !== undefined ? { resolvePython } : {}),
       onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
     });
   }

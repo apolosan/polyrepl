@@ -48,6 +48,10 @@ export interface DumpOpts {
 }
 export interface DiscoverOpts {
   overrideBin?: string;
+  /** RF-NARR-RES-05 round-2: abort-binding for the learner resolution probe —
+   *  an aborted in-job resolution SIGKILLs the uv probe child instead of
+   *  leaving it running past the turn (the MCP-regression ENOTEMPTY). */
+  signal?: AbortSignal;
   /** Injectable probe (tests) — mirrors interpreter.ts semantics (Lua). */
   probe?: () => Promise<Record<string, boolean>>;
   /** M3b: python discovery options. */

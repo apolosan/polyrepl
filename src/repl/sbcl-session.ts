@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentMcpTurn, type McpTurnBudget } from "../mcp/turn-budget.js";
+import { resetLearnerPipelineForTests } from "./learner-pipeline.js";
+import { stopConsolidationsForTests } from "./learning-telemetry.js";
 
 const BRIDGE_PATH = resolve(fileURLToPath(import.meta.url), "../../sbcl/bridge.lisp");
 const HELPERS_PATH = resolve(dirname(BRIDGE_PATH), "helpers.lisp");
@@ -199,6 +201,11 @@ export function getSbclSession(projectRoot = ""): SbclReplSession {
   return session;
 }
 export function resetSbclSessionsForTests(): void {
+  stopConsolidationsForTests();
   for (const session of sessions.values()) session.kill();
   sessions.clear();
+  // The Lisp turns run the shared learner pipeline too; stop its background
+  // recommend worker and detached consolidation writer so teardown never races
+  // them (ENOTEMPTY).
+  resetLearnerPipelineForTests();
 }

@@ -13,7 +13,6 @@
 // [SITUATION], [RECOMMENDED_ACTIONS], [LEARNING], [REFLECTION] (with
 // [reinforcement]), telemetry and the (environment, action, score) pair.
 // Before this fix `/polyrepl learning on` had no effect on this backend.
-import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import { Type } from "typebox";
 // RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
 // output cap and the markdown theme — the truncation lives in the WASM
@@ -28,8 +27,6 @@ import type {
   ExtensionAPI,
   Theme,
   ToolRenderResultOptions,
-} from "@earendil-works/pi-coding-agent";
-import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
@@ -183,7 +180,6 @@ export const juliaReplTool = {
         });
       } catch { /* journal must never break a turn */ }
       const envelope = buildEnvelope({
-        strictFollowReflection: recallStrictFollow(projectRoot).reflection,
         mcp: mcpSectionForTurn(projectRoot),
         env: { lang: "julia", node: process.version.replace(/^v/, ""), rep: "julia", polyrepl: getPolyreplVersion() },
         stateKeys: [],
@@ -191,7 +187,7 @@ export const juliaReplTool = {
         input: turnInput,
         output: `Julia session error: ${describeError(e)}. Is julia on PATH?`,
         dump: { ok: false as const, reason: "session error" },
-      });
+      }, { projectRoot });
       // F-REPLCORE-06: an infra-failure envelope is model-facing text too — it
       // goes through the same 50KB/2000-line gate (and its message is clamped).
       const capped = capModelText(envelope, projectRoot);
@@ -245,7 +241,6 @@ export const juliaReplTool = {
     lastStateKeys.set(projectRoot, stateKeys);
 
     const envelope = buildEnvelope({
-      strictFollowReflection: recallStrictFollow(projectRoot).reflection,
       mcp: mcpSectionForTurn(projectRoot),
       env: { lang: "julia", node: process.version.replace(/^v/, ""), rep: "julia", polyrepl: getPolyreplVersion() },
       stateKeys,
@@ -262,7 +257,7 @@ export const juliaReplTool = {
       context: pipeline.contextSection,
       reflection: pipeline.reflection,
       dump: dumpSection,
-    });
+    }, { projectRoot });
 
     await recordLearnerTurn({
       projectRoot,

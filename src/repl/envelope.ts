@@ -12,6 +12,8 @@
 // and broke copy/paste. The fenced `text` block is portable and safe.
 import { t, CATALOGS as _CATALOGS_LABELS, recallLocale } from "../i18n/index.js";
 import { isContextDegradationNotice } from "./context.js";
+// RF-SF-06: the shared turn path owns the strict-follow reflection read (see resolveStrictFollow).
+import { recallStrictFollow } from "./strict-follow-flag.js";
 // RF-WASM-01: the envelope also exists in the WebAssembly core
 // (`crates/polyrepl-core/src/envelope.rs`). When the core is warm, rendering
 // delegates to it; the TypeScript implementation below remains the executable
@@ -148,14 +150,14 @@ function buildCanonicalLabelMap(): Map<string, string> {
  * The legacy `REFLECTION_NOTICE` constant has been removed; callers must
  * invoke `getReflectionNotice()` to get the current notice text.
  *
- * RF-SF-02: the notice is chosen by a NAMED option (`{ strict }`) instead of a
- * bare boolean, so a production call states what it is switching on. A bare
- * boolean is still accepted for existing callers and means the same thing.
+ * RF-SF-02: the notice is chosen by a NAMED option (`{ strict }`) so a
+ * production call states what it is switching on. The bare-boolean shape was
+ * never used by any caller (repo-wide grep) and is gone.
  */
-export function getReflectionNotice(options: { strict?: boolean } | boolean = {}): string {
+export function getReflectionNotice(options: { strict?: boolean } = {}): string {
   // No cache: must reflect the active locale on every call.
   // No fallback to a hardcoded `.en` suffix: the active locale is authoritative.
-  const strict = typeof options === "boolean" ? options : options.strict === true;
+  const strict = options.strict === true;
   return t(strict ? "strict_follow.reflection.notice" : "reflection.notice");
 }
 
@@ -166,12 +168,25 @@ export function getReflectionNotice(options: { strict?: boolean } | boolean = {}
  * code (via cli-highlight exposed by highlightCode from pi-coding-agent);
  * ```text blocks render as monospace plain text.
  */
-export function buildEnvelope(input: EnvelopeInput): string {
+export function buildEnvelope(input: EnvelopeInput, opts: { projectRoot?: string } = {}): string {
+  const resolved = resolveStrictFollow(input, opts);
   // RF-WASM-01: the WebAssembly core owns the assembly when it is warm.
   // The locale is explicit so both paths use the SAME source.
-  const viaCore = buildEnvelopeViaCoreSync(input, recallLocale());
+  const viaCore = buildEnvelopeViaCoreSync(resolved, recallLocale());
   if (viaCore !== null) return viaCore;
-  return buildEnvelopeSections(input).map(renderSection).join("\n\n");
+  return buildEnvelopeSections(resolved).map(renderSection).join("\n\n");
+}
+
+/**
+ * RF-SF-06: the strict-follow reflection switch is resolved ONCE in the shared
+ * turn path — the six backend tools never read the flag file themselves. A
+ * caller that passes `projectRoot` gets the per-project read here (one read per
+ * envelope); an explicit `input.strictFollowReflection` still wins so test/core
+ * callers keep byte-identical envelopes.
+ */
+function resolveStrictFollow(input: EnvelopeInput, opts: { projectRoot?: string }): EnvelopeInput {
+  if (input.strictFollowReflection !== undefined || opts.projectRoot === undefined) return input;
+  return { ...input, strictFollowReflection: recallStrictFollow(opts.projectRoot).reflection };
 }
 
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */

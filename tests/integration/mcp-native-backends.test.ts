@@ -39,6 +39,7 @@ process.stdin.on("data", (d) => {
 
 let root = "";
 let homeBackup: string | undefined;
+let uvOfflineBackup: string | undefined;
 const ctx = (): { cwd: string } => ({ cwd: root });
 
 beforeEach(() => {
@@ -46,6 +47,13 @@ beforeEach(() => {
   // Isolate user-level MCP configs (~/.pi/agent/*) so the fixture is exact.
   homeBackup = process.env.HOME;
   process.env.HOME = root;
+  // Restriction 15 (c), infrastructure-only: the per-test HOME leaves uv a COLD
+  // cache, so uv resolves pythons and wheels over the network (30-60 s), blowing
+  // the 30 s cap and racing the teardown rmdir (ENOTEMPTY). Hermetic uv fails
+  // fast instead; no assertion changes behaviour.
+  uvOfflineBackup = process.env.UV_OFFLINE;
+  process.env.UV_OFFLINE = "1";
+  process.env.UV_NO_CACHE = "1";
   const server = path.join(root, "fake-server.mjs");
   fs.writeFileSync(server, STDIO_SERVER);
   fs.mkdirSync(path.join(root, ".pi"), { recursive: true });
@@ -62,6 +70,9 @@ beforeEach(() => {
 
 afterEach(() => {
   if (homeBackup !== undefined) process.env.HOME = homeBackup;
+  if (uvOfflineBackup === undefined) delete process.env.UV_OFFLINE;
+  else process.env.UV_OFFLINE = uvOfflineBackup;
+  delete process.env.UV_NO_CACHE;
   killAllJsReplForTests();
   resetShellSessionsForTests();
   resetMcpManagersForTests();

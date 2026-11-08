@@ -282,7 +282,7 @@ export const ptBr: Record<string, string> = {
   // RF-330-PANEL: painel interativo do `/polyrepl` (paridade com o painel do `/clm`).
     // RF-SH-025: BACKEND SHELL 6º REPL — paridade i18n com menu.cmd.{julia,lisp}.
   "menu.cmd.shell": "shell ativar|on | desativar|off",
-  "menu.cmd.shell.detail": "Alterna o REPL POSIX (SHREPL); o backend padrão é o REPL JavaScript (JSREPL) em todas as plataformas — mude para ele com /polyrepl shell on. Persiste em .agent/polyrepl-state.json.",
+  "menu.cmd.shell.detail": "Alterna o REPL POSIX (SHREPL); o padrão é o JSREPL. Persiste em .agent/polyrepl-state.json.",
   "menu.cmd.unsafe": "unsafe",
   "menu.cmd.unsafe.detail": "Arma uma aprovação de USO ÚNICO para o próximo turno destrutivo (rm -rf, dd, mkfs, find -delete).",
   "tool.shellrepl.label": "Shell REPL",

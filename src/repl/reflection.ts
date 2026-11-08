@@ -81,15 +81,6 @@ const ANALYSIS_CAP = 4000;
 const NOTICE_NO_LLM = "(analysis unavailable — sub-LLM not active this turn)";
 
 /**
- * RF-IO-15: per-locale subsection marker directive for the sub-LLM prompt.
- *
- * When `uiLocale` is supplied, emit two rules that tell the sub-LLM which
- * marker FORM to emit so the envelope matches the user's UI language, and
- * that canonical English axis names remain accepted as fallback. When
- * `uiLocale` is omitted, emit nothing — the existing canonical English
- * axes list in the prompt above is sufficient.
- */
-/**
  * RF-L1/RF-L2: resolve the localized subsection marker for [reinforcement]
  * (or its pt-br equivalent) based on the active UI locale. Falls back to
  * the canonical English marker when the locale is undefined or "en-us".
@@ -252,14 +243,6 @@ function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguag
     ...buildMarkerDirective(uiLocale),
   ].join("\n");
 }
-/**
- * RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal): expected value in [-10, +10], or null when Jev unavailable.
- */
-
-/**
- * RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal): provider injected into generateReflection for the Jev-only path.
- */
-
 export async function generateReflection(
   inp: ReflectionInput,
   llmQuery?: ReflectionLlmQuery,

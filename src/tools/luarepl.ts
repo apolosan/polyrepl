@@ -6,7 +6,6 @@
 // The theme's `highlightCode` delegates to `cli-highlight`, so the `[INPUT]`
 // fence in our envelope (language: "lua") is rendered as Lua syntax-highlighted
 // code in the TUI. The rest of the envelope sections render as monospace text.
-import { recallStrictFollow } from "../repl/strict-follow-flag.js";
 import {
   type Theme,
   type AgentToolResult,
@@ -20,7 +19,7 @@ import { Type } from "typebox";
 // resolved through the lazy pi-host accessor.
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
 import { markdownTheme } from "./pi-host.js";
-import { buildEnvelope , buildCollapsedPreview } from "../repl/envelope.js";
+import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
@@ -34,6 +33,7 @@ import {
   appendTelemetryIfLearning,
   buildTelemetryRecord,
   resolveSessionId,
+  stopConsolidationsForTests,
   triggerConsolidationIfLearning,
 } from "../repl/learning-telemetry.js";
 
@@ -50,7 +50,7 @@ import { appendEvent } from "../repl/journal.js";
 import { ReplSession, TurnSessionPool } from "../repl/session.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
-import { runLearnerPipeline } from "../repl/learner-pipeline.js";
+import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { buildToolText, type TruncationShape } from "./format.js";
@@ -85,8 +85,13 @@ import { runBuiltinGuard } from "../repl/builtin-guard.js";
 /** Tests: clear singletons (kill any live subprocesses) between tmpdirs.
  *  Awaits the bounded termination of every tracked session (D39). */
 export async function resetSessionsForTests(): Promise<void> {
+  stopConsolidationsForTests();
   await sessionPool.reset();
   lastStateKeys.clear();
+  // The fire-and-track recommend worker and the detached consolidation writer
+  // both write into the project root; stop them so a test teardown never races
+  // a background writer (ENOTEMPTY).
+  resetLearnerPipelineForTests();
 }
 async function getSession(projectRoot: string): Promise<ReplSession> {
   return (await sessionPool.getSession(projectRoot)) as ReplSession;
@@ -304,7 +309,6 @@ export const luareplTool = {
     const learningSections = pipeline.learningSections;
     const learnerOpts = pipeline.learnerPython;
     const envelope = buildEnvelope({
-      strictFollowReflection: recallStrictFollow(projectRoot).reflection,
       mcp: mcpSectionForTurn(projectRoot),
       // RF-CONF-03: this tool is the Lua surface; pyrepl owns the Python ENV shape.
       env: { lua: session.runtimeVersion, rep: `${session.interpreterBin || "lua"} -i`, polyrepl: LUAREPL_VERSION },
@@ -320,7 +324,7 @@ export const luareplTool = {
       // RF-CONF-01: the Memento outcome is a SECTION in every backend, not a journal-only flag.
       dump: dump as Parameters<typeof buildEnvelope>[0]["dump"],
       reflection: pipeline.reflection,
-    });
+    }, { projectRoot });
     // RF-2004: register the (environment, action, SCORE) pair of this turn. The score is the
     // [reinforcement] [score:+/-N] value carried by the reflection; it is MANDATORY and is
     // rejected by the Python validator when absent or outside [-10, +10] (RNF-2008). Mirrors

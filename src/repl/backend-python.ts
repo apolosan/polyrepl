@@ -53,14 +53,48 @@ interface ProbeOutcome {
   zmq: string;
 }
 
-function runProbe(bin: string, args: string[], timeoutMs = 25_000): Promise<ProbeOutcome | null> {
+function runProbe(
+  bin: string,
+  args: string[],
+  timeoutMs = 25_000,
+  signal?: AbortSignal,
+): Promise<ProbeOutcome | null> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
+    // Own process group: SIGKILL must reach the interpreter uv spawns for the
+    // probe, or that python child outlives the probe and races the teardown.
+    const killTree = (): void => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        /* group already gone */
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    };
     let out = "";
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killTree();
       resolve(null);
     }, timeoutMs);
+    // RF-NARR-RES-05 round-2: the in-job resolution is abort-bound — an aborted
+    // resolution (job killed at teardown) SIGKILLs the uv child instead of
+    // letting it outlive the turn and race the teardown's rmdir (ENOTEMPTY).
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      killTree();
+      resolve(null);
+    };
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
     child.stdout.on("data", (b: Buffer) => {
       out += b.toString("utf8");
     });
@@ -70,6 +104,7 @@ function runProbe(bin: string, args: string[], timeoutMs = 25_000): Promise<Prob
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (signal !== undefined) signal.removeEventListener("abort", onAbort);
       if (code !== 0) return resolve(null);
       const m = /^(\d+\.\d+\.\d+[^\s]*) (\S+) (\S+) (\S+)/.exec(out.trim());
       if (!m) return resolve(null);
@@ -102,6 +137,7 @@ async function defaultProbe(opts: {
   projectRoot?: string;
   overrideBin?: string;
   fakeBridge?: string;
+  signal?: AbortSignal;
 }): Promise<PythonProbeResult | null> {
   if (opts.fakeBridge) {
     const bin = process.env.PYREPL_FAKE_PYTHON ?? "python3";
@@ -132,16 +168,20 @@ async function defaultProbe(opts: {
     // instead of blocking the REPL, so each version is probed with the overlay first, then without it.
     const projectRoot = opts.projectRoot ?? process.cwd();
     for (const ver of PY_VERSIONS) {
+      // RF-NARR-RES-05: an ABORTED probe chain must not keep spawning doomed
+      // children — each spawn races the teardown's rmdir (ENOTEMPTY).
+      if (opts.signal?.aborted) return null;
       const base = ["run", "--no-project", "--python", ver, "--with-requirements", req, "python"];
       const withOverlay = withLibhubOverlay(base, projectRoot);
       const attempts = withOverlay.length === base.length ? [base] : [withOverlay, base];
       for (const args of attempts) {
-        const probe = await runProbe("uv", [...args, "-c", IMPORT_PROBE], 60_000);
+        const probe = await runProbe("uv", [...args, "-c", IMPORT_PROBE], 60_000, opts.signal);
         if (probe) return { bin: "uv", version: probe.py, args, mode: "uv" };
       }
     }
   }
-  const sysProbe = await runProbe("python3", ["-c", IMPORT_PROBE]);
+  if (opts.signal?.aborted) return null;
+  const sysProbe = await runProbe("python3", ["-c", IMPORT_PROBE], 25_000, opts.signal);
   if (sysProbe) return { bin: "python3", version: sysProbe.py, args: [], mode: "system" };
   return null;
 }
@@ -159,6 +199,9 @@ export class PythonBackend implements InterpreterBackend {
           projectRoot: opts.projectRoot,
           overrideBin: opts.overrideBin,
           fakeBridge: opts.fakeBridge,
+          // DiscoverOpts.signal is the learner-resolution abort binding: without it a
+          // background uv probe outlives the reset (ENOTEMPTY on the tmpdir teardown).
+          ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
         });
     if (!result) {
       throw new Error(

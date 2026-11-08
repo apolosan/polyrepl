@@ -14,7 +14,7 @@
 import type { TurnResult } from "./session.js";
 
 /** A parsed tool call: the target name and its arguments. */
-export interface ToolCallSpec {
+interface ToolCallSpec {
   tool: string;
   args: Record<string, unknown>;
 }
@@ -40,7 +40,7 @@ export type TurnPayload =
   | { kind: "tool"; tool: ToolTurn };
 
 /** Prefix that marks the canonical tool-call form. */
-export const TOOL_CALL_PREFIX = "@tool";
+const TOOL_CALL_PREFIX = "@tool";
 
 /** Above this length the single-line call form is replaced by a JSON body. */
 const MAX_SINGLE_LINE = 200;
