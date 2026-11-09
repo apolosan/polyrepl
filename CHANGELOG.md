@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Nothing yet
+
+## [0.27.0] - 2026-11-08
+
+### Note
+- **Pre-1.0 SemVer**: this release removes the public `/polyrepl onlyTool on|off` subdomain and the
+  JEV/TypeSafeAI scoring path, which is a breaking change. SemVer rule 4/7 keeps the major at 0 while
+  the public API is not yet declared stable, so the breaking change lands as a MINOR bump (0.26.0 →
+  0.27.0) and the patch resets to 0. Declaring 1.0.0 is a deliberate maintainer decision, not automatic.
+
 ### Added
 - **`/polyrepl strict-follow [reflection|recommended_actions] on|off`** — the closing notice of the
   [REFLECTION]/[REFLEXÃO] and [RECOMMENDED_ACTIONS]/[ACOES_RECOMENDADAS] sections can be switched from
