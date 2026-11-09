@@ -90,10 +90,8 @@ export async function serializeSession<T>(
   // Bind both resolve and reject up front so the tail settles in all exit
   // paths (RF-QA-04c: error propagation must not break the tail).
   let release!: () => void;
-  let rejectTail!: (err: unknown) => void;
-  const myTail = new Promise<void>((resolve, reject) => {
+  const myTail = new Promise<void>((resolve) => {
     release = () => resolve();
-    rejectTail = (err) => reject(err);
   });
   state.tail = myTail;
 

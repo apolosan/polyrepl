@@ -3,14 +3,12 @@
 // reproduces the historical behavior byte-identically; the legacy suite stays
 // untouched and green.
 import { discoverInterpreter } from "./interpreter.js";
-import { getPolyreplVersion } from "../version.js";
 import type {
   BackendDiscovery,
   DiscoverOpts,
   DumpOpts,
   GlobalsInput,
   InterpreterBackend,
-  PreambleOpts,
   RestoreOpts,
   SpawnCtx,
 } from "./backend.js";

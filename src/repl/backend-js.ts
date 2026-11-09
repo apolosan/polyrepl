@@ -1,14 +1,12 @@
 // RF-78: JsBackend — third Adapter behind InterpreterBackend (RF-99 consolidation).
 // Mirrors LuaBackend's structure; spawns node child process running bridge.mjs.
 // Sentinel/nonce protocol: "<<JSREPL:<hex_nonce>:OK|ERR:<hex_payload>>>".
-import { getPolyreplVersion } from "../version.js";
 import type {
   BackendDiscovery,
   DiscoverOpts,
   DumpOpts,
   GlobalsInput,
   InterpreterBackend,
-  PreambleOpts,
   RestoreOpts,
   SpawnCtx,
 } from "./backend.js";

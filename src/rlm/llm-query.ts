@@ -1,5 +1,5 @@
-// M1 — núcleo PTC do RLM: llm_query / llm_query_batched / rlm_query
-// Padrões (plano §3): Gateway sobre LLMBackend; Parallelization com allSettled;
+// M1 — the RLM PTC core: llm_query / llm_query_batched / rlm_query
+// Patterns (plan §3): Gateway over LLMBackend; Parallelization via allSettled;
 // Event-sourcing leve via onEvent -> journal (RF-26). Budget/caps: RF-15/RF-16.
 import type { CompleteOptions, LLMBackend } from "./backend.js";
 import { redact } from "./redact.js";
@@ -20,11 +20,11 @@ export interface SubLlmEvent {
 }
 
 export interface RlmBudgetOptions {
-  /** RF-16: máximo de sub-chamadas por turno (default 16). */
+  /** RF-16: max sub-calls per turn (default 16). */
   max_subcalls_per_turn?: number;
-  /** RF-15: profundidade máxima de recursão (default 1). */
+  /** RF-15: max recursion depth (default 1). */
   max_depth?: number;
-  /** RF-14/RNF-11: fan-out paralelo máximo (default 4, teto 8). */
+  /** RF-14/RNF-11: max parallel fan-out (default 4, cap 8). */
   max_concurrent?: number;
 }
 
@@ -34,7 +34,7 @@ export interface BudgetState {
   tokens_out_est: number;
 }
 
-/** Estimativa determinística chars/4 (precisão não é objetivo; documentado no plano M2). */
+/** Deterministic chars/4 estimate (precision is not the goal; documented in plan M2). */
 const estimateTokens = (s: string): number => Math.ceil(s.length / 4);
 
 export class BudgetExceededError extends Error {
@@ -58,14 +58,14 @@ export type BatchResult =
 export interface CreateRlmOptions {
   backend: LLMBackend;
   budget: RlmBudgetOptions;
-  /** Observador do journal (RF-26); texto NUNCA cru — só metadados redigidos. */
+  /** Journal observer (RF-26); text NEVER raw — redacted metadata only. */
   onEvent?: (e: SubLlmEvent) => void;
 }
 
 export function createRlm(opts: CreateRlmOptions) {
   const maxSubcalls = opts.budget.max_subcalls_per_turn ?? 16;
   const maxDepth = opts.budget.max_depth ?? 1;
-  // Teto duro de 8 (RNF-11), mesmo se configurado acima.
+  // Hard cap of 8 (RNF-11), even when configured above.
   const maxConcurrent = Math.min(opts.budget.max_concurrent ?? 4, 8);
   let budget: BudgetState = { subcalls: 0, tokens_in_est: 0, tokens_out_est: 0 };
   let counter = 0;
@@ -133,7 +133,7 @@ export function createRlm(opts: CreateRlmOptions) {
     return run(prompt, callOpts);
   }
 
-  /** RF-14: fan-out com pool de concorrência; falha individual não derruba o batch. */
+  /** RF-14: fan-out with a concurrency pool; an individual failure never kills the batch. */
   async function llmQueryBatched(
     prompts: readonly string[],
     callOpts?: CompleteOptions,

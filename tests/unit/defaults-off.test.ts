@@ -43,7 +43,7 @@ import {
   generateReflection,
   type ReflectionInput,
 } from "../../src/repl/reflection.js";
-import { CATALOGS, resetLiveLocaleForTests } from "../../src/i18n/index.js";
+import { CATALOGS } from "../../src/i18n/index.js";
 import {
   rememberLanguage,
   resetLiveLanguageForTests,

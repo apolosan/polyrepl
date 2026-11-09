@@ -1,7 +1,7 @@
 // tests/unit/clm/config.test.ts
 // RF-CLM-001: POLYREPL_CLM feature flag controls whether CLM is active.
 // User instruction 2026-10 supersedes D5: default ON; opt-out via POLYREPL_CLM=off.
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, afterEach } from "vitest";
 import { isClmEnabled, parseClmMode, CLM_MODES } from '../../../src/clm/config.js';
 
 describe("clm/config (RF-CLM-001, RF-CLM-002)", () => {

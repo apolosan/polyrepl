@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildSubLlmToolHooks, isMcpEnabled, mcpSectionForTurn, resetMcpManagersForTests, rearmMcpSection } from "../../src/mcp/runtime.js";
 import { resetMcpSectionForTests } from "../../src/mcp/catalog.js";
-import type { McpTransport } from "../../src/mcp/transport.js";
+
 
 const ROOT = "/proj";
 

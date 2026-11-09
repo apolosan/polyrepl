@@ -98,7 +98,7 @@ export function nativeSymbol(pack: string, name: string, language: HelperLanguag
  * callers get the exact list so a failure message names the offenders.
  */
 export function helpersMissingFor(
-  language: HelperLanguage,
+  _language: HelperLanguage,
   present: (canonical: string) => boolean,
 ): string[] {
   return catalogedHelperNames().filter((canonical) => !present(canonical));

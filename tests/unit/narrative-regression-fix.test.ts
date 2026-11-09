@@ -21,7 +21,7 @@ import {
 import { rememberLearningActive } from "../../src/repl/learning-flag.js";
 import { createNarrativeDeadline, narrativeTotalMs } from "../../src/repl/narrative-deadline.js";
 import { narrativeQueryFor, NARRATIVE_TIMEOUT_DEFAULT_MS } from "../../src/repl/rlm-wiring.js";
-import { parseReinforcementScore } from "../../src/repl/learning-v3.js";
+import "../../src/repl/learning-v3.js";
 import {
   baseInput,
   flush,

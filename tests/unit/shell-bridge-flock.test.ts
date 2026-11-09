@@ -7,7 +7,7 @@ import {
   shellFlockRelease,
   shellStateAppend,
 } from "../../src/shell/bridge.mjs";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";

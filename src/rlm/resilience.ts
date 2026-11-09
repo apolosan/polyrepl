@@ -1,5 +1,5 @@
 // M8 — RF-23 circuit breaker + RF-24 timeout adaptativo.
-// Padrões Retry/Exception-Recovery (plano §3); estado Memento-ável (sem closures ocultas).
+// Retry/Exception-Recovery patterns (plan §3); Memento-able state (no hidden closures).
 export type Clock = { now: () => number; advance: (ms: number) => void };
 
 export function makeFakeClock(startMs = 0): Clock {
@@ -17,7 +17,7 @@ export interface CircuitBreaker {
   canPass(): boolean;
   recordSuccess(): void;
   recordFailure(): void;
-  /** Snapshot serializável para AGENT_STATE.cb (Memento). */
+  /** Serializable snapshot for AGENT_STATE.cb (Memento). */
   snapshot(): { failures: number; openedAt: number | null };
 }
 
@@ -52,8 +52,8 @@ export function createCircuitBreaker(opts: {
 }
 
 /**
- * RF-24: próximo timeout = clamp(p50×1.5, floor=100ms, cap=120000ms).
- * Heurística documentada no plano §3-M8b (sem EWMA/ML).
+ * RF-24: the next timeout = clamp(p50×1.5, floor=100ms, cap=120000ms).
+ * The heuristic documented in plan §3-M8b (no EWMA/ML).
  */
 export function adaptiveTimeout(durationsMs: readonly number[]): number {
   const FLOOR = 100;

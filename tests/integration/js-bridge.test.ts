@@ -2,7 +2,7 @@
 // print-gating, timeout/kill).
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { resolve, join } from "node:path";
+import { resolve } from "node:path";
 
 const BRIDGE = resolve(import.meta.dirname, "..", "..", "src/js/bridge.mjs");
 

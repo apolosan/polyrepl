@@ -80,19 +80,6 @@ export const REFLECTION_PROMPT_EVIDENCE_CAP = PROMPT_SCRIPT_CAP + PROMPT_OUTPUT_
 const ANALYSIS_CAP = 4000;
 const NOTICE_NO_LLM = "(analysis unavailable — sub-LLM not active this turn)";
 
-/**
- * RF-L1/RF-L2: resolve the localized subsection marker for [reinforcement]
- * (or its pt-br equivalent) based on the active UI locale. Falls back to
- * the canonical English marker when the locale is undefined or "en-us".
- */
-function getReinforcementMarker(uiLocale?: LocaleId): string {
-  if (uiLocale && CATALOGS[uiLocale]) {
-    const m = CATALOGS[uiLocale]?.["subsection.marker.reinforcement"];
-    if (typeof m === "string" && m.length > 0) return m;
-  }
-  return "reinforcement";
-}
-
 function buildMarkerDirective(uiLocale?: LocaleId): string[] {
   if (uiLocale === undefined) return [];
   const localized = (_CANONICAL as readonly string[]).map(

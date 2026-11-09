@@ -12,15 +12,15 @@ import { join } from "node:path";
 
 // CLM modules under integration test
 import { installClmExtension } from "../../../src/clm/wiring.js";
-import { liveContextAnnotateTool } from "../../../src/clm/live-context-annotate.js";
-import { liveContextRecallTool } from "../../../src/clm/live-context-recall.js";
-import { liveContextTool } from "../../../src/clm/live-context-tool.js";
+import "../../../src/clm/live-context-annotate.js";
+import "../../../src/clm/live-context-recall.js";
+import "../../../src/clm/live-context-tool.js";
 import { runAnnotationsCommand } from "../../../src/clm/annotation-commands.js";
 import {
   registerHook, dispatchHook, clearHooks, getHookCount,
   type HookEvent, type HookHandler,
 } from "../../../src/clm/hooks.js";
-import { canEditMirror, beginTurnGuard, endTurnGuard } from "../../../src/clm/mirror-guard.js";
+import { canEditMirror, beginTurnGuard } from "../../../src/clm/mirror-guard.js";
 import {
   shouldCompactTurn, compactTurn,
 } from "../../../src/clm/per-turn-compact.js";

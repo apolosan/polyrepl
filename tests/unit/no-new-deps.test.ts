@@ -1,7 +1,7 @@
 // RNF-809: zero new runtime dependencies — package.json deps unchanged.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+
 
 const PKG = new URL("../../package.json", import.meta.url).pathname;
 

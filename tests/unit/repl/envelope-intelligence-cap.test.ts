@@ -1,7 +1,7 @@
 // tests/unit/repl/envelope-intelligence-cap.test.ts
 // RF-308 + audit patch P-03 sub-step 10.1: hard cap 600 chars + truncation marker.
 import { describe, expect, it } from "vitest";
-import { renderIntelligenceSection, INTELLIGENCE_CAP_CHARS } from "../../../src/repl/envelope.js";
+import { renderIntelligenceSection } from "../../../src/repl/envelope.js";
 
 describe("envelope [INTELLIGENCE] section (RF-308 + P-03)", () => {
   it("P-03: returns empty string when flag is OFF", () => {

@@ -38,8 +38,6 @@ function sentinelRe(prefix: string): RegExp {
     `^<<${prefix}:([0-9a-f]+):(OK(?::([0-9a-f]*))?|ERR:([0-9a-f]*)|REQ:([0-9a-f]*))>>$`,
   );
 }
-const SENTINEL_RE = sentinelRe("LUAREPL");
-
 export function hexEncode(s: string): string {
   return Buffer.from(s, "utf8").toString("hex");
 }

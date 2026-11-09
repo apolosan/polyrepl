@@ -21,7 +21,6 @@ import { recallLearningActive } from "./learning-flag.js";
 /** Reserved key inside .agent/polyrepl-state.json. */
 export const STRICT_FOLLOW_KEY = "__polyrepl_strict_follow__";
 /** State file shared with the language hint, the learner flag and the reflection flag. */
-export const STRICT_FOLLOW_STATE_FILE = "polyrepl-state.json";
 
 /** The two sections whose closing notice the mode can harden. */
 export type StrictFollowTarget = "reflection" | "recommended_actions";

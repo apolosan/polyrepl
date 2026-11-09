@@ -76,9 +76,6 @@ export interface LearningCard {
   }>;
 }
 
-/** RF-GATE-DIAGNOSIS: the shortlist is bounded — the envelope is charged per byte. */
-const NEAR_MISS_MAX = 5;
-
 function ascii(value: unknown, limit: number): string {
   return String(value ?? "")
     .replace(/[^\x20-\x7e]/g, "")
@@ -118,16 +115,6 @@ function clip(lines: string[]): string {
 
 /** Render the card as the section body (missing fields degrade to a truthful "nothing yet"). */
 export function formatLearningBody(card: LearningCard): string {
-  const turns = num(card.turns);
-  const minSamples = num(card.min_samples, 20) || 20;
-  const detection =
-    typeof card.detection === "string" && card.detection
-      ? ascii(card.detection, 12)
-      : turns >= minSamples
-        ? "open"
-        : "waiting";
-  const skills = card.skills ?? {};
-  const last = card.last ?? {};
   // RF-2016: the skill-card head row is gone — only the REAL v3 cluster pass and its
   // runtime are shown, and they come from v3_status.json (see learning-v3.ts).
   const lines: string[] = [];

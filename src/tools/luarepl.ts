@@ -136,7 +136,7 @@ export const luareplTool = {
     ),
   }),
   async execute(
-    toolCallId: string,
+    _toolCallId: string,
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,
@@ -436,7 +436,7 @@ export const luareplTool = {
    * (via `cli-highlight`). Falls back to the truncated content text when the
    * envelope is missing in details.
    */
-  renderResult(result: AgentToolResult<LuareplDetails>, options: ToolRenderResultOptions | undefined, theme: Theme): Component {
+  renderResult(result: AgentToolResult<LuareplDetails>, options: ToolRenderResultOptions | undefined, _theme: Theme): Component {
     const envelope = (result.details as LuareplDetails | undefined)?.envelope
       ?? result.content.find((c) => c.type === "text")?.text
       ?? "";

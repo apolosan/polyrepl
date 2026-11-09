@@ -1,8 +1,8 @@
-// M4a — RF-27: telemetria de janela. Sinal REAL (ctx.getContextUsage) primário;
-// heurística chars/4 como fallback documentado (plano §1.1-RF20/§5-M4a).
+// M4a — RF-27: window telemetry. The REAL signal (ctx.getContextUsage) is primary;
+// the chars/4 heuristic is the documented fallback (plan §1.1-RF20/§5-M4a).
 export interface WindowSample {
   turn: number;
-  /** Uso REAL informado pelo host (undefined => heurística). */
+  /** REAL usage reported by the host (undefined => the heuristic). */
   usageTokens?: number;
   /** Tamanho do working set do REPL (chars). */
   workingSetChars?: number;
@@ -16,13 +16,13 @@ export interface WindowVerdict {
   level: WindowLevel;
   tokensEst: number;
   source: "real" | "heuristic";
-  /** Δtokens/Δturno sobre as últimas k=3 amostras (0 se insuficiente). */
+  /** Δtokens/Δturn over the last k=3 samples (0 when insufficient). */
   slopePerTurn: number;
-  /** Turnos projetados até o limite; null se indeterminado. */
+  /** Projected turns until the limit; null when undetermined. */
   etaTurns: number | null;
 }
 
-// Limiares absolutos quando o limite do modelo é desconhecido (plano RF-20).
+// Absolute thresholds when the model limit is unknown (RF-20 plan).
 const ABS_INFO = 24_000;
 const ABS_SOFT = 27_000;
 const ABS_HARD = 30_000;
@@ -33,7 +33,7 @@ export function computeWindowLevel(sample: WindowSample, history: WindowSample[]
   const source = sample.usageTokens !== undefined ? "real" : "heuristic";
   const tokensEst = sample.usageTokens ?? Math.ceil((sample.workingSetChars ?? 0) / 4);
 
-  // slope sobre as últimas k amostras (incluindo a atual)
+  // slope over the last k samples (including the current one)
   const series = [...history.slice(-(SLOPE_WINDOW - 1)), sample];
   let slopePerTurn = 0;
   if (series.length >= 2) {

@@ -1,5 +1,5 @@
-// M3 — RF-19: memória local append-only. JSONL de fatos + índice invertido keyword.
-// Data Partitioning simplificado (plano §3): sem deps externas (P-5).
+// M3 — RF-19: append-only local memory. A JSONL fact store + a keyword inverted index.
+// Simplified Data Partitioning (plan §3): no external deps (P-5).
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -31,7 +31,7 @@ export function createMemoryStore(dir: string, now: () => string = () => new Dat
   const eventsPath = path.join(dir, "events.jsonl");
   const indexPath = path.join(dir, "index.json");
 
-  // ---- carrega fatos (JSONL é a fonte da verdade) ----
+  // ---- load the facts (the JSONL is the source of truth) ----
   const entries: MemoryEntry[] = [];
   if (fs.existsSync(eventsPath)) {
     for (const line of fs.readFileSync(eventsPath, "utf8").split("\n")) {
@@ -44,7 +44,7 @@ export function createMemoryStore(dir: string, now: () => string = () => new Dat
     }
   }
 
-  // ---- índice com auto-reparo: ausente/dessincronizado => rebuild do JSONL ----
+  // ---- self-repairing index: absent/desynced => rebuild from the JSONL ----
   let index: IndexFile = { nextId: 1, postings: {} }; // NUNCA compartilhar objeto
   const loadIndex = (): void => {
     try {
@@ -92,7 +92,7 @@ export function createMemoryStore(dir: string, now: () => string = () => new Dat
           scores.set(id, (scores.get(id) ?? 0) + 1);
         }
       }
-      // ranking estável: score desc, depois id asc (determinístico)
+      // stable ranking: score desc, then id asc (deterministic)
       return [...scores.entries()]
         .sort((a, b) => b[1] - a[1] || a[0] - b[0])
         .slice(0, limit)

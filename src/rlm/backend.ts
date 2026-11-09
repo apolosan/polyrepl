@@ -1,10 +1,10 @@
-// S0/M1 — Gateway/Facade sobre ctx.modelRegistry ("Rota R", fachada pública do host).
-// Zero import de @earendil-works/pi-ai FORA deste módulo (plano §4).
-// Types-only import (some no build); único ponto do projeto que toca pi-ai (plano §4).
+// S0/M1 — Gateway/Facade over ctx.modelRegistry ("Route R", the host's public facade).
+// ZERO @earendil-works/pi-ai imports OUTSIDE this module (plan §4).
+// Types-only import (disappears into the build); the project's single pi-ai touch point (plan §4).
 import type { AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { redact } from "./redact.js";
 
-/** Subconjunto estrutural de ModelRegistry usado pelo backend (facilita fakes em teste). */
+/** Structural subset of the ModelRegistry used by the backend (eases test fakes). */
 export interface HostRegistryLike {
   complete(
     model: Model<string>,
@@ -71,7 +71,7 @@ export interface CompleteOptions {
   fallbackToAnyContent?: boolean;
 }
 
-/** Interface única de backend LLM injetável (FakeBackend em teste, RNF-14). */
+/** The single injectable LLM-backend interface (FakeBackend in tests, RNF-14). */
 export interface LLMBackend {
   complete(prompt: string, opts?: CompleteOptions): Promise<string>;
 }
@@ -272,10 +272,10 @@ function sanitizeReasoningDetails(details: unknown): string | null {
 }
 
 /**
- * Erro tipado: resposta sem nenhum bloco útil de texto, thinking, tool call,
- * ou outro conteúdo extraível (RF-13/S0 + RF-220).
- * Lançado apenas quando TODOS os blocos foram pulados e a serialização
- * final não produziu conteúdo utilizável.
+ * Typed error: the response carried no useful block — text, thinking, tool call
+ * or any other extractable content (RF-13/S0 + RF-220).
+ * Thrown only when EVERY block was skipped and the string serialization
+ * produced no usable content.
  */
 /**
  * RF-222: typed error for a provider-side failure.
@@ -618,9 +618,9 @@ function extractAnyTextFromBlock(block: Record<string, unknown>): string | null 
 }
 
 /**
- * Backend primário (Rota R): delega ao modelRegistry do host, que resolve
- * credenciais/OAuth/retry. Falhas do provider propagam como erro tipado — a
- * sessão REPL continua viva (RNF-16).
+ * Primary backend (Route R): delegates to the host's modelRegistry, which
+ * resolves credentials/OAuth/retries. Provider failures propagate as typed
+ * errors — the REPL session stays alive (RNF-16).
  */
 export function createHostRegistryBackend(
   registry: HostRegistryLike,
@@ -660,7 +660,7 @@ export function createHostRegistryBackend(
       const maxRounds = allowTools ? toolLoop?.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS : 0;
       let last: AssistantMessage | null = null;
       for (let round = 0; ; round += 1) {
-        // Erros do registry NÃO são engolidos: propagam para caller/budget/journal.
+        // Registry errors are NOT swallowed: they propagate to caller/budget/journal.
         last = await registry.complete(model, context, options);
         // RF-NMCP-024: maxRounds 0 on the narrative path = single-shot, even if
         // the model still emits a toolCall block.
@@ -723,8 +723,8 @@ function buildProviderOptions(
 }
 
 /**
- * Backend fake para testes (RNF-14: zero rede na suite). Respostas por script:
- * função ou lista consumida em ordem (última repete).
+ * Fake backend for tests (RNF-14: zero network in the suite). Scripted replies:
+ * a function or a list consumed in order (the last one repeats).
  */
 export function createFakeBackend(
   script: string[] | ((prompt: string, call: number) => string),

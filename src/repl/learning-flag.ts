@@ -18,7 +18,6 @@ import { readStateFile, writeStatePatch } from "./state-file.js";
 /** Reserved key inside `.agent/polyrepl-state.json`. */
 export const LEARNING_ACTIVE_KEY = "__polyrepl_learning_active__";
 /** State file shared by the language hint, the tool-active flag and this one. */
-export const LEARNING_STATE_FILE = "polyrepl-state.json";
 
 export type LearningToggle =
   | { kind: "learning"; state: "on" | "off" | "status" | "invalid" }

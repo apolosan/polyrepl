@@ -2,7 +2,7 @@
  * RF-510 wiring (R2): `/polyrepl caps` and `/polyrepl learn status` must notify and return,
  * touching no state (changed=false), and unknown subcommands must fall through untouched.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
 
 function harness() {

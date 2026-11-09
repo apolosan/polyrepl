@@ -12,7 +12,6 @@ import {
   type AgentToolResult,
   type ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
-import * as path from "node:path";
 
   /** Root of the installed extension — resolved by the shared module (S16) so hooks agree. */
 const extensionRootPath = resolveExtensionRoot();
@@ -150,7 +149,7 @@ export const pyreplTool = {
     ),
   }),
   async execute(
-    toolCallId: string,
+    _toolCallId: string,
     params: { code: string; timeout_ms?: number },
     signal?: AbortSignal,
     _onUpdate?: unknown,

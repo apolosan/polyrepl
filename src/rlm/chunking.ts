@@ -1,15 +1,15 @@
-// M2/M5 — RF-17: estratégias puras de chunking (padrão Strategy, plano §3).
-// Contratos: determinísticas (mesmo input => mesmas fronteiras), offsets
-// reconstruíveis por concatenação dos texts.
+// M2/M5 — RF-17: pure chunking strategies (Strategy pattern, plan §3).
+// Contracts: deterministic (same input => the same boundaries), and the
+// offsets are reconstructible by concatenating the texts.
 //
-// RF-WASM-01: a estrategia tambem existe no core WebAssembly
-// (`crates/polyrepl-core/src/chunking.rs`). Quando o core esta quente, a
-// implementacao TypeScript abaixo delega para ele; ela permanece a
-// ESPECIFICACAO executavel e o fallback (RF-WASM-06).
+// RF-WASM-01: the strategy also exists in the WASM core
+// (`crates/polyrepl-core/src/chunking.rs`). When the core is warm, the
+// TypeScript implementation below delegates to it; it remains the
+// EXECUTABLE SPECIFICATION and the fallback (RF-WASM-06).
 import { chunkByTokensViaCoreSync } from "../wasm/sync-ops.js";
 export interface Chunk {
   index: number;
-  /** offset do chunk no texto original (chars). */
+  /** The chunk's offset in the original text (chars). */
   offset: number;
   text: string;
 }
@@ -40,8 +40,8 @@ export function byLines(n: number): ChunkStrategy {
 }
 
 /**
- * RF-17: fatia por orçamento aproximado de tokens (heurística chars/4,
- * documentada no plano M2 — determinismo importa mais que precisão).
+ * RF-17: slice by an approximate token budget (the chars/4 heuristic,
+ * documented in plan M2 — determinism matters more than precision).
  */
 export function byTokens(nTokens: number): ChunkStrategy {
   const size = Math.max(1, nTokens * 4);
@@ -56,7 +56,7 @@ export function byTokens(nTokens: number): ChunkStrategy {
   };
 }
 
-/** RF-17: fatia por separador literal (o separador é consumido). */
+/** RF-17: slice by a literal separator (the separator is consumed). */
 export function bySeparator(sep: string): ChunkStrategy {
   return (text: string): Chunk[] => {
     if (text === "") return [{ index: 0, offset: 0, text: "" }];
@@ -64,7 +64,7 @@ export function bySeparator(sep: string): ChunkStrategy {
   };
 }
 
-/** RF-17: fatia onde cada bloco começa em uma ocorrência do padrão. */
+/** RF-17: slice where each chunk starts at a pattern occurrence. */
 export function byRegex(pattern: RegExp): ChunkStrategy {
   return (text: string): Chunk[] => {
     if (text === "") return [{ index: 0, offset: 0, text: "" }];
@@ -81,7 +81,7 @@ export function byRegex(pattern: RegExp): ChunkStrategy {
   };
 }
 
-/** RF-17: decorador — cada chunk k>=1 começa com os últimos `overlap` chars do anterior. */
+/** RF-17: decorator — each chunk k>=1 starts with the last `overlap` chars of the previous one. */
 export function withOverlap(base: ChunkStrategy, overlapChars: number): ChunkStrategy {
   return (text: string): Chunk[] => {
     const chunks = base(text);

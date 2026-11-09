@@ -4,17 +4,17 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ReplSession } from "../../../src/repl/session.js";
 import { MirrorStore } from "../../../src/clm/mirror-store.js";
-import { renderContextDocument } from "../../../src/clm/context-document.js";
+import "../../../src/clm/context-document.js";
 import {
   findLatestLiveContextState,
   initialLiveContextState,
   LIVE_CONTEXT_STATE,
 } from "../../../src/clm/state.js";
 import polyreplExtension from "../../../src/index.js";
-import { isClmEnabled } from "../../../src/clm/config.js";
+import "../../../src/clm/config.js";
 import { assumePiClmAbsent, cleanupPiClmAbsent } from "../../helpers/clm-absent.js";
 
 // -----------------------------------------------------------------------------

@@ -23,7 +23,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from "../i18n/index.js";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
-import { COMPLEMENT_REPL, type ReplLanguage } from "./repl-toggle.js";
 import { handleLibrariesSubcommand } from "../repl/libhub-autoinstall.js";
 import { handleBinariesSubcommand } from "../repl/toolchain-bootstrap.js";
 import {
@@ -465,8 +464,6 @@ export function buildMenu(api: BuiltinToggleApi): string {
     (c) => `  [ ] /polyrepl ${c.token}    \u2014 ${c.detail}`,
   );
 
-  // Compute box width from the widest content line across both blocks.
-  const allInnerLines = [...statusLines, ...cmdLines];
   const statusFrame = frameBlock(t("menu.statusHeading"), statusLines);
   const cmdFrame = frameBlock(t("menu.commandsHeading"), cmdLines, 56, { sideBorders: false });
 
@@ -817,39 +814,13 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       // RF-100..RF-105/RF-335/RF-790..793: REPL subdomain (lua|python|js, auto-exclusive).
       // RF-100..RF-105/RF-335/RF-790..793: REPL subdomain (lua|python|js).
       // Auto-exclusive: turning <lang> on/off switches to the 3-way complement.
-      // RF-794: "javascript" alias for "js" — handleReplSubcommand maps it; tag lookup uses langKey (normalized above).
+      // RF-794: "javascript" alias for "js" — handleReplSubcommand maps the alias.
       if (parts[0] === "lua" || parts[0] === "python" || parts[0] === "js" || parts[0] === "javascript" || parts[0] === "julia" || parts[0] === "lisp" || parts[0] === "shell" || parts[0] === "bash" || parts[0] === "sh") {
         try {
           const projectRoot =
             (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
           const r = handleReplSubcommand(parts, api, projectRoot);
           if (!r) throw Object.assign(new Error(t("repl.usage")), { usage: true });
-          // RF-335: tag indicates the language ACTIVE after the operation.
-          //   on/activate <lang>  -> tag = <lang> (just activated)
-          //   off/deactivate <lang> -> tag = complement (just activated)
-          const action = parts[1];
-          const isOff = action === "off" || action === "deactivate";
-          // RF-794/RF-SH-025: normalize aliases so the complement lookup is safe
-          // ("javascript" → "js"; "bash"/"sh" → "shell").
-          const langKey: ReplLanguage = (parts[0] === "javascript" ? "js" : (parts[0] === "bash" || parts[0] === "sh") ? "shell" : parts[0]) as ReplLanguage;
-          // RF-335/RF-793: tag = language ACTIVE after the operation.
-          //   on/activate <lang>     -> tag = <lang> (just activated)
-          //   off/deactivate <lang>  -> tag = COMPLEMENT_REPL[<lang>] (just activated)
-          // The single source of truth for the complement map is repl-toggle.ts
-          // (COMPLEMENT_REPL); extending the language set requires updating
-          // both that map and Tag_BY_LANG below.
-          const tagLang: ReplLanguage = isOff
-            ? COMPLEMENT_REPL[langKey]
-            : langKey;
-          const TAG_BY_LANG: Record<ReplLanguage, string> = {
-            lua: "LUAREPL",
-            python: "PYREPL",
-            js: "JSREPL",
-            julia: "JULIAREPL",
-            lisp: "LISPREPL",
-            shell: "SHREPL",
-          };
-          const tag = `[${TAG_BY_LANG[tagLang]}]`;
           notify(`${r.message}`, "info");
         } catch (e) {
           notify((e as Error).message, "warning");

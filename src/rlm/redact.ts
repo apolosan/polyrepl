@@ -1,5 +1,5 @@
 // RNF-12: redator de secrets para logs/journal de sub-LLM (default-on).
-// Determinístico: mesma entrada => mesma saída (sem salt, sem aleatoriedade).
+// Deterministic: same input => same output (no salt, no randomness).
 //
 // Parity with src/python/helpers/jev_redact.py (13 patterns: 6 credentials + 7 PII).
 // The TS-side keeps one extra pattern (sk-) for backward compat with
@@ -45,7 +45,7 @@ function redactCreditCards(text: string): string {
   return text.replace(/\b\d[\d\s-]{11,18}\d\b/g, (m) => (luhnOk(m) ? "[REDACTED:cc]" : m));
 }
 
-/** Remove padrões de credencial conhecidos do texto antes de logar/journalizar. */
+/** Removes known credential patterns from text before logging/journaling. */
 export function redact(text: string): string {
   let out = text;
   for (const [pattern, replacement] of PATTERNS) out = out.replace(pattern, replacement);

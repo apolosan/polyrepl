@@ -43,7 +43,6 @@ import {
   detectClmProviderWithRegistry,
   setSessionClmProvider,
 } from "./clm/provider.js";
-import { recallLearningActive } from "./repl/learning-flag.js";
 // RF-WASM-01: the WASM core is warmed ONCE per session (fire-and-forget).
 // The ported pure functions dispatch into it synchronously from then on; until
 // the warm-up lands they use the TypeScript implementation, which produces
@@ -65,7 +64,7 @@ import { ensureDefaultRepl } from "./tools/repl-toggle.js";
 // therefore loaded with a dynamic import at the point of use, which keeps the
 // extension entry's static module graph small (the pi loader pays a per-module
 // cost for every file it resolves).
-// import { rearmMcpSection, shutdownMcpManagers } from "./mcp/runtime.js";
+
 
 
 // ============================================================================

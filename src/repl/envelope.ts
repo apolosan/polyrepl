@@ -466,5 +466,7 @@ export function renderIntelligenceSection(
   return `[INTELLIGENCE]\n${body}`;
 }
 
+
+
 // Re-export t() for tests + downstream consumers (T-i18n-03).
 export { t } from "../i18n/index.js";

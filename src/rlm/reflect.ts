@@ -1,5 +1,5 @@
 // M7 — RF-22: Reflexion lite (Retry-with-rubric, plano §3-M7).
-// Cada iteração: tentativa -> crítica via sub-LLM (APPROVED termina).
+// Each iteration: attempt -> critique via the sub-LLM (APPROVED ends it).
 export interface ReflectOptions {
   maxIters?: number; // default 3
 }
@@ -46,7 +46,7 @@ export function createReflector(opts: {
         opts.onEvent?.({ iter, approved: false, critique });
         context = critique;
       }
-      // esgotou: retorna a última tentativa feita (sem chamada extra)
+      // exhausted: return the last attempt made (no extra call)
       return { output: lastAttempt, iters: maxIters, exhausted: true };
     },
   };

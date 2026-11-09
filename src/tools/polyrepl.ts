@@ -604,7 +604,7 @@ export const polyreplTool = {
   renderResult(
     result: AgentToolResult<Record<string, unknown>>,
     options: ToolRenderResultOptions | undefined,
-    theme: Theme,
+    _theme: Theme,
   ): Component {
     // Read the language directly from details — the same hint variable that
     // drove the routing decision in execute() — and pass it to the preview

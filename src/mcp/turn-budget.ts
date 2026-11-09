@@ -282,14 +282,5 @@ export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurn
 // contract (see deliverable). The marker file / on-disk ledger is already
 // family-agnostic (turns/<id>.used).
 // ---------------------------------------------------------------------------
-export const TOOL_CALLS_PER_TURN = MCP_CALLS_PER_TURN;
-export const beginToolTurn = beginMcpTurn;
-export const endToolTurn = endMcpTurn;
-export const currentToolTurn = currentMcpTurn;
-export const consumeToolTurnCall = consumeMcpTurnCall;
-export const resetToolTurnForTests = resetMcpTurnForTests;
-export const beginTurn = beginMcpTurn;
-export const endTurn = endMcpTurn;
-export const currentTurn = currentMcpTurn;
 // consumeTurnCall is defined above (family-aware).
 export const resetTurnForTests = resetMcpTurnForTests;

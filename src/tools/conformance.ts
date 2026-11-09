@@ -88,12 +88,3 @@ export function backendGuidelines(language: ConformanceLanguage): string[] {
     "Every turn renders the same sections (ENV, MCP, HELPERS, SITUATION, LEARNING, STATE, INPUT, RECOMMENDED_ACTIONS, OUTPUT, REFLECTION, CONTEXT, END) — the AGENT_STATE snapshot is journaled, not rendered (RF-UX-NODUMP).",
   ];
 }
-
-/** RF-CONF-01: one-line tool description suffix shared by the six tools. */
-export function backendDescription(language: ConformanceLanguage): string {
-  const s = SPECS[language];
-  return (
-    `Persistent ${s.language} REPL. Same envelope sections and workflow as every other polyrepl backend: ` +
-    `AGENT_STATE (${s.state}), bundled helpers, native MCP, per-turn reflection and snapshot dump.`
-  );
-}

@@ -6,7 +6,7 @@
 //      the FIRST session, because pi exposes no install hook and runs npm with --ignore-scripts;
 //   1. `/polyrepl libraries install` — SYNCHRONOUS, the user waits;
 //   2. orientation so every polyrepl turn leaves the agent knowing which library to use and how.
-import { execFileSync } from "node:child_process";
+
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

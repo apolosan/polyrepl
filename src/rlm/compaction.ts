@@ -1,6 +1,6 @@
-// M4b — RF-20: auto-compact TRANSACIONAL de eras do working set (NÃO da sessão).
-// Falha de backend => erro propaga ANTES de qualquer escrita (working set intacto).
-// RNF-18: ratio alvo >= 10x medido sobre fixture golden.
+// M4b — RF-20: TRANSACTIONAL auto-compaction of working-set eras (NOT the session).
+// A backend failure => the error propagates BEFORE any write (working set intact).
+// RNF-18: target ratio >= 10x measured against the golden fixture.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { redact } from "./redact.js";
@@ -27,9 +27,9 @@ export async function compactEra(
     now?: () => string;
   },
 ): Promise<CompactResult> {
-  // FASE 1 (rede): só prossegue se o resumo vier — nada foi escrito ainda.
+  // PHASE 1 (network): proceed only when the summary arrives — nothing written yet.
   const summary = redact(await opts.llmQuery(SUMMARY_PROMPT + workingSet));
-  // FASE 2 (escrita): transacional após sucesso da rede.
+  // PHASE 2 (write): transactional after the network succeeds.
   const ts = (opts.now ?? (() => new Date().toISOString()))().replace(/:/g, "-");
   fs.mkdirSync(opts.erasDir, { recursive: true });
   const eraPath = path.join(opts.erasDir, `era-${ts}.md`);

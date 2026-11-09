@@ -67,7 +67,6 @@ export function activateRepl(
   projectRoot?: string,
 ): ReplToggleResult {
   const target = REPL_TOOL_NAME[lang];
-  const other = COMPLEMENT_REPL[lang];
   const before = api.getActiveTools();
   const hadTarget = before.includes(target);
   // RF-LIVE-SWITCH: ALWAYS call api.setActiveTools, even when the tool is

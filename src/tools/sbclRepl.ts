@@ -30,7 +30,7 @@ import type {
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
-import { readTurnPayload, toolTurnResult } from "../repl/turn-payload.js";
+import { readTurnPayload } from "../repl/turn-payload.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";

@@ -178,7 +178,7 @@ describe("per-call timeout never exceeds deadline remaining", () => {
   });
 });
 
-import { narrativeEffectiveBudgetMs, hostCallBudgetMs, TURN_CEILING_MS, NARRATIVE_FINALIZATION_RESERVE_MS, HOST_CALL_CEILING_MS } from "../../src/repl/narrative-deadline.js";
+import { narrativeEffectiveBudgetMs, hostCallBudgetMs, HOST_CALL_CEILING_MS } from "../../src/repl/narrative-deadline.js";
 
 describe("narrativeEffectiveBudgetMs (D33)", () => {
   it("configured 12000 elapsed 0 -> 12000", () => expect(narrativeEffectiveBudgetMs(12000, 0)).toBe(12000));

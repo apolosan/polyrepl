@@ -19,7 +19,6 @@ import { readStateFile, writeStatePatch } from "./state-file.js";
 /** Reserved key inside `.agent/polyrepl-state.json`. */
 export const REFLECTION_ACTIVE_KEY = "__polyrepl_reflection_active__";
 /** State file shared with the language hint, the learner flag and the strict-follow switches. */
-export const REFLECTION_STATE_FILE = "polyrepl-state.json";
 
 export type ReflectionToggle =
   | { kind: "reflection"; state: "on" | "off" | "status" | "invalid" }
