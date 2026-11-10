@@ -1767,3 +1767,28 @@ behavior: the probe is read-only and the journal only gains events.
 | **RF-NARR-PROBE-01** | `/polyrepl probe narrative` runs the provider matrix P1..P8 through the host model registry — with the request shape the narrative itself sends — and writes the report to `.agent/probe/<ts>.json`, OUTSIDE the learning lane. The matrix and the decision rule are fixed BEFORE the run: P2 at most half of P1's p50 AND returning prose justifies option A (reasoning off on the wire), equally slow P1/P2 drops option A, and a cheaper registered model makes option G available. A failing cell is recorded and the matrix continues. | `tests/unit/narrative-probe.test.ts` |
 | **RF-NARR-ACCT-01** | Every narrative sub-LLM call journals the provider's OWN accounting: the `stopReason`, the reported usage (input/output/reasoning/total), the options actually sent (a safe subset — never the abort signal, the provider headers or the session id), the narrative phase and the ladder rung. The reasoning-only escalation is rung 2 and asks for no reasoning. | `tests/unit/narrative-journal-accounting.test.ts` |
 | **RF-NARR-ACCT-02** | Every turn journals `turn_entry` (the effective ceiling and whether the turn carries the timeout-tolerance label) and `turn_end` (the whole-turn wall clock, the queue wait that precedes it, the ceiling and the label). An UNLABELLED turn resolves the 60 000 ms ceiling; a labelled turn resolves the caller's grant with no floor. A turn is labelled only by an explicit parameter (the tolerance flag, or an explicit `timeout_ms` above 60 000) — never inferred. | `tests/unit/narrative-journal-accounting.test.ts` |
+
+## 2026-11-10 — typed degradation causes and the single action line (RF-NARR-CAUSE-01, RF-NARR-LADDER-01)
+
+Increment I2 of `docs/TIMEOUT_PLAN.md`. The 2026-11-10 incident degraded on EVERY turn and the
+envelope only said "situação degradada": a reader could not tell a starved budget from a provider
+outage from a reasoning-only answer, so the next diagnosis cost a whole session of journal
+archaeology. The same increment fixes the duplicated `action:` line — the degraded body carries the
+deterministic telemetry AND the section header rendered it again, so the same turn looked like two.
+
+| ID | Requirement | Tests |
+|----|-------------|-------|
+| **RF-NARR-CAUSE-01** | Every degraded narrative section names EXACTLY ONE typed cause from a closed taxonomy (`budget` \| `reasoning-only` \| `provider` \| `no-model` \| `cache-miss`), and the `[LEARNING]` section lists it (`degradation_cause: <section>=<cause>`). A missing sub-LLM is `no-model`; a reasoning-only answer is `reasoning-only`; an exhausted narrative window is `budget` (never a provider outage); any other provider failure is `provider`. | `tests/unit/narrative-degradation-cause.test.ts` |
+| **RF-NARR-LADDER-01** | The quality ladder says where a section's body came from (`model` \| `stale-model` \| `deterministic` \| `omitted`), and the `[REFLECTION]` section renders its deterministic `action:` line EXACTLY ONCE — the degraded fallback body already carries it. | `tests/unit/narrative-degradation-cause.test.ts` |
+
+## 2026-11-10 — one timeout default and one clamp (PRE-3)
+
+Precondition PRE-3 of `docs/TIMEOUT_PLAN.md`. The six backends had drifted: js/julia/sbcl/shell
+clamped the caller's `timeout_ms`, lua/python did not clamp at all, and the DEFAULTS were 120 000
+(js/lua/python), 60 000 (julia), 30 000 (sbcl) and 10 000 (shell) — while the REGISTERED tool
+(`polyrepl`, the only one pi sees since RF-99) documents "default 120000" for every language. The
+agent was told one contract and given another.
+
+| ID | Requirement | Tests |
+|----|-------------|-------|
+| **PRE-3** | All six backends resolve `timeout_ms` from the SAME default (120 000 ms — the value the registered `polyrepl` tool documents) and clamp it to `[100, 1 800 000]` ms through the shared helper; every backend schema documents the unified default. | `tests/unit/turn-timeout-uniform.test.ts` |

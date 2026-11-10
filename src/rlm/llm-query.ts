@@ -1,7 +1,7 @@
 // M1 — the RLM PTC core: llm_query / llm_query_batched / rlm_query
 // Patterns (plan §3): Gateway over LLMBackend; Parallelization via allSettled;
 // Event-sourcing leve via onEvent -> journal (RF-26). Budget/caps: RF-15/RF-16.
-import type { CompleteOptions, LLMBackend } from "./backend.js";
+import type { CompleteOptions, LLMBackend, ProviderCallMeta } from "./backend.js";
 import { redact } from "./redact.js";
 // RF-IO-07/08/09/10: locale directive overlay (Decorator) + mismatch detector
 // (Pure Function). Applied at the RLM choke-point so EVERY sub-LLM call
@@ -17,6 +17,19 @@ export interface SubLlmEvent {
   tokensInEst?: number;
   tokensOutEst?: number;
   error?: string;
+  /**
+   * RF-NARR-ACCT-01: the provider's OWN accounting of the call. The journal
+   * showed only an ESTIMATE (chars/4) until I1, which made the 2026-11-10
+   * incident cost a whole session of archaeology.
+   */
+  stopReason?: string;
+  usage?: ProviderCallMeta["usage"];
+  /** The provider options actually sent (safe subset — no signal/headers/session). */
+  options?: ProviderCallMeta["options"];
+  /** The ladder rung of this attempt (1 = first try). */
+  rung?: number;
+  /** The narrative phase this attempt belongs to. */
+  phase?: string;
 }
 
 export interface RlmBudgetOptions {
@@ -93,13 +106,36 @@ export function createRlm(opts: CreateRlmOptions) {
     budget.subcalls++;
     budget.tokens_in_est += tokensInEst;
     const startedAt = Date.now();
-    opts.onEvent?.({ type: "sub_llm_start", subcallId: id });
+    // RF-NARR-ACCT-01: capture the provider's own accounting of this call.
+    // The caller's observer is chained, never replaced, and a throwing
+    // observer can never break the call.
+    const callerObserver = callOpts?.onResponse;
+    let meta: ProviderCallMeta | undefined;
+    const effectiveOpts: CompleteOptions = {
+      ...callOpts,
+      onResponse: (m: ProviderCallMeta) => {
+        meta = m;
+        try {
+          callerObserver?.(m);
+        } catch {
+          /* an observer never breaks the call */
+        }
+      },
+    };
+    const rung = callOpts?.rung;
+    const phase = callOpts?.phase;
+    opts.onEvent?.({
+      type: "sub_llm_start",
+      subcallId: id,
+      ...(rung !== undefined ? { rung } : {}),
+      ...(phase !== undefined ? { phase } : {}),
+    });
     // RF-IO-09: resolve locale for this call (per-call override > active UI locale).
     const locale: LocaleId = (callOpts?.locale as LocaleId | undefined) ?? recallLocale();
     // RF-IO-07/08: prepend the locale directive to the prompt sent to the backend.
     const localizedPrompt = withLocaleDirective(prompt, locale);
     try {
-      let out = await opts.backend.complete(localizedPrompt, callOpts);
+      let out = await opts.backend.complete(localizedPrompt, effectiveOpts);
       // RF-IO-10: post-check the response; append the mismatch notice if needed.
       if (!isLocaleMatch(out, locale)) {
         const notice = t("locale.mismatchNotice", undefined, locale);
@@ -113,6 +149,11 @@ export function createRlm(opts: CreateRlmOptions) {
         durationMs: Date.now() - startedAt,
         tokensInEst,
         tokensOutEst,
+        ...(meta?.stopReason !== undefined ? { stopReason: meta.stopReason } : {}),
+        ...(meta?.usage !== undefined ? { usage: meta.usage } : {}),
+        ...(meta?.options !== undefined ? { options: meta.options } : {}),
+        ...(rung !== undefined ? { rung } : {}),
+        ...(phase !== undefined ? { phase } : {}),
       });
       return out;
     } catch (err) {
@@ -121,6 +162,8 @@ export function createRlm(opts: CreateRlmOptions) {
         subcallId: id,
         durationMs: Date.now() - startedAt,
         error: redact(String(err)),
+        ...(rung !== undefined ? { rung } : {}),
+        ...(phase !== undefined ? { phase } : {}),
       });
       throw err;
     } finally {

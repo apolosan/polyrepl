@@ -13,6 +13,8 @@
 
 import { createHostRegistryBackend } from "../rlm/backend.js";
 import type { NarrativeDeadline } from "./narrative-deadline.js";
+import { isReasoningOnlyNarrative } from "./narrative-text.js";
+import { MIN_ANSWER_TOKENS } from "./narrative-budget.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { appendEvent } from "./journal.js";
 import { buildSubLlmToolHooks } from "../mcp/runtime.js";
@@ -132,12 +134,28 @@ export function narrativeTimeoutMs(
  * RF-NARR-LAT-03: [options.maxTokens] is the phase OUTPUT-token budget and is
  * forwarded verbatim to the backend — the caller owns the value per phase.
  */
+/**
+ * RF-NARR-BUDGET-02/05: the per-call budget options of a narrative query.
+ * `maxTokens` is the ANSWER room plus the thinking budget (the provider
+ * ceiling); `thinkingBudgetTokens` bounds the reasoning inside it.
+ */
+export interface NarrativeCallOptions {
+  maxTokens?: number;
+  thinkingBudgetTokens?: number;
+  /**
+   * RF-NARR-ACCT-01: the narrative phase this call belongs to
+   * ("context.query", "situation.query", "reflection.query"). It is journal
+   * metadata ONLY — it is never sent to the provider.
+   */
+  phase?: string;
+}
+
 export function narrativeQueryFor(
   rlm: Rlm | null | undefined,
   signal?: AbortSignal,
   deadline?: NarrativeDeadline,
-  options?: { maxTokens?: number },
-): ((prompt: string, opts?: { maxTokens?: number }) => Promise<string>) | undefined {
+  options?: NarrativeCallOptions,
+): ((prompt: string, opts?: NarrativeCallOptions) => Promise<string>) | undefined {
   if (!rlm) return undefined;
   // RF-NARR-REG (C3): the PER-CALL timeout is the call's own budget and is no
   // longer silently reduced to the shared window's remainder. The shared deadline
@@ -169,13 +187,40 @@ export function narrativeQueryFor(
     }
   }
 
-  return (prompt: string, callOptions?: { maxTokens?: number }) => {
+  return (prompt: string, callOptions?: NarrativeCallOptions) => {
     const budget = callOptions?.maxTokens ?? options?.maxTokens;
-    return rlm.llmQuery(prompt, {
-      signal: combinedSignal,
-      useTools: false,
-      timeoutMs,
-      ...(budget !== undefined ? { maxTokens: budget } : {}),
+    const thinking = callOptions?.thinkingBudgetTokens ?? options?.thinkingBudgetTokens;
+    // RF-NARR-ACCT-01: the journal must know WHICH phase the call belongs to
+    // and WHICH rung of the ladder it is — the incident was undiagnosable
+    // without them.
+    const phase = callOptions?.phase;
+    const run = (
+      extra?: { noThinking?: boolean; maxTokens?: number },
+      rung?: number,
+    ): Promise<string> =>
+      rlm.llmQuery(prompt, {
+        signal: combinedSignal,
+        useTools: false,
+        timeoutMs,
+        ...(budget !== undefined ? { maxTokens: budget } : {}),
+        ...(thinking !== undefined ? { thinkingBudgetTokens: thinking } : {}),
+        ...(extra ?? {}),
+        ...(rung !== undefined ? { rung } : {}),
+        ...(phase !== undefined ? { phase } : {}),
+      });
+    // RF-NARR-BUDGET-05: a reasoning-only answer carries no prose - retry ONCE
+    // with the reasoning disabled, so a provider that ignores the thinking
+    // budget still yields the section body.
+    // RF-NARR-POOL-02: the retry keeps the PHASE ceiling. With the reasoning
+    // disabled the whole ceiling is answer room, so a doubled ceiling only asks
+    // for a body twice as long as the section publishes - and a call that long
+    // cannot fit the 20 s window, which is how the retry used to kill the
+    // [REFLECTION] instead of saving it.
+    return run(undefined, 1).then((answer) => {
+      if (!isReasoningOnlyNarrative(answer)) return answer;
+      const retryBudget = Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS);
+      // RF-NARR-ACCT-01: the escalation is rung 2 — the journal must show it.
+      return run({ noThinking: true, maxTokens: retryBudget }, 2);
     });
   };
 }

@@ -34,6 +34,11 @@ import {
 } from "./context.js";
 import { generateSituation, writeSituation, SITUATION_EMPTY_ENV_NOTICE } from "./situation.js";
 import {
+  NARRATIVE_ANSWER_TOKENS,
+  NARRATIVE_THINKING_TOKENS,
+  narrativeCeiling,
+} from "./narrative-budget.js";
+import {
   learningSectionsFor,
   readLearningState,
   type LearningSectionDecision,
@@ -41,7 +46,8 @@ import {
 import { recallLearningActive, recallLearningTopK } from "./learning-flag.js";
 import { takeProactiveProposal, withProactiveProposal } from "./learning-proactive.js";
 import { recallReflectionActive } from "./reflection-flag.js";
-import { generateReflection, formatReflection } from "./reflection.js";
+import { generateReflection, formatReflection, type ReflectionResult } from "./reflection.js";
+import type { NarrativeDegradationCause } from "./degradation-cause.js";
 import { learnerChannelFor, type LearnerTurnChannel } from "./learner-channel.js";
 import { learnerCliOptionsFor } from "./learner-python.js";
 import {
@@ -107,8 +113,10 @@ export interface LearnerPipelineInput {
   /** Injectable timers (default: real setTimeout/clearTimeout). Tests pin them. */
   setTimeoutFn?: (fn: () => void, ms: number) => unknown;
   clearTimeoutFn?: (handle: unknown) => void;
-  /** Test seam: direct sub-LLM query. Production leaves it undefined (built from ctx). */
-  llmQuery?: (prompt: string, opts?: { maxTokens?: number }) => Promise<string>;
+  /** Test seam: direct sub-LLM query. Production leaves it undefined (built from ctx).
+   *  RF-NARR-ACCT-01: the seam accepts the phase so the journal can name the
+   *  phase of every sub-call, exactly as the production path does. */
+  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string }) => Promise<string>;
   /** RF-2015: backend-resolved learner interpreter (py passes its kernel python). */
   learnerPython?: LearnerPythonOptions;
   /** Test seam for the recommendations refresh channel (production resolves one). */
@@ -178,15 +186,36 @@ export const RECOMMEND_BACKGROUND_BUDGET_MS = 30_000;
  */
 export const REFLECTION_PHASE_CAP_MS = 16_000;
 /**
+ * RF-NARR-POOL-01: the [SITUATION] phase gets a reserved slice of the shared
+ * window. The context chain is SEQUENTIAL (specific -> merge) and the situation
+ * runs behind it, so a chain that spends the whole window leaves the situation
+ * with nothing to run on: it is rejected before the call starts
+ * ("NARRATIVE_DEADLINE_EXCEEDED: situation.query").
+ */
+export const SITUATION_PHASE_CAP_MS = 8_000;
+/**
+ * RF-NARR-POOL-03: the context chain only ever gets the window the situation
+ * phase does not need. Derived from the window that is actually available, so
+ * it can never be a constant that outgrows the pool.
+ *
+ * The chain must always be able to START: the window is burned by the call
+ * that RUNS, never by a call that is refused before it starts. A zero budget
+ * would freeze the pipeline on a phase that never runs.
+ */
+export function contextChainBudgetMs(windowMs: number): number {
+  const reserve = Math.min(SITUATION_PHASE_CAP_MS, Math.max(0, windowMs - 1));
+  return Math.max(0, windowMs - reserve);
+}
+/**
  * RF-NARR-LAT-04: per-phase OUTPUT-token budgets. The provider answers with
  * 2500-3600 tokens (~180 tok/s measured) when the budget is unset — about 20 s,
  * the whole shared pool for ONE call, which starved every later phase.
- * 400 tokens ~= 1300 chars fits CONTEXT_CAP (2000); 900 leaves room for the
+ * 400 tokens ~= 1300 chars fits CONTEXT_CAP (1500); 900 leaves room for the
  * normalized reflection body under ANALYSIS_CAP (4000).
  */
-export const CONTEXT_MAX_TOKENS = 400;
-export const SITUATION_MAX_TOKENS = 300;
-export const REFLECTION_MAX_TOKENS = 900;
+export const CONTEXT_MAX_TOKENS = narrativeCeiling(NARRATIVE_ANSWER_TOKENS.context);
+export const SITUATION_MAX_TOKENS = narrativeCeiling(NARRATIVE_ANSWER_TOKENS.situation);
+export const REFLECTION_MAX_TOKENS = narrativeCeiling(NARRATIVE_ANSWER_TOKENS.reflection);
 
 /**
  * D50: single-flight background-recommend tracking, per project root. The job is
@@ -398,7 +427,11 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
   // The injected test seam skips the host registry; production builds it here.
   const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
-  const rawBase = input.llmQuery ?? narrativeQueryFor(rlm, input.signal, deadline);
+  // RF-NARR-BUDGET-02: the narrative seam owns the reasoning budget — the
+  // reasoning must never be able to consume the whole answer room.
+  const rawBase =
+    input.llmQuery ??
+    narrativeQueryFor(rlm, input.signal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS });
   // Per-phase bound: every narrative sub-call runs under the shared deadline,
   // which rejects before the call starts once expired (production queries are
   // additionally self-bounding; the double enforcement is idempotent).
@@ -414,16 +447,35 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       ? (prompt: string) =>
           deadline.run(
             phase,
-            () => rawBase(prompt, maxTokens === undefined ? undefined : { maxTokens }),
+            () =>
+              rawBase(prompt, {
+                ...(maxTokens === undefined ? {} : { maxTokens }),
+                // RF-NARR-ACCT-01: name the phase so the journal can attribute
+                // every sub-call to the phase that made it.
+                phase,
+              }),
             capMs,
           )
       : undefined;
   // The [CONTEXT] chain keeps its own budget: the specific/merge bodies are the
   // ones that used to run to 14 KB and consume the shared pool.
+  // RF-NARR-POOL-01: the chain is BUDGETED against the window, not free. It is
+  // the only sequential part of the narrative and the [SITUATION] phase runs
+  // behind it, so a chain that spends the whole window leaves the situation
+  // with no window at all (the call is rejected before it starts).
+  const chainBudgetMs = contextChainBudgetMs(effective);
+  const chainStart = now();
   const contextQuery =
     rawBase === undefined
       ? undefined
-      : (prompt: string) => rawBase(prompt, { maxTokens: CONTEXT_MAX_TOKENS });
+      : (prompt: string) => {
+          const cap = Math.max(0, chainBudgetMs - (now() - chainStart));
+          return deadline.run(
+            "context.query",
+            () => rawBase(prompt, { maxTokens: CONTEXT_MAX_TOKENS, phase: "context.query" }),
+            cap,
+          );
+        };
   const learningActive = recallLearningActive(input.projectRoot);
   const { card: learningCard } = readLearningState(input.projectRoot);
   // RF-CONF-13 (RF-751 parity): the proposal is taken once per session from the card, marked
@@ -508,8 +560,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // in the envelope (§5.4: absence, not an empty header).
   const reflectionActive = recallReflectionActive(input.projectRoot);
   const reflectionTask = reflectionActive
-    ? (async (): Promise<string> => {
-    return formatReflection(await generateReflection(
+    ? (async (): Promise<ReflectionResult | undefined> => {
+    return await generateReflection(
       {
         input: input.code,
         actionKind: input.actionKind,
@@ -528,7 +580,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       input.language,
       uiLocale,
       // Creating the channel is lazy; the warm worker only spawns on first use.
-    ));
+    );
   })()
     : Promise.resolve(undefined);
 
@@ -551,14 +603,18 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   let freshSituation: string | undefined;
   let situationSection: string | undefined;
   let situationDegraded = false;
+  // RF-NARR-CAUSE-01: the typed cause of the degraded situation, if any.
+  let situationCause: NarrativeDegradationCause | undefined;
   if (learningActive && (hasEnv || hasContext)) {
     // RF-2003/RF-2004: the rolling context handed to [SITUATION] is the NEW
     // general (merge result) — [SITUATION] therefore follows the context chain.
     const situationResult = await generateSituation(
       { envBody: envText, contextGeneral, language: input.language, ok: input.ok },
-      boundedQuery("situation.query", undefined, SITUATION_MAX_TOKENS),
+      boundedQuery("situation.query", SITUATION_PHASE_CAP_MS, SITUATION_MAX_TOKENS),
       uiLocale,
     );
+    // RF-NARR-CAUSE-01: keep the typed cause for the [LEARNING] section.
+    situationCause = situationResult.cause;
     if (situationResult.state) {
       if (!deadline.expired()) {
         freshSituation = situationResult.state.text;
@@ -577,6 +633,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     appendEvent(journalPath, {
       event: "situation",
       llmUsed: situationResult.llmUsed,
+      ...(situationResult.cause ? { cause: situationResult.cause } : {}),
       ...(situationResult.notice ? { notice: situationResult.notice } : {}),
     });
     situationSection = freshSituation ?? situationResult.notice;
@@ -655,7 +712,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   }
   // The reflection branch is awaited here: it started in parallel with the
   // context chain, so the wait overlaps the situation call above.
-  const reflection = await reflectionTask;
+  const reflectionResult = await reflectionTask;
+  const reflection = reflectionResult ? formatReflection(reflectionResult) : undefined;
   // RF-NARR-REG T2 (C5): the payload on disk IS the source of truth. The
   // background refresh is an OPTIMIZATION, never a gate: a process-local flag
   // must not hide a valid recommendations.json.
@@ -667,12 +725,23 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   if (!reflectionActive) pipelineNotes.push(t("learning.degraded.reflectionOff", undefined, uiLocale));
   if (deadline.expired()) pipelineNotes.push(t("learning.degraded.budget", undefined, uiLocale));
   if (situationDegraded) pipelineNotes.push(t("learning.degraded.situation", undefined, uiLocale));
+  // RF-NARR-CAUSE-01: every degraded section names EXACTLY ONE typed cause, and
+  // the [LEARNING] section lists them. A reader can now tell a starved budget
+  // from a provider outage from a reasoning-only answer.
+  const degradationCauses: Array<{ section: string; cause: NarrativeDegradationCause }> = [];
+  if (reflectionResult?.cause) {
+    degradationCauses.push({ section: "reflection", cause: reflectionResult.cause });
+  }
+  if (situationCause) {
+    degradationCauses.push({ section: "situation", cause: situationCause });
+  }
   const learningSections = learningSectionsFor({
     active: learningActive,
     card: withProactiveProposal(learningCard, proactiveProposal),
     situationBody: situationSection,
     recommendedActionsBody: recommendedActionsSection,
     projectRoot: input.projectRoot,
+    degradationCauses,
     ...(pipelineNotes.length > 0 ? { pipelineNote: pipelineNotes.join(" · ") } : {}),
   });
 

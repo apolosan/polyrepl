@@ -8,6 +8,12 @@ export interface SerializeSessionOptions {
   signal?: AbortSignal;
   /** Default 30000 ms (P-05). */
   timeoutMs?: number;
+  /**
+   * RF-NARR-ACCT-02: observes how long the call waited for the queue. The wait
+   * happens BEFORE the turn's own clock starts, so without it a caller can
+   * observe a turn far longer than its ceiling with every invariant green.
+   */
+  onQueueWait?: (waitMs: number) => void;
 }
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -118,7 +124,13 @@ export async function serializeSession<T>(
   try {
     const waitStart = performance.now();
     await previousTail.catch(() => undefined);
-    recordWait(state, performance.now() - waitStart);
+    const waitMs = performance.now() - waitStart;
+    recordWait(state, waitMs);
+    try {
+      opts.onQueueWait?.(waitMs);
+    } catch {
+      /* an observer never breaks the queue */
+    }
     if (aborted) {
       throw abortReason!;
     }

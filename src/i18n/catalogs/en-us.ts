@@ -301,6 +301,9 @@ export const enUs: Record<string, string> = {
   "panel.position": "lines {from}-{to}/{total}",
   "panel.knob.mode": "Ranking mode",
   "usage.panel": "usage: /polyrepl panel [status|commands|toggles|settings]",
+  "usage.probe": "usage: /polyrepl probe narrative",
+  "notice.probe.done": "probe: {cells} cells -> {file}\n{decision}",
+  "notice.probe.noModel": "probe: no active model — the provider cannot be reached",
 };
 
 export type LocaleId = "en-us" | "pt-br";

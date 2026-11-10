@@ -19,6 +19,8 @@ import { Type } from "typebox";
 // core (with this project's port as the specification) and the theme is
 // resolved through the lazy pi-host accessor.
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
+// PRE-3: one default and one clamp for the six backends.
+import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
 import { markdownTheme } from "./pi-host.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -123,7 +125,7 @@ export const sbclReplTool = {
   promptGuidelines: backendGuidelines("lisp"),
   parameters: Type.Object({
     code: Type.String({ description: "Common Lisp source code to execute" }),
-    timeout_ms: Type.Optional(Type.Integer({ minimum: 100, maximum: 1_800_000, description: "Execution timeout in milliseconds (default 30000)." })),
+    timeout_ms: Type.Optional(Type.Integer({ minimum: 100, maximum: 1_800_000, description: "Execution timeout in milliseconds (default 120000)." })),
   }),
   async execute(
     _toolCallId: string,
@@ -143,7 +145,7 @@ export const sbclReplTool = {
     runBuiltinGuard(projectRoot);
     // RF-CONF-12: publish the MCP socket contract before the session spawns (env inheritance).
     ensureMcpBroker(projectRoot);
-    const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 30000, 100), 1_800_000);
+    const timeoutMs = clampTurnTimeoutMs(params.timeout_ms ?? 120_000);
     // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;

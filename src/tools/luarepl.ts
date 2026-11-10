@@ -18,6 +18,8 @@ import { Type } from "typebox";
 // core (with this project's port as the specification) and the theme is
 // resolved through the lazy pi-host accessor.
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
+// PRE-3: one default and one clamp for the six backends.
+import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
 import { markdownTheme } from "./pi-host.js";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
@@ -152,7 +154,7 @@ export const luareplTool = {
     // RF-12: invariant — no agent turn runs with builtins active. Thread the
     // session root so the guard reads the SAME state the command wrote.
     runBuiltinGuard(projectRoot);
-    const timeoutMs = params.timeout_ms ?? 120_000;
+    const timeoutMs = clampTurnTimeoutMs(params.timeout_ms ?? 120_000);
     // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;

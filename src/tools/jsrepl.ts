@@ -17,6 +17,8 @@ import { Type } from "typebox";
 // core (with this project's port as the specification) and the theme is
 // resolved through the lazy pi-host accessor.
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
+// PRE-3: one default and one clamp for the six backends.
+import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
 import { markdownTheme } from "./pi-host.js";
 import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
@@ -162,7 +164,7 @@ export const jsreplTool = {
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     // even when JS is the first backend used in the process. Idempotent.
-    const timeoutMs = Math.min(Math.max(paramsObj.timeout_ms ?? 120_000, 100), 1_800_000);
+    const timeoutMs = clampTurnTimeoutMs(paramsObj.timeout_ms ?? 120_000);
     // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     // NOTE: the tool parameter here is `paramsObj` — the module-level `params` is the
     // typebox SCHEMA, not the call arguments.

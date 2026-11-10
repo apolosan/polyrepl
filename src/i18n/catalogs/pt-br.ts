@@ -303,4 +303,7 @@ export const ptBr: Record<string, string> = {
   "panel.position": "linhas {from}-{to}/{total}",
   "panel.knob.mode": "Modo de ranking",
   "usage.panel": "uso: /polyrepl panel [status|commands|toggles|settings]",
+  "usage.probe": "uso: /polyrepl probe narrative",
+  "notice.probe.done": "probe: {cells} células -> {file}\n{decision}",
+  "notice.probe.noModel": "probe: nenhum modelo ativo — o provedor não pode ser alcançado",
 };

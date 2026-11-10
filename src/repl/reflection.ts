@@ -19,6 +19,12 @@
 import { normalizeReflectionAnalysis, SYNTHESIZED_REINFORCEMENT } from "./normalize-reflection.js";
 import { isReasoningOnlyNarrative } from "./narrative-text.js";
 import { buildReflectionFallback } from "./narrative-fallback.js";
+import {
+  classifyDegradation,
+  narrativeQuality,
+  type NarrativeDegradationCause,
+  type NarrativeQuality,
+} from "./degradation-cause.js";
 import { CATALOGS, type LocaleId } from "../i18n/index.js";
 import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
 // B.3 + B.5 (Plan §6 Passo 2.1/2.2): optional Jev gate + escalate. The kernel is supplied
@@ -61,6 +67,13 @@ export interface ReflectionResult {
   analysis: string;
   /** True when the analysis body came from a sub-LLM call. */
   llmUsed: boolean;
+  /**
+   * RF-NARR-CAUSE-01: the ONE typed cause of a degraded section. Absent when
+   * the section is model-backed (nothing degraded).
+   */
+  cause?: NarrativeDegradationCause;
+  /** RF-NARR-LADDER-01: where the published body came from. */
+  quality: NarrativeQuality;
 }
 /** Injected sub-LLM call (Strategy seam; the per-turn rlm.llmQuery in production). */
 export type ReflectionLlmQuery = (prompt: string) => Promise<string>;
@@ -271,7 +284,14 @@ export async function generateReflection(
       language,
     })}`;
   if (!llmQuery) {
-    return { ok: inp.ok, actionSummary, analysis: fallbackBody(NOTICE_NO_LLM), llmUsed: false };
+    return {
+      ok: inp.ok,
+      actionSummary,
+      analysis: fallbackBody(NOTICE_NO_LLM),
+      llmUsed: false,
+      cause: classifyDegradation({ hasModel: false }),
+      quality: narrativeQuality({ present: true, llmUsed: false }),
+    };
   }
   try {
     const raw = (await llmQuery(buildReflectionPrompt(inp, language, uiLocale))).trim();
@@ -286,6 +306,9 @@ export async function generateReflection(
           "(analysis unavailable — sub-LLM returned reasoning only, no text content)",
         )}\n- [reinforcement] ${SYNTHESIZED_REINFORCEMENT}`,
         llmUsed: false,
+        // RF-NARR-CAUSE-01: the deliberation is not an answer — name it.
+        cause: classifyDegradation({ hasModel: true, reasoningOnly: true }),
+        quality: narrativeQuality({ present: true, llmUsed: false }),
       };
     }
     // RF-172/RF-173/RF-174: deterministic normalization of the sub-LLM body —
@@ -296,7 +319,7 @@ export async function generateReflection(
     // RF-160 defensive clamp: ensure the sub-LLM score is within [-10, +10]
     // regardless of any prompt drift (LLM compliance is best-effort).
     const analysis = clampReinforcementScore(normalized);
-    return { ok: inp.ok, actionSummary, analysis: analysis.length <= ANALYSIS_CAP ? analysis : analysis.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]", llmUsed: true };
+    return { ok: inp.ok, actionSummary, analysis: analysis.length <= ANALYSIS_CAP ? analysis : analysis.slice(0, ANALYSIS_CAP) + "\n… [analysis truncated]", llmUsed: true, quality: narrativeQuality({ present: true, llmUsed: true }) };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     return {
@@ -304,6 +327,9 @@ export async function generateReflection(
       actionSummary,
       analysis: fallbackBody(`(analysis unavailable — sub-LLM generation failed: ${reason})`),
       llmUsed: false,
+      // RF-NARR-CAUSE-01: a starved budget is NOT a provider outage.
+      cause: classifyDegradation({ hasModel: true, error: err }),
+      quality: narrativeQuality({ present: true, llmUsed: false }),
     };
   }
 }
@@ -322,6 +348,19 @@ function clampReinforcementScore(text: string): string {
   });
 }
 
+/**
+ * RF-NARR-LADDER-01: the section renders the deterministic `action:` line
+ * EXACTLY ONCE.
+ *
+ * The degraded fallback body already carries the action line (it is part of
+ * the deterministic evidence), so a header that always prepends it renders the
+ * same telemetry twice — and a reader can believe the turn ran twice.
+ */
 export function formatReflection(result: ReflectionResult): string {
-  return `${result.actionSummary}\nanalysis:\n${result.analysis}`;
+  const alreadyRendered = result.analysis
+    .split("\n")
+    .some((line) => line.trim() === result.actionSummary.trim());
+  return alreadyRendered
+    ? `analysis:\n${result.analysis}`
+    : `${result.actionSummary}\nanalysis:\n${result.analysis}`;
 }

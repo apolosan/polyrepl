@@ -61,6 +61,11 @@ import { markdownTheme } from "./pi-host.js";
 // import on first use instead; the routing below is unchanged.
 import { loadBackendTool } from "./backend-loader.js";
 import { serializeSession } from "./_session_queue.js";
+// RF-NARR-ACCT-02: the turn accounts for its own wall clock, the queue wait
+// and the effective ceiling (the consolidated tool is the ONLY registered
+// entry point since RF-99, so it is the single owner of the turn accounting).
+import { appendTurnEnd, appendTurnEntry, resolveTurnCeilingMs } from "../repl/turn-timing.js";
+import { journalPathFor } from "../repl/journal.js";
 import { getPolyreplVersion } from "../version.js";
 import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
@@ -512,6 +517,16 @@ export const polyreplTool = {
     },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-NARR-ACCT-02: the turn accounts for ITSELF. The arrival timestamp
+    // anchors the wall clock; the ceiling is resolved BEFORE the script runs,
+    // so the journal shows what the turn was bound to (and whether it carried
+    // the timeout-tolerance label).
+    const turnArrivalMs = Date.now();
+    const turnCeiling = resolveTurnCeilingMs({ timeoutMs: params.timeout_ms });
+    const turnJournalPath = journalPathFor(projectRoot);
+    appendTurnEntry(turnJournalPath, turnCeiling);
+    let turnQueueWaitMs = 0;
+    let turnStatus = "err";
     const hinted = recallLanguage(projectRoot);
     // RF-184 (strict revision, 2026-08-31): the persisted hint in
     // .agent/polyrepl-state.json is the SOLE source of truth for which
@@ -566,24 +581,43 @@ export const polyreplTool = {
     // RF-NMCP-020: one polyrepl invocation = one MCP tool execution. The
     // budget opens INSIDE the serialized section (never while queued) and is
     // closed in a finally block, so a failed/timed-out turn cannot leak it.
-    const delegateResult = (await serializeSession(
-      projectRoot,
-      async () => {
-        const turn = beginMcpTurn({ projectRoot });
-        try {
-          return await (delegate.execute as any)(
-            _toolCallId,
-            delegateParams,
-            signal,
-            _onUpdate,
-            ctx as any,
-          );
-        } finally {
-          endMcpTurn(turn);
-        }
-      },
-      { signal, timeoutMs: params.timeout_ms ?? 1_200_000 },
-    )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+    let delegateResult: { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+    try {
+      delegateResult = (await serializeSession(
+        projectRoot,
+        async () => {
+          const turn = beginMcpTurn({ projectRoot });
+          try {
+            return await (delegate.execute as any)(
+              _toolCallId,
+              delegateParams,
+              signal,
+              _onUpdate,
+              ctx as any,
+            );
+          } finally {
+            endMcpTurn(turn);
+          }
+        },
+        {
+          signal,
+          timeoutMs: params.timeout_ms ?? 1_200_000,
+          // RF-NARR-ACCT-02: the queue wait precedes the turn's own clock, so
+          // it is measured here and reported with the turn.
+          onQueueWait: (waitMs) => {
+            turnQueueWaitMs = waitMs;
+          },
+        },
+      )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+      turnStatus =
+        (delegateResult.details as { ok?: boolean } | undefined)?.ok === false ? "err" : "ok";
+    } finally {
+      appendTurnEnd(turnJournalPath, turnCeiling, {
+        wallMs: Date.now() - turnArrivalMs,
+        queueWaitMs: turnQueueWaitMs,
+        status: turnStatus,
+      });
+    }
     // Thread the chosen language into result.details so renderResult can
     // render the correct collapsed preview header WITHOUT any detection:
     // it simply observes the same hint variable (`/polyrepl <lang> on|off`)

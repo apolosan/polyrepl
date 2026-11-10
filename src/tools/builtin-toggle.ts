@@ -65,6 +65,16 @@ import {
   buildCapabilityIndex,
   parseCapabilitySubcommand,
 } from "../repl/capabilities.js";
+// RF-NARR-PROBE-01: `/polyrepl probe narrative` measures the PROVIDER through
+// the production path (the host model registry) and writes the report OUTSIDE
+// the learning lane (.agent/probe/).
+import {
+  buildProbePrompts,
+  cheapestModelId,
+  modelKeyOf,
+  runHostNarrativeProbe,
+  writeNarrativeProbeReport,
+} from "../repl/narrative-probe.js";
 import { POLYREPL_VERSION } from "../version.js";
 // RF-330-PANEL: the interactive panel (TUI) with `/clm` parity.
 import {
@@ -91,7 +101,7 @@ export interface ToggleResult {
  * NOT advertise. `caps` / `learn` are RF-510 read-only diagnostics (no state
  * write); they stay discoverable through this export instead of the menu.
  */
-export const HIDDEN_POLYREPL_SUBDOMAINS: ReadonlyArray<string> = ["caps", "learn"];
+export const HIDDEN_POLYREPL_SUBDOMAINS: ReadonlyArray<string> = ["caps", "learn", "probe"];
 
 export { handleToolActivationSubcommand } from "./repl-toggle.js";
 export { handleExtensionSubcommand } from "./extension-toggle.js";
@@ -734,6 +744,64 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             `${fs.existsSync(storeDir) ? "present" : "absent"}`,
           "info",
         );
+        return;
+      }
+      // RF-NARR-PROBE-01: `/polyrepl probe narrative` — run the provider matrix
+      // (P1..P8) once through the production path and write the report to
+      // .agent/probe/<ts>.json. READ-ONLY for the learning lane: the pair index
+      // is never touched.
+      if (parts[0] === "probe") {
+        if ((parts[1] ?? "").toLowerCase() !== "narrative") {
+          notify(t("usage.probe"), "warning");
+          return;
+        }
+        const probeRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        const registry = (ctx as { modelRegistry?: unknown } | undefined)?.modelRegistry as
+          | {
+              complete(model: unknown, context: unknown, options?: unknown): Promise<unknown>;
+              getAvailable?: () => Array<{ id: string; provider?: string; cost?: { input?: number; output?: number } }>;
+            }
+          | undefined;
+        const model = (ctx as { model?: unknown } | undefined)?.model;
+        if (!registry || !model) {
+          notify(t("notice.probe.noModel"), "warning");
+          return;
+        }
+        try {
+          const prompts = buildProbePrompts(probeRoot);
+          const available = registry.getAvailable?.() ?? [];
+          const activeModelId = modelKeyOf(model as { id?: string; provider?: string });
+          const cheapest = cheapestModelId(
+            available.map((m) => ({
+              id: m.id,
+              provider: m.provider,
+              price: { input: m.cost?.input, output: m.cost?.output },
+            })),
+            activeModelId,
+          );
+          const cheapestModel = cheapest
+            ? available.find((m) => modelKeyOf(m) === cheapest)
+            : undefined;
+          const report = await runHostNarrativeProbe({
+            registry,
+            model,
+            activeModelId,
+            cheapestModelId: cheapest,
+            ...(cheapestModel ? { cheapestModel } : {}),
+            prompts,
+          });
+          const file = writeNarrativeProbeReport(probeRoot, report);
+          notify(
+            t("notice.probe.done", {
+              cells: String(report.cells.length),
+              file,
+              decision: report.decision.rationale,
+            }),
+            "info",
+          );
+        } catch (e) {
+          notify(`probe failed: ${(e as Error).message}`, "warning");
+        }
         return;
       }
       // No arguments: render the MENU (RF-330) ONLY — bare /polyrepl is a pure

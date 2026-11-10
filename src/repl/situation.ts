@@ -19,6 +19,12 @@ import { withLocaleDirective } from "../i18n/prompts.js";
 import { type LocaleId } from "../i18n/index.js";
 import { buildSituationFallback } from "./narrative-fallback.js";
 import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
+import {
+  classifyDegradation,
+  narrativeQuality,
+  type NarrativeDegradationCause,
+  type NarrativeQuality,
+} from "./degradation-cause.js";
 
 export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
 /**
@@ -59,6 +65,13 @@ export interface SituationResult {
   state: SituationState | null;
   llmUsed: boolean;
   notice?: string;
+  /**
+   * RF-NARR-CAUSE-01: the ONE typed cause of a degraded section. Absent when
+   * the section is model-backed.
+   */
+  cause?: NarrativeDegradationCause;
+  /** RF-NARR-LADDER-01: where the published body came from. */
+  quality: NarrativeQuality;
 }
 
 /** Pure: the locale-aware prompt (RF-IO-09). Exported for tests. */
@@ -171,7 +184,7 @@ export async function generateSituation(
 ): Promise<SituationResult> {
   // RF-NARR-RES-04: a missing/failing sub-LLM NEVER leaves the section empty — the
   // notice carries the environment facts the turn already collected.
-  const fallback = (reason: string): SituationResult => ({
+  const fallback = (reason: string, cause: NarrativeDegradationCause): SituationResult => ({
     state: null,
     llmUsed: llmQuery !== undefined,
     notice: buildSituationFallback({
@@ -181,9 +194,11 @@ export async function generateSituation(
       language: evidence.language,
       turn: evidence.turn,
     }),
+    cause,
+    quality: narrativeQuality({ present: true, llmUsed: false }),
   });
   if (!llmQuery) {
-    return fallback("situation unavailable - no sub-LLM");
+    return fallback("situation unavailable - no sub-LLM", "no-model");
   }
   try {
     const prompt = buildSituationPrompt(evidence, locale);
@@ -192,17 +207,24 @@ export async function generateSituation(
     if (text === "") {
       // RF-NARR-TRUNC-01: name the cause. A truncated (reasoning-only) answer
       // is NOT an empty answer, and the journal must tell the two apart.
+      // RF-NARR-CAUSE-01: the typed cause says which one it was.
       return fallback(
         isReasoningOnlyNarrative(raw)
           ? "situation unavailable - sub-LLM returned reasoning only (answer truncated)"
           : "situation unavailable - empty answer",
+        isReasoningOnlyNarrative(raw) ? "reasoning-only" : "provider",
       );
     }
     return {
       state: { text, ts: new Date().toISOString(), section: "SITUATION", locale },
       llmUsed: true,
+      quality: narrativeQuality({ present: true, llmUsed: true }),
     };
   } catch (err) {
-    return fallback(`situation unavailable - ${err instanceof Error ? err.message : String(err)}`);
+    // RF-NARR-CAUSE-01: a starved budget is NOT a provider outage.
+    return fallback(
+      `situation unavailable - ${err instanceof Error ? err.message : String(err)}`,
+      classifyDegradation({ hasModel: true, error: err }),
+    );
   }
 }

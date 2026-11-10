@@ -13,9 +13,112 @@ export interface HostRegistryLike {
   ): Promise<AssistantMessage>;
 }
 
+/**
+ * RF-NARR-ACCT-01: the provider's OWN token accounting for one call.
+ * Reported, never estimated: the 2026-11-10 incident could only be diagnosed
+ * from estimates because the real numbers were invisible.
+ */
+export interface ProviderCallUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  /** The reasoning subset of the output, when the provider reports it. */
+  reasoningTokens?: number;
+  totalTokens?: number;
+}
+
+/**
+ * RF-NARR-ACCT-01: the provider request options that were ACTUALLY SENT.
+ * The summary is a SAFE SUBSET: the abort signal, the provider headers and
+ * the session id are never journalled.
+ */
+export interface ProviderRequestSummary {
+  maxTokens?: number;
+  timeoutMs?: number;
+  thinkingEnabled?: boolean;
+  thinkingBudgetTokens?: number;
+  reasoningEffort?: string;
+}
+
+/** RF-NARR-ACCT-01: what the provider said about one call. */
+export interface ProviderCallMeta {
+  stopReason?: string;
+  usage?: ProviderCallUsage;
+  provider?: string;
+  model?: string;
+  /** The options actually sent (safe subset). */
+  options?: ProviderRequestSummary;
+}
+
+/**
+ * RF-NARR-ACCT-01: the journal-safe projection of the provider options.
+ * A signal, a header map and a session id are dropped on purpose: the journal
+ * is an append-only file that outlives the turn.
+ */
+export function summarizeProviderOptions(
+  sent: Record<string, unknown> | undefined,
+): ProviderRequestSummary | undefined {
+  if (!sent) return undefined;
+  const summary: ProviderRequestSummary = {};
+  if (typeof sent.maxTokens === "number") summary.maxTokens = sent.maxTokens;
+  if (typeof sent.timeoutMs === "number") summary.timeoutMs = sent.timeoutMs;
+  if (typeof sent.thinkingEnabled === "boolean") summary.thinkingEnabled = sent.thinkingEnabled;
+  if (typeof sent.thinkingBudgetTokens === "number") {
+    summary.thinkingBudgetTokens = sent.thinkingBudgetTokens;
+  }
+  if (typeof sent.reasoningEffort === "string") summary.reasoningEffort = sent.reasoningEffort;
+  return Object.keys(summary).length > 0 ? summary : undefined;
+}
+
+/**
+ * RF-NARR-ACCT-01: project the provider's answer envelope onto the journal
+ * fields. A provider that reports nothing yields an empty projection (never
+ * a fabricated zero).
+ */
+export function providerCallMeta(
+  message: unknown,
+  sent: Record<string, unknown> | undefined,
+): ProviderCallMeta {
+  const m = (message ?? {}) as Record<string, unknown>;
+  const meta: ProviderCallMeta = {};
+  if (typeof m.stopReason === "string") meta.stopReason = m.stopReason;
+  const raw = m.usage as
+    | { input?: number; output?: number; reasoning?: number; totalTokens?: number }
+    | undefined;
+  if (raw && typeof raw === "object") {
+    const usage: ProviderCallUsage = {};
+    if (typeof raw.input === "number") usage.inputTokens = raw.input;
+    if (typeof raw.output === "number") usage.outputTokens = raw.output;
+    if (typeof raw.reasoning === "number") usage.reasoningTokens = raw.reasoning;
+    if (typeof raw.totalTokens === "number") usage.totalTokens = raw.totalTokens;
+    if (Object.keys(usage).length > 0) meta.usage = usage;
+  }
+  if (typeof m.provider === "string") meta.provider = m.provider;
+  if (typeof m.model === "string") meta.model = m.model;
+  const options = summarizeProviderOptions(sent);
+  if (options) meta.options = options;
+  return meta;
+}
+
 export interface CompleteOptions {
   /** System prompt opcional da sub-chamada. */
   system?: string;
+  /**
+   * RF-NARR-ACCT-01: observes the provider's own accounting of this call.
+   * The observer is called once per provider round with the stopReason, the
+   * reported usage and the options actually sent.
+   */
+  onResponse?: (meta: ProviderCallMeta) => void;
+  /**
+   * RF-NARR-ACCT-01: the ladder rung of this attempt. Journal metadata only —
+   * it is NEVER forwarded to the provider.
+   */
+  rung?: number;
+  /**
+   * RF-NARR-ACCT-01: the narrative phase this attempt belongs to
+   * ("context.query", "situation.query", "reflection.query"). Journal
+   * metadata only — it is NEVER forwarded to the provider.
+   */
+  phase?: string;
   /** Cancelamento cooperativo propagado ao host. */
   signal?: AbortSignal;
   /**
@@ -53,6 +156,20 @@ export interface CompleteOptions {
    * (the REPL host-call path stays unbounded by this knob).
    */
   maxTokens?: number;
+  /**
+   * RF-NARR-BUDGET-02: the bounded reasoning budget (tokens) for this call.
+   * Reasoning and the answer share the provider ceiling, so an unbounded
+   * reasoning phase can consume the whole response. The provider maps this to
+   * its own knob (Anthropic thinking.budget_tokens; OpenAI reasoning_effort
+   * plus per-level thinking budgets). Unset = the provider default.
+   */
+  thinkingBudgetTokens?: number;
+  /**
+   * RF-NARR-BUDGET-05: ask the provider for NO reasoning at all. Used by the
+   * narrative escalation, which retries once with the reasoning disabled when
+   * the answer was truncated inside the reasoning phase.
+   */
+  noThinking?: boolean;
   /**
    * RF-220: when true (default), extractAssistantText falls back to
    * ThinkingContent blocks when TextContent is absent. When false, the
@@ -639,6 +756,8 @@ export function createHostRegistryBackend(
         resolveProviderSessionHeaders(model, sessionId),
         opts?.timeoutMs,
         opts?.maxTokens,
+        opts?.thinkingBudgetTokens,
+        opts?.noThinking,
       );
       const messages: Context["messages"] = [{ role: "user", content: prompt, timestamp: Date.now() }];
       // RF-NMCP-024: skipping specs() keeps the 25 KB tool schema AND the
@@ -662,6 +781,14 @@ export function createHostRegistryBackend(
       for (let round = 0; ; round += 1) {
         // Registry errors are NOT swallowed: they propagate to caller/budget/journal.
         last = await registry.complete(model, context, options);
+        // RF-NARR-ACCT-01: report the provider's own accounting of this round.
+        // The observer must never break the call, so a throwing observer is
+        // swallowed here (the journal is observability, not the contract).
+        try {
+          opts?.onResponse?.(providerCallMeta(last, options));
+        } catch {
+          /* an observer never breaks the call */
+        }
         // RF-NMCP-024: maxRounds 0 on the narrative path = single-shot, even if
         // the model still emits a toolCall block.
         const calls = toolLoop && round < maxRounds ? extractToolCalls(last) : [];
@@ -698,18 +825,40 @@ export function createHostRegistryBackend(
 /**
  * RF-221: assembles the provider call options, omitting the whole object when no
  * option applies so the legacy no-options call shape is preserved verbatim.
+ *
+ * RF-NARR-PROBE-01: EXPORTED so the probe sends EXACTLY the shape the
+ * narrative sends — a probe that builds its own request would measure a
+ * different thing than the production path.
  */
-function buildProviderOptions(
+export function buildProviderOptions(
   signal: AbortSignal | undefined,
   sessionId: string | undefined,
   headers: Record<string, string> | undefined,
   timeoutMs?: number,
   maxTokens?: number,
+  thinkingBudgetTokens?: number,
+  noThinking?: boolean,
 ): Record<string, unknown> | undefined {
   const options: Record<string, unknown> = {};
   if (signal) options.signal = signal;
   if (headers) options.headers = headers;
   if (typeof sessionId === "string" && sessionId.length > 0) options.sessionId = sessionId;
+  // RF-NARR-BUDGET-02: bound the reasoning so it cannot eat the answer room.
+  // The keys are provider vocabularies; a provider that does not know one
+  // ignores it, so both are sent (Anthropic + OpenAI-shaped).
+  if (typeof thinkingBudgetTokens === "number" && Number.isFinite(thinkingBudgetTokens) && thinkingBudgetTokens > 0) {
+    options.thinkingEnabled = true;
+    options.thinkingBudgetTokens = thinkingBudgetTokens;
+    options.reasoningEffort = "minimal";
+    options.thinkingBudgets = { minimal: thinkingBudgetTokens };
+  }
+  // RF-NARR-BUDGET-05: the escalation asks for no reasoning at all.
+  if (noThinking === true) {
+    options.thinkingEnabled = false;
+    delete options.thinkingBudgetTokens;
+    delete options.reasoningEffort;
+    delete options.thinkingBudgets;
+  }
   // RF-NMCP-025: only a finite, positive deadline is sent — 0/NaN keep the
   // legacy no-timeout call shape verbatim.
   if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0) {

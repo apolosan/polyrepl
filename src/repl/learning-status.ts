@@ -14,6 +14,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildLearningV3Lines } from "./learning-v3.js";
+import {
+  renderDegradationCauses,
+  type NarrativeDegradationCause,
+} from "./degradation-cause.js";
 
 /** Location of the status card, relative to the project root (written by the Python side). */
 export const LEARNING_STATUS_REL = path.join(".agent", "learning", "status.json");
@@ -179,12 +183,23 @@ export function learningSectionsFor(opts: {
    *  degradation (narrative budget, situation, reflection off) and is rendered
    *  FIRST, so it survives the body clip. */
   pipelineNote?: string;
+  /**
+   * RF-NARR-CAUSE-01: the typed cause of each degraded section. The line is
+   * rendered FIRST (it is machine-readable and must survive the body clip),
+   * and each entry names EXACTLY ONE cause per section.
+   */
+  degradationCauses?: readonly { section: string; cause: NarrativeDegradationCause }[];
 }): LearningSectionDecision {
   if (!opts.active) return {};
   const out: LearningSectionDecision = {};
-  if (opts.card || opts.pipelineNote) {
+  const causeLine = renderDegradationCauses(opts.degradationCauses ?? []);
+  const notes = [causeLine, opts.pipelineNote].filter(
+    (n): n is string => typeof n === "string" && n !== "",
+  );
+  const note = notes.length > 0 ? notes.join(" · ") : "";
+  if (opts.card || note) {
     const base = opts.card ? learningBodyFor(true, opts.card, opts.projectRoot) : "";
-    out.learning = opts.pipelineNote ? (base ? `${opts.pipelineNote}\n${base}` : opts.pipelineNote) : base;
+    out.learning = note ? (base ? `${note}\n${base}` : note) : base;
   }
   if (opts.situationBody) out.situation = opts.situationBody;
   if (opts.recommendedActionsBody) out.recommendedActions = opts.recommendedActionsBody;

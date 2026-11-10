@@ -23,6 +23,8 @@ import { Type } from "typebox";
 // core (with this project's port as the specification) and the theme is
 // resolved through the lazy pi-host accessor.
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
+// PRE-3: one default and one clamp for the six backends.
+import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
 import { markdownTheme } from "./pi-host.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -180,7 +182,7 @@ export const shellreplTool = {
         minimum: 100,
         maximum: 1_800_000,
         description:
-          "Per-turn execution timeout in ms (default 10000; min 100; max 1800000 = 30 min). " +
+          "Per-turn execution timeout in ms (default 120000; min 100; max 1800000 = 30 min). " +
           "On timeout the whole process group is SIGTERM/SIGKILLed and the next turn respawns with the last snapshot restored.",
       }),
     ),
@@ -211,7 +213,7 @@ export const shellreplTool = {
     const projectRoot = ctx?.cwd ?? process.cwd();
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
-    const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 10_000, 100), 1_800_000);
+    const timeoutMs = clampTurnTimeoutMs(params.timeout_ms ?? 120_000);
     // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);
     const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
