@@ -19,12 +19,13 @@ import * as path from "node:path";
 import { t } from "../i18n/index.js";
 import { BODIES_ENABLED_KEY } from "./learning-flag.js";
 import { effectiveStrictFollow } from "./strict-follow-flag.js";
+import { SYNTHESIZED_REINFORCEMENT_MARKER } from "./normalize-reflection.js";
 
 export const V3_STATUS_REL = path.join(".agent", "learning", "v3_status.json");
 export const RECOMMENDATIONS_REL = path.join(".agent", "learning", "recommendations.json");
 export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
 /** RNF-2003: the [SITUATION] body mirrors the [CONTEXT] cap. */
-export const SITUATION_BODY_MAX = 2000;
+export const SITUATION_BODY_MAX = 1500;
 /** RNF-2003: the [RECOMMENDED_ACTIONS] body is bounded (2x the [CONTEXT] cap). */
 export const RECOMMENDED_BODY_MAX = 4000;
 
@@ -635,6 +636,10 @@ function productionChannel(projectRoot: string, opts: LearnerCliOptions): Learne
 /** Extract the `[reinforcement] [score:±N]` value from a reflection block (RF-160/RF-174). */
 export function parseReinforcementScore(reflection: string | undefined): number | undefined {
   if (!reflection) return undefined;
+  // RF-NARR-SCORE-01: a harness-synthesized score is NOT the model's. It must
+  // never become a learning signal — the turn records no pair instead of a
+  // fabricated zero.
+  if (reflection.includes(SYNTHESIZED_REINFORCEMENT_MARKER)) return undefined;
   const m = /\[score:\s*([+-]?\d+)\s*\]/i.exec(reflection);
   if (!m || m[1] === undefined) return undefined;
   const value = Number.parseInt(m[1], 10);

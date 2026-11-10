@@ -89,11 +89,23 @@ export class WasmCore {
   }
 
   /** Run `op` over a UTF-8 JSON payload and decode the JSON result. */
-  callJson<T>(op: number, payload: unknown): T {
+  callJson<T>(op: number, payload: unknown, rejectError = false): T {
     const request = this.encoder.encode(JSON.stringify(payload ?? null));
     const raw = this.call(op, request);
     const text = this.decoder.decode(raw);
-    return JSON.parse(text) as T;
+    const parsed: unknown = JSON.parse(text);
+    // Every op is total: invalid input yields `{"error": ...}` instead of a trap.
+    // Callers that expect a typed document opt in, so a cast can never hand
+    // `undefined` fields upward (e.g. a silent empty [OUTPUT]).
+    if (
+      rejectError &&
+      parsed !== null &&
+      typeof parsed === "object" &&
+      typeof (parsed as { error?: unknown }).error === "string"
+    ) {
+      throw new Error(`WASM core op ${op} failed: ${String((parsed as { error: string }).error)}`);
+    }
+    return parsed as T;
   }
 }
 

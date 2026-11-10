@@ -16,7 +16,8 @@
 // Design patterns: Strategy (llmQuery injected) + Fallback (notice-only
 // degradation, no substitute content) — design-patterns MCP 2026-08-28
 // (fallback-pattern / fault-tolerance).
-import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
+import { normalizeReflectionAnalysis, SYNTHESIZED_REINFORCEMENT } from "./normalize-reflection.js";
+import { isReasoningOnlyNarrative } from "./narrative-text.js";
 import { buildReflectionFallback } from "./narrative-fallback.js";
 import { CATALOGS, type LocaleId } from "../i18n/index.js";
 import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
@@ -68,8 +69,8 @@ export type ReflectionLlmQuery = (prompt: string) => Promise<string>;
  * output. Byte (not character) accounting is mandatory — a multi-byte script must
  * never exceed the documented 4 000-byte evidence budget of the prompt.
  */
-const PROMPT_SCRIPT_CAP = 2000;
-const PROMPT_OUTPUT_CAP = 2000;
+const PROMPT_SCRIPT_CAP = 1500;
+const PROMPT_OUTPUT_CAP = 1500;
 /**
  * RNF-SF-02: the evidence the prompt carries (script + output), in bytes. The
  * prompt is the sub-LLM input: every extra byte is paid in latency, so the
@@ -274,6 +275,19 @@ export async function generateReflection(
   }
   try {
     const raw = (await llmQuery(buildReflectionPrompt(inp, language, uiLocale))).trim();
+    // RF-220/RF-174: reasoning-only is NOT analysis. Degrade to the deterministic
+    // body and still emit the mandatory scored [reinforcement] line (the harness
+    // synthesizes it because the model omitted it).
+    if (isReasoningOnlyNarrative(raw)) {
+      return {
+        ok: inp.ok,
+        actionSummary,
+        analysis: `${fallbackBody(
+          "(analysis unavailable — sub-LLM returned reasoning only, no text content)",
+        )}\n- [reinforcement] ${SYNTHESIZED_REINFORCEMENT}`,
+        llmUsed: false,
+      };
+    }
     // RF-172/RF-173/RF-174: deterministic normalization of the sub-LLM body —
     // canonical 5W2H order, at-most-once axes, mandatory scored [reinforcement].
     // RF-IO-15: normalize with the active UI locale so localized markers

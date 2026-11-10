@@ -58,6 +58,10 @@ function main() {
 
   const bytes = statSync(resolve(ASSETS, "polyrepl_core.wasm")).size;
   process.stdout.write(`polyrepl_core.wasm built (${bytes} bytes)\n`);
+
+  // 4. Record the build identity (sources + corpus + artifact bytes) so a source
+  //    edit without a rebuild is caught by tests/unit/wasm-core-artifact-freshness.
+  runTs(resolve(ROOT, "scripts", "wasm-build-id.ts"));
 }
 
 main();

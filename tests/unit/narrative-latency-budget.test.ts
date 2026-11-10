@@ -28,6 +28,7 @@ import {
   CONTEXT_MAX_TOKENS,
   SITUATION_MAX_TOKENS,
 } from "../../src/repl/learner-pipeline.js";
+import { NARRATIVE_POOL_TOKEN_CAPACITY } from "../../src/repl/narrative-budget.js";
 import {
   baseInput,
   flush,
@@ -177,7 +178,14 @@ describe("RNF-NARR-LAT-01: the reflection phase window covers the measured laten
     expect(REFLECTION_PHASE_CAP_MS).toBeLessThanOrEqual(20_000);
   });
   it("RNF-NARR-LAT-03: the sequential narrative chain fits the shared 20 s pool", () => {
-    expect(CONTEXT_MAX_TOKENS + SITUATION_MAX_TOKENS).toBeLessThanOrEqual(1536);
-    expect(REFLECTION_MAX_TOKENS).toBeLessThanOrEqual(1024);
+    // RF-NARR-LAT-03 (AMENDED 2026-11-10, exception a+d — registered in
+    // .agent/tests_modified.json): the provider ceiling now carries the ANSWER
+    // ROOM plus the bounded thinking budget, so this guard counts the THREE
+    // sequential calls (specific + merge + situation) against the pool's token
+    // capacity (20 s at the measured ~180 tok/s). The previous literals counted
+    // only two calls and were calibrated on a ceiling the reasoning consumed
+    // entirely — they guaranteed NO answer at all (the 2026-11-10 incident).
+    expect(2 * CONTEXT_MAX_TOKENS + SITUATION_MAX_TOKENS).toBeLessThanOrEqual(NARRATIVE_POOL_TOKEN_CAPACITY);
+    expect(REFLECTION_MAX_TOKENS).toBeLessThanOrEqual(2880);
   });
 });

@@ -18,6 +18,7 @@ import * as path from "node:path";
 import { withLocaleDirective } from "../i18n/prompts.js";
 import { type LocaleId } from "../i18n/index.js";
 import { buildSituationFallback } from "./narrative-fallback.js";
+import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
 
 export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
 /**
@@ -28,7 +29,7 @@ export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
  */
 export const SITUATION_EMPTY_ENV_NOTICE = "situation unavailable - no environment content this turn";
 /** RNF-2003: same cap as [CONTEXT]. */
-export const SITUATION_CAP = 2000;
+export const SITUATION_CAP = 1500;
 /** Prompt-side cap for the runtime facts handed over as context (print-gating discipline). */
 const PROMPT_ENV_CAP = 600;
 const PROMPT_CONTEXT_CAP = 1200;
@@ -133,8 +134,12 @@ export function sanitizeSituation(raw: string | undefined | null): string {
 
 /** Pure: strip fences/control chars, trim, cap, and run sanitizeSituation. */
 export function normalizeSituation(raw: string | undefined | null): string {
-  if (!raw) return "";
-  let body = String(raw);
+  // RF-220: a reasoning-only answer is not an answer — return "" so the caller
+  // takes its documented degradation path instead of publishing the model's
+  // deliberation (which echoes the prompt).
+  const accepted = narrativeBody(raw);
+  if (accepted === "") return "";
+  let body = accepted;
   body = body.replace(/^\s*```.*$/gm, "");
   body = body.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
   body = sanitizeSituation(body);
@@ -185,7 +190,13 @@ export async function generateSituation(
     const raw = await llmQuery(prompt);
     const text = normalizeSituation(raw);
     if (text === "") {
-      return fallback("situation unavailable - empty answer");
+      // RF-NARR-TRUNC-01: name the cause. A truncated (reasoning-only) answer
+      // is NOT an empty answer, and the journal must tell the two apart.
+      return fallback(
+        isReasoningOnlyNarrative(raw)
+          ? "situation unavailable - sub-LLM returned reasoning only (answer truncated)"
+          : "situation unavailable - empty answer",
+      );
     }
     return {
       state: { text, ts: new Date().toISOString(), section: "SITUATION", locale },

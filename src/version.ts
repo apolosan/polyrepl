@@ -1,6 +1,6 @@
 // RF-96: single source of truth for the package version. Reads package.json once
-// at module-init time and caches the result. Both `luarepl` and `pyrepl` tools
-// surface this version under the canonical `polyrepl=` key in the [ENV] line.
+// at module-init time and caches the result. The single `polyrepl` tool
+// surfaces this version under the canonical `polyrepl=` key in the [ENV] line.
 
 import * as fs from "node:fs";
 import * as path from "node:path";

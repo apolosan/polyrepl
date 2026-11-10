@@ -24,9 +24,10 @@ import { NarrativeDeadlineExceededError, type NarrativeDeadline } from "./narrat
 // fence-line + control-char strip the [SITUATION] path uses — a fence line inside
 // the body would close the [CONTEXT] fence early and swallow the following sections.
 import { normalizeSituation } from "./situation.js";
+import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
 import { parseContextReadOutputViaCoreSync } from "../wasm/sync-ops.js";
 /** RNF-22: hard cap for any context (specific or general), in chars. */
-export const CONTEXT_CAP = 2000;
+export const CONTEXT_CAP = 1500;
 /** Prompt evidence caps — bound subcall size (print-gating discipline). */
 const PROMPT_SCRIPT_CAP = 4000;
 const PROMPT_OUTPUT_CAP = 4000;
@@ -228,7 +229,22 @@ export async function generateContext(
     deadline ? deadline.run(phase, () => llmQuery(prompt)) : llmQuery(prompt);
   let specific: string;
   try {
-    specific = capContext(normalizeSituation((await runQuery("context.specific", buildSpecificPrompt(action, language, uiLocale))).trim()));
+    const raw = await runQuery("context.specific", buildSpecificPrompt(action, language, uiLocale));
+    specific = capContext(normalizeSituation(raw.trim()));
+    // RF-220: a reasoning-only answer carries no context — degrade, never publish
+    // the model's deliberation as the [CONTEXT] body.
+    if (specific === "") {
+      return {
+        state: null,
+        merged: false,
+        llmUsed: false,
+        // RF-NARR-TRUNC-02: name the cause (truncated inside the reasoning
+        // phase vs an answer that carried no text at all).
+        notice: isReasoningOnlyNarrative(raw)
+          ? "(context unavailable — sub-LLM returned reasoning only; answer truncated)"
+          : "(context unavailable — sub-LLM returned no text content)",
+      };
+    }
   } catch (err) {
     if (err instanceof NarrativeDeadlineExceededError) {
       return {
@@ -257,8 +273,17 @@ export async function generateContext(
       notice = "(context merge failed — showing current action only: narrative budget exceeded)";
     } else {
       try {
-        general = capContext(normalizeSituation((await runQuery("context.merge", buildGeneralPrompt(specific, prev.general, language, uiLocale))).trim()));
-        merged = true;
+        const rawMerge = await runQuery("context.merge", buildGeneralPrompt(specific, prev.general, language, uiLocale));
+        const mergedBody = capContext(normalizeSituation(rawMerge.trim()));
+        if (mergedBody === "") {
+          // RF-220: keep the specific body instead of blanking the rolling context.
+          notice = isReasoningOnlyNarrative(rawMerge)
+            ? "(context merge failed — showing current action only: sub-LLM returned reasoning only)"
+            : "(context merge failed — showing current action only: no text content)";
+        } else {
+          general = mergedBody;
+          merged = true;
+        }
       } catch (err) {
         if (err instanceof NarrativeDeadlineExceededError) {
           notice = "(context merge failed — showing current action only: narrative budget exceeded)";

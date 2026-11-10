@@ -59,7 +59,7 @@ export function parseSentinelViaCoreSync(
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson<DecodedSentinel>(CORE_OP.PARSE_SENTINEL, { line, prefix });
+    return core.callJson<DecodedSentinel>(CORE_OP.PARSE_SENTINEL, { line, prefix }, true);
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -75,11 +75,15 @@ export function stripNoiseViaCoreSync(
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson<{ text: string }>(CORE_OP.STRIP_NOISE, {
-      raw,
-      firstRead: opts.firstRead,
-      sentLine: opts.sentLine,
-    }).text;
+    return core.callJson<{ text: string }>(
+      CORE_OP.STRIP_NOISE,
+      {
+        raw,
+        firstRead: opts.firstRead,
+        sentLine: opts.sentLine,
+      },
+      true,
+    ).text;
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -92,7 +96,11 @@ export function buildEnvelopeViaCoreSync(input: unknown, locale: string): string
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson<{ text: string }>(CORE_OP.BUILD_ENVELOPE, { ...(input as object), locale }).text;
+    return core.callJson<{ text: string }>(
+      CORE_OP.BUILD_ENVELOPE,
+      { ...(input as object), locale },
+      true,
+    ).text;
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -105,7 +113,11 @@ export function chunkByTokensViaCoreSync(text: string, nTokens: number): Decoded
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson<{ chunks: DecodedChunk[] }>(CORE_OP.CHUNK_BY_TOKENS, { text, nTokens }).chunks;
+    return core.callJson<{ chunks: DecodedChunk[] }>(
+      CORE_OP.CHUNK_BY_TOKENS,
+      { text, nTokens },
+      true,
+    ).chunks;
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -121,11 +133,15 @@ export function truncateHeadViaCoreSync(
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson(CORE_OP.TRUNCATE_HEAD, {
-      content,
-      maxLines: options.maxLines,
-      maxBytes: options.maxBytes,
-    });
+    return core.callJson(
+      CORE_OP.TRUNCATE_HEAD,
+      {
+        content,
+        maxLines: options.maxLines,
+        maxBytes: options.maxBytes,
+      },
+      true,
+    );
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -142,7 +158,8 @@ export function suggestMnemonicKeyViaCoreSync(
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson<{ key: string }>(CORE_OP.CONTEXT_SUGGEST_KEY, { intent, prefix, rf }).key;
+    return core.callJson<{ key: string }>(CORE_OP.CONTEXT_SUGGEST_KEY, { intent, prefix, rf }, true)
+      .key;
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -161,12 +178,16 @@ export function findContextByTopicViaCoreSync(
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    return core.callJson<DecodedContextMatch | null>(CORE_OP.CONTEXT_FIND_BY_TOPIC, {
-      entries,
-      topic,
-      minOverlap: options?.minOverlap,
-      rfTag: options?.rfTag,
-    });
+    return core.callJson<DecodedContextMatch | null>(
+      CORE_OP.CONTEXT_FIND_BY_TOPIC,
+      {
+        entries,
+        topic,
+        minOverlap: options?.minOverlap,
+        rfTag: options?.rfTag,
+      },
+      true,
+    );
   } catch (error) {
     reportCoreFailure(error);
     return null;
@@ -183,6 +204,7 @@ export function parseContextReadOutputViaCoreSync(output: string): DecodedContex
     return core.callJson<{ context: DecodedContext | null }>(
       CORE_OP.CONTEXT_PARSE_READ_OUTPUT,
       { output },
+      true,
     ).context;
   } catch (error) {
     reportCoreFailure(error);
@@ -201,10 +223,14 @@ export function narrativeFallbackViaCoreSync(
   const core = coreIfLoaded();
   if (!core) return null;
   try {
-    const result = core.callJson<{ text?: string }>(CORE_OP.NARRATIVE_FALLBACK, {
-      ...(input as object),
-      kind,
-    });
+    const result = core.callJson<{ text?: string }>(
+      CORE_OP.NARRATIVE_FALLBACK,
+      {
+        ...(input as object),
+        kind,
+      },
+      true,
+    );
     return result?.text ?? null;
   } catch (error) {
     reportCoreFailure(error);

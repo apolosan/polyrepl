@@ -37,6 +37,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",
+    "audit:requirements": "node scripts/audit-requirements.mjs",
+    "hygiene:agent-logs": "node scripts/rotate-agent-logs.mjs",
     "gen:js-helpers": "node scripts/gen-js-helpers.mjs",
     "gen:rust-i18n": "bun run scripts/gen-rust-i18n.ts",
     "gen:wasm-golden": "bun run scripts/gen-wasm-golden.ts",

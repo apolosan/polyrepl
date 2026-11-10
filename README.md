@@ -4,9 +4,9 @@
 
 ## Overview
 
-polyrepl provides the agent with a **persistent REPL** in one of six backends (POSIX shell, Lua, Python, JavaScript, Julia, Common Lisp). At any moment exactly one is active, controlled by the `/polyrepl` meta-command. **SHREPL (POSIX shell) is the default after install on Linux** (bash >= 4 ships with the supported host); **Python remains the default on other platforms** and is always one command away (`/polyrepl python on`).
+polyrepl provides the agent with a **persistent REPL** in one of six backends (POSIX shell, Lua, Python, JavaScript, Julia, Common Lisp). At any moment exactly one is active, controlled by the `/polyrepl` meta-command. **JavaScript is the default on every platform** (RF-140; the JS bridge spawns Node.js ≥ 18 — override with `POLYREPL_NODE`). Every other backend is one command away: `/polyrepl shell on`, `/polyrepl python on`, `/polyrepl lua on`, `/polyrepl julia on`, `/polyrepl lisp on`.
 
-State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contract are identical across both REPLs.
+State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contract are identical across all six backends.
 
 ## Installation
 
@@ -39,18 +39,21 @@ Windows has no official SBCL binary in this contract: `/polyrepl binaries status
 
 ```
 # In a pi session:
-/polyrepl shell on           # activate the shell REPL (default on Linux after install)
-/polyrepl python on          # switch to the Python REPL (cross-platform default)
+/polyrepl shell on           # switch to the shell REPL (JavaScript is the default)
+/polyrepl python on          # switch to the Python REPL
 /polyrepl lua on             # switch to the Lua REPL
+/polyrepl julia on           # switch to the Julia REPL
+/polyrepl lisp on            # switch to the Common Lisp (SBCL) REPL
 
-pyrepl({ code: "AGENT_STATE['counter'] = 41" })
-luarepl({ code: "AGENT_STATE.total = 41" })
-shellrepl({ code: "AGENT_STATE[build]=$(git rev-parse --short HEAD); echo $AGENT_STATE[build]" })
+polyrepl({ code: "AGENT_STATE['counter'] = 41" })          # active backend
+polyrepl({ code: "AGENT_STATE.total = 41", lang: "lua" })   # explicit backend
 ```
 
 ## Tools
 
-### `pyrepl` — Python REPL (cross-platform default)
+Only ONE tool is registered: `polyrepl` (RF-99). The historical per-language tool names (`pyrepl`, `luarepl`, `jsrepl`, `shellrepl`, `juliaRepl`, `sbclRepl`) still exist as internal backend modules and are NOT registered with pi — the backend is selected by the persisted language hint or by the `lang` argument.
+
+### `polyrepl` — the single registered tool
 
 ```
 pyrepl({
@@ -183,7 +186,9 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 | Backend seam (InterpreterBackend) | `src/repl/backend.ts` |
 | Lua backend | `src/repl/backend-lua.ts` |
 | Python/Jupyter backend | `src/repl/backend-python.ts`, `src/python/bridge.py` |
-| Python/Jupyter backend | `src/repl/backend-python.ts`, `src/python/bridge.py` |
+| Julia backend | `src/repl/julia-session.ts`, `src/julia/bridge.jl` |
+| Common Lisp (SBCL) backend | `src/repl/sbcl-session.ts`, `src/sbcl/bridge.lisp` |
+| Shell backend | `src/repl/backend-shell.ts`, `src/shell/bridge.mjs` |
 | JavaScript backend (JSREPL) | `src/repl/backend-js.ts`, `src/js/bridge.mjs` (Node.js >= 18) |
 | Session orchestrator | `src/repl/session.ts` |
 | Wire codecs | `src/repl/protocol.ts` (Lua), `src/repl/jupyter-wire.ts` (Python) |

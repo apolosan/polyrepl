@@ -16,11 +16,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  truncateHead,
-} from "@earendil-works/pi-coding-agent";
+// RF-WASM-01: truncateHead lives in the host-independent repl layer (WASM-backed
+// with a TS specification fallback). Importing the pi host barrel here pulled the
+// whole host runtime into every backend's graph and truncated the envelope twice
+// per turn.
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead } from "../repl/truncate.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 
 /**

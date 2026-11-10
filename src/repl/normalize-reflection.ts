@@ -43,7 +43,13 @@ export const CANONICAL_REFLECTION_AXES = [
 export type ReflectionAxis = (typeof CANONICAL_REFLECTION_AXES)[number];
 
 const SCORE_RE = /\[score:\s*[+-]?\d+\]/;
-const SYNTHESIZED_REINFORCEMENT =
+/**
+ * RF-NARR-SCORE-01: the marker that identifies a HARNESS-synthesized score.
+ * A synthesized score is not the model's — it must never reach the learner as
+ * a reinforcement signal (the corpus would fill with zeros).
+ */
+export const SYNTHESIZED_REINFORCEMENT_MARKER = "(synthesized by harness";
+export const SYNTHESIZED_REINFORCEMENT =
   "(synthesized by harness: sub-LLM omitted the mandatory reinforcement line) [score: +0]";
 
 /**
