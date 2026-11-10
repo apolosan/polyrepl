@@ -6,13 +6,16 @@ coverage/
 data/
 docs/*
 !docs/CONTINUATION.md
+!docs/TIMEOUT_PLAN.md
 
 # TODOS os diretórios ocultos (.pi/, .agent/, .vector-memory/, ...)
 .*/
 
 # documentos vivos do agente/diretrizes (não versionar)
 AGENTS.md
-tests/REQUIREMENTS.md
+# P0: the requirement catalogue IS versioned — the CI traceability gate
+# (bun run audit:requirements --check) validates a tracked file, otherwise every
+# new RF/RNF id is a phantom in CI.
 
 __pycache__/
 *.pyc
