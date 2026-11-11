@@ -118,6 +118,15 @@ mcp_call(server::AbstractString, tool::AbstractString, args::AbstractString="{}"
         string(",\"server\":", JSON.json(server), ",\"tool\":", JSON.json(tool), ",\"args\":", args),
         ["call", server, tool, args])
 
+# RF-NMCP-027: `mcp.call/servers/tools` parity with Lua/Python/JS. A Facade over the free
+# functions above: same dispatch, same RF-NMCP-020 slot. Non-string args are JSON-encoded.
+module mcp
+call(server::AbstractString, tool::AbstractString, args::AbstractString="{}") = Main.mcp_call(server, tool, args)
+call(server::AbstractString, tool::AbstractString, args) = Main.mcp_call(server, tool, Main.JSON.json(args))
+servers() = Main.mcp_servers()
+tools(server::AbstractString) = Main.mcp_tools(server)
+end
+
 function __polyrepl_snapshot_path()::String
     return get(ENV, "POLYREPL_AGENT_STATE_PATH", "")
 end

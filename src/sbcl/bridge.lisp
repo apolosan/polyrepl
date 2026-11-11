@@ -108,6 +108,15 @@
   (%mcp-dispatch (mcp-frame "mcp_call" :server server :tool tool :args args)
                  (list "call" server tool args)))
 
+; RF-NMCP-027: `mcp:call/servers/tools` parity with Lua/Python/JS. A Facade over the free
+; functions above: same dispatch, same RF-NMCP-020 slot. A hash-table args is JSON-encoded.
+(defpackage :mcp (:use :cl) (:export #:call #:servers #:tools))
+(defun mcp:call (server tool &optional (args "{}"))
+  (polyrepl-bridge::mcp-call server tool
+                             (if (stringp args) args (polyrepl-bridge::json-encode args))))
+(defun mcp:servers () (polyrepl-bridge::mcp-servers))
+(defun mcp:tools (server) (polyrepl-bridge::mcp-tools server))
+
 (defun base64-decode-string (input)
   (let ((alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
         (buffer 0) (bits 0) (bytes '()))
