@@ -21,7 +21,8 @@
 // a missing JEV channel NEVER breaks a turn (the tools still return the
 // envelope).
 
-import { anySignal, buildSessionRlm, narrativeQueryFor } from "./rlm-wiring.js";
+import { buildSessionRlm, narrativeQueryFor } from "./rlm-wiring.js";
+import { anySignal } from "./abort-signals.js";
 import {
   createNarrativeDeadline,
   narrativeEffectiveBudgetMs,
