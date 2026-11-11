@@ -97,10 +97,15 @@ export class WasmCore {
     // Every op is total: invalid input yields `{"error": ...}` instead of a trap.
     // Callers that expect a typed document opt in, so a cast can never hand
     // `undefined` fields upward (e.g. a silent empty [OUTPUT]).
+    // RF-WASM-11: the failure envelope is EXACTLY one `error` key (lib.rs
+    // `error_document`); a typed document may carry its own `error` field (a
+    // decoded ERR sentinel) and is a SUCCESS.
     if (
       rejectError &&
       parsed !== null &&
       typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      Object.keys(parsed).length === 1 &&
       typeof (parsed as { error?: unknown }).error === "string"
     ) {
       throw new Error(`WASM core op ${op} failed: ${String((parsed as { error: string }).error)}`);

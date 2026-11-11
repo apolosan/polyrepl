@@ -48,6 +48,8 @@ export function hexDecode(hex: string): string {
 
 /** Recognises a sentinel line; returns null if the line is not a sentinel. */
 export function parseSentinelLine(line: string, prefix = "LUAREPL"): Sentinel | null {
+  // RF-WASM-11: total — a non-string line (a bootstrap artifact) is not a sentinel.
+  if (typeof line !== "string") return null;
   // RF-WASM-01: the WASM core owns the framing rules when it is warm.
   const viaCore = parseSentinelViaCoreSync(line, prefix);
   if (viaCore !== null) {
