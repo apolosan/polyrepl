@@ -109,6 +109,7 @@ export interface PolyreplPanelController {
 const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.builtin", key: "menu.cmd.builtin" },
   { id: "cmd.extension", key: "menu.cmd.extension" },
+  { id: "cmd.tools", key: "menu.cmd.tools" },
   { id: "cmd.lua", key: "menu.cmd.lua" },
   { id: "cmd.clm", key: "menu.cmd.clm" },
   { id: "cmd.python", key: "menu.cmd.python" },

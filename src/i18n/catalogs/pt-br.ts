@@ -37,6 +37,8 @@ export const ptBr: Record<string, string> = {
   "menu.cmd.clm": "clm ativar|on | desativar|off",
   "menu.cmd.clm.detail": "Alterna o Context Lifecycle Manager (live mirror + live_context_tool). Persiste em .agent/polyrepl-state.json.",
   "menu.cmd.builtin.detail": "Restaura ou remove as built-in tools do pi (extensions + polyrepl tool permanecem).",
+  "menu.cmd.tools": "tools ativar|on | desativar|off",
+  "menu.cmd.tools.detail": "Liga ou desliga AMBAS as famílias de ferramentas (builtin + extension) num comando só.",
   "menu.cmd.extension": "extension ativar|on | desativar|off",
   "menu.cmd.extension.detail": "Restaura ou remove tools de outras extensions/MCP (polyrepl tool permanece).",
   "menu.cmd.lua": "lua ativar|on | desativar|off",
@@ -116,6 +118,8 @@ export const ptBr: Record<string, string> = {
 
   // Extension subdomain (RF-120/121)
   "extension.alreadyOff": "polyrepl extension: nada para desativar — todas já inativas.",
+  "tools.enabled": "polyrepl tools: AMBAS as famílias de ferramentas estão LIGADAS — builtin e extension ativas.",
+  "tools.disabled": "polyrepl tools: AMBAS as famílias de ferramentas estão DESLIGADAS — builtin e extension removidas.",
   "extension.deactivated": "polyrepl extension: {count} ferramenta(s) de outras extensões DESATIVADAS; {remaining} ativas (ferramentas polyrepl + nativas).",
   "extension.nothingToRestore": "polyrepl extension: nada para restaurar — todas já ativas.",
   "extension.restored": "polyrepl extension: {count} ferramenta(s) de outras extensões RESTAURADAS; {remaining} ativas no total.",

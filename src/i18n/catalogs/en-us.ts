@@ -36,6 +36,8 @@ export const enUs: Record<string, string> = {
   "menu.cmd.clm": "clm on|off|debug|status",
   "menu.cmd.clm.detail": "Toggle the Context Lifecycle Manager (live mirror + live_context_tool). Persists in .agent/polyrepl-state.json.",
   "menu.cmd.builtin.detail": "Restore or remove pi built-in tools (extensions + polyrepl tool remain).",
+  "menu.cmd.tools": "tools activate|on | deactivate|off",
+  "menu.cmd.tools.detail": "Toggle BOTH tool families (builtin + extension) in one command.",
   "menu.cmd.extension": "extension activate|on | deactivate|off",
   "menu.cmd.extension.detail": "Restore or remove tools from other extensions/MCP (polyrepl tool remains).",
   "menu.cmd.lua": "lua activate|on | deactivate|off",
@@ -114,6 +116,8 @@ export const enUs: Record<string, string> = {
 
   // Extension subdomain (RF-120/121)
   "extension.alreadyOff": "polyrepl extension: nothing to deactivate — all already inactive.",
+  "tools.enabled": "polyrepl tools: BOTH tool families are now ON — builtin and extension tools active.",
+  "tools.disabled": "polyrepl tools: BOTH tool families are now OFF — builtin and extension tools removed.",
   "extension.deactivated": "polyrepl extension: {count} tool(s) from other extensions DEACTIVATED; {remaining} active (polyrepl tools + built-ins).",
   "extension.nothingToRestore": "polyrepl extension: nothing to restore — all already active.",
   "extension.restored": "polyrepl extension: {count} tool(s) from other extensions RESTORED; {remaining} active in total.",

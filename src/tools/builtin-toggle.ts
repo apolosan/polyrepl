@@ -341,6 +341,36 @@ export function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
 
 const MENU_BACKENDS = ['lua', 'python', 'js', 'julia', 'lisp', 'shell'] as const;
 
+// RF-TOOLS-01..13: aggregate tools toggle — one command, both families.
+// Facade over the builtin + extension primitives: it NEVER re-implements
+// family logic; it persists BOTH user preferences (RF-12) under the caller's
+// project root and then delegates to the same functions the sibling
+// subcommands use. `parts[1]` accepts on|activate|off|deactivate; anything
+// else throws the usage error (rendered as a warning by the router) without
+// touching any state.
+const TOOLS_USAGE =
+  "usage: /polyrepl tools on|off (activates or deactivates BOTH tool families — builtin and extension — in one command; equivalent to /polyrepl builtin on|off followed by /polyrepl extension on|off)";
+
+export function handleToolsSubcommand(
+  parts: string[],
+  api: BuiltinToggleApi,
+  projectRoot?: string,
+): ToggleResult {
+  const action = parts[1];
+  if (action !== "on" && action !== "activate" && action !== "off" && action !== "deactivate") {
+    throw Object.assign(new Error(TOOLS_USAGE), { usage: true });
+  }
+  const want = action === "on" || action === "activate";
+  rememberBuiltinUserPref(want, projectRoot);
+  rememberExtensionUserPref(want, projectRoot);
+  const builtin = want ? activateBuiltins(api) : deactivateBuiltins(api);
+  const extension = want ? activateExtensions(api) : deactivateExtensions(api);
+  return {
+    changed: builtin.changed || extension.changed,
+    message: want ? t("tools.enabled") : t("tools.disabled"),
+  };
+}
+
 function frameBlock(
   header: string,
   innerLines: string[],
@@ -450,6 +480,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const commands: Cmd[] = [
     { token: t("menu.cmd.builtin"), detail: t("menu.cmd.builtin.detail") },
     { token: t("menu.cmd.extension"), detail: t("menu.cmd.extension.detail") },
+  { token: t("menu.cmd.tools"), detail: t("menu.cmd.tools.detail") },
     { token: t("menu.cmd.lua"), detail: t("menu.cmd.lua.detail") },
     { token: t("menu.cmd.python"), detail: t("menu.cmd.python.detail") },
     { token: t("menu.cmd.js"), detail: t("menu.cmd.js.detail") },
@@ -911,6 +942,18 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           notify(extResult.message, extResult.changed ? "info" : "warning");
         } catch (e) {
           notify((e as Error).message, "warning");
+        }
+        return;
+      }
+      // RF-TOOLS-01..13: aggregate tools toggle — builtin + extension at once.
+      if (parts[0] === "tools") {
+        try {
+          const projectRootForTools =
+            (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+          const toolsResult = handleToolsSubcommand(parts, api, projectRootForTools);
+          notify(toolsResult.message, toolsResult.changed ? "info" : "warning");
+        } catch (err) {
+          notify((err as Error).message, "warning");
         }
         return;
       }

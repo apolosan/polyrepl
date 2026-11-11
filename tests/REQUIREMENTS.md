@@ -1846,3 +1846,29 @@ object), resolved by `thinkingBudgetForLevel` and clamped by
 | **RF-NARR-PROVIDER-01** | The provider request speaks pi-ai's vocabulary and nothing else: a bounded reasoning call carries `reasoningEffort` (a ThinkingLevel) and `thinkingBudgets` (the per-level budget object), and carries NO key outside pi-ai's `ModelsApiStreamOptions` vocabulary (the legacy `thinkingEnabled` / `thinkingBudgetTokens` keys are removed — no provider reads them); the answer room reserved by the phase ceiling (`ceiling - effective thinking budget`) holds at least the 1024-token floor under pi-ai's own resolution. | `tests/unit/repl/narrative-provider-contract.test.ts` |
 | **RF-NARR-PROVIDER-02** | The reasoning-off escalation expresses "no reasoning" the way pi-ai does — by OMITTING `reasoningEffort` (the provider then applies the model's own off level) — and fabricates no flag of its own; a request that carries no reasoning vocabulary at all keeps the legacy shape. | `tests/unit/repl/narrative-provider-contract.test.ts` |
 | **RF-NARR-PROVIDER-03** | The journal projection of the provider request records the keys pi-ai actually reads (`maxTokens`, `timeoutMs`, `reasoningEffort`, `thinkingBudgets`), so the recorded options ARE the options the provider received (extends RF-NARR-ACCT-01); the legacy keys never reach the journal. | `tests/unit/repl/narrative-provider-contract.test.ts`, `tests/unit/narrative-journal-accounting.test.ts` |
+
+## 2026-11-11 — the aggregate tools toggle (RF-TOOLS-01..13)
+
+Owner instruction (2026-11-11): one command instead of two — `/polyrepl tools
+on|off` applies `/polyrepl builtin on|off` AND `/polyrepl extension on|off` at
+once. The aggregate is a Facade over the two per-family primitives (no
+duplicated family logic), persists BOTH user preferences (RF-12) under the
+command's project root, never touches the polyrepl tool itself (RF-189) or the
+language hint (RF-140), and is discoverable with menu/panel parity
+(RF-UX-CMD-03).
+
+| ID | Requirement | Tests |
+|----|-------------|-------|
+| **RF-TOOLS-01** | `tools on` activates BOTH families (builtins + other-extension/MCP tools) in the live set and persists `__polyrepl_builtin_user_pref__` and `__polyrepl_extension_user_pref__` as `true`. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-02** | `tools off` removes BOTH families (only the protected polyrepl tools remain). | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-03** | `activate`/`deactivate` are aliases of `on`/`off` with identical effects on the set and the prefs. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-04** | The aggregate lands on the requested value from ANY prior per-family state (mixed included) — the requested value always wins. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-05** | A missing action renders the tools usage error and persists NOTHING (both recalls stay `null`). | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-06** | An unknown action renders the tools usage error and persists NOTHING. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-07** | The aggregate never touches the polyrepl tool presence or the persisted language hint (RF-189/RF-140 orthogonality). | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-08** | The success notice is localized and names BOTH families. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-09** | Both prefs are written under the command's project root (`.agent/polyrepl-state.json` in `ctx.cwd`). | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-10** | Unknown subdomains keep the generic fallback — the aggregate never claims typo'd tokens; the active set is untouched by them. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-11** | The aggregate is idempotent: a repeated `tools off` does not touch the active set again. | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-12** | The per-family toggles stay independent after the aggregate (no cross-talk — the original RF-901 complaint). | `tests/unit/tools-toggle.test.ts` |
+| **RF-TOOLS-13** | The aggregate is discoverable: a menu line `[ ] /polyrepl tools ...` with a meaningful detail and the SAME token in the panel command set. | `tests/unit/tools-toggle.test.ts` |
