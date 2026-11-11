@@ -540,7 +540,7 @@ describe("RF-NARR-DEADLINE D33: expiry stops calls and writes, degradation never
     }
   });
 
-  it("adaptive budget is min(configured, 60000 - elapsed - 500)", async () => {
+  it("adaptive budget is min(configured, ceiling - elapsed - reserve) with the PRE-2 reserve 500 + min(5000, remaining)", async () => {
     const mk = async (elapsed: number, configured: number): Promise<number> => {
       const tmp = tmpRoot("narr-bud-");
       rememberLearningActive(false, tmp);
@@ -564,7 +564,11 @@ describe("RF-NARR-DEADLINE D33: expiry stops calls and writes, degradation never
     };
     expect(await mk(0, 3_000)).toBe(3_000);
     expect(await mk(14_000, 12_000)).toBe(12_000);
-    expect(await mk(55_000, 12_000)).toBe(4_500);
+    // PRE-2 (docs/TIMEOUT_PLAN.md §5.6, owner-amended ceiling): with 5 s left the
+    // dynamic reserve (500 + min(5 000, 5 000) = 5 500) consumes the remainder,
+    // so the effective budget is 0 — the snapshot and the context write keep
+    // their bound instead of the narrative eating the finalization room.
+    expect(await mk(55_000, 12_000)).toBe(0);
     expect(await mk(60_000, 12_000)).toBe(0);
   });
 });

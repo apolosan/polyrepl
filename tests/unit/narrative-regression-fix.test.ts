@@ -20,7 +20,7 @@ import {
 } from "../../src/repl/learner-pipeline.js";
 import { rememberLearningActive } from "../../src/repl/learning-flag.js";
 import { createNarrativeDeadline, narrativeTotalMs } from "../../src/repl/narrative-deadline.js";
-import { narrativeQueryFor, NARRATIVE_TIMEOUT_DEFAULT_MS } from "../../src/repl/rlm-wiring.js";
+import { narrativeQueryFor } from "../../src/repl/rlm-wiring.js";
 import "../../src/repl/learning-v3.js";
 import {
   baseInput,
@@ -132,21 +132,22 @@ describe("RF-NARR-REG T2 (C5): the recommendations come from the payload on disk
   });
 });
 
-describe("RF-NARR-REG T4 (C1): the narrative budget honors the 20 s ceiling", () => {
-  // RNF-SF-01 amends C1: the narrative budget is AT MOST 20 s. The old contract
-  // let POLYREPL_NARRATIVE_TOTAL_MS raise the budget to any value (the old ceiling
-  // was 120 s); the ceiling is now 20 s, so the variable may only LOWER the budget.
+describe("RF-NARR-REG T4 (C1): the narrative budget honors the 60 s ceiling", () => {
+  // RNF-SF-01 amends C1, RE-AMENDED 2026-11-10 by owner instruction: the
+  // narrative budget is AT MOST 60 s (the previous owner correction raised
+  // 120 s to 20 s; the current instruction raises it to 60 s for the ladder
+  // arithmetic). POLYREPL_NARRATIVE_TOTAL_MS may only LOWER the budget.
   // The clamp is still honored (a value below the ceiling is taken verbatim) and a
   // junk value still falls back to the default -- the case keeps its C1 intent.
-  it("RF-NARR-REG-T4: POLYREPL_NARRATIVE_TOTAL_MS never raises the budget above the 20 s ceiling", () => {
+  it("RF-NARR-REG-T4: POLYREPL_NARRATIVE_TOTAL_MS never raises the budget above the 60 s ceiling", () => {
     // Above the ceiling: clamped down to the ceiling, never honored as-is.
-    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "45000" })).toBe(20_000);
-    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "120000" })).toBe(20_000);
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "120000" })).toBe(60_000);
     // Below the ceiling: the configured value is honored verbatim.
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "45000" })).toBe(45_000);
     expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "5000" })).toBe(5_000);
     // Junk and absent: the documented default.
-    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "not-a-number" })).toBe(20_000);
-    expect(narrativeTotalMs({})).toBe(20_000);
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "not-a-number" })).toBe(60_000);
+    expect(narrativeTotalMs({})).toBe(60_000);
   });
 });
 
@@ -200,6 +201,9 @@ describe("RF-NARR-REG T5 (C3): the per-call timeout must not be clamped by the s
     };
     const query = narrativeQueryFor(rlm as never, undefined, deadline);
     await query?.("prompt");
-    expect(captured.timeoutMs).toBe(NARRATIVE_TIMEOUT_DEFAULT_MS);
+    // RF-NARR-LADDER-02 (2026-11-10): the per-call budget is the LADDER rung
+    // value, and it is still independent of the shared window — with 1 s left
+    // the call keeps its full rung-1 timeout (10 000 ms), never a window clamp.
+    expect(captured.timeoutMs).toBe(10_000);
   });
 });

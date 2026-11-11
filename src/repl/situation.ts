@@ -39,10 +39,17 @@ export const SITUATION_CAP = 1500;
 /** Prompt-side cap for the runtime facts handed over as context (print-gating discipline). */
 const PROMPT_ENV_CAP = 600;
 const PROMPT_CONTEXT_CAP = 1200;
+/** Prompt-side cap for the pre-script script evidence (print-gating discipline). */
+const PROMPT_SCRIPT_CAP_SITUATION = 1500;
 
 export interface SituationEvidence {
   /** The [ENV]/[AMBIENTE] body already rendered this turn (context only, never re-emitted). */
   envBody: string;
+  /**
+   * RF-NARR-OVERLAP-01: the SCRIPT of the current turn. The pre-script capture
+   * knows the action but never its output; `ok` stays unset in that path.
+   */
+  script?: string;
   /** Rolling session context ([CONTEXT] general), when available. */
   contextGeneral?: string;
   /** Active REPL language. */
@@ -84,13 +91,18 @@ export function buildSituationPrompt(evidence: SituationEvidence, locale: Locale
     `Answer with plain prose only: no code fences, no lists, at most ${SITUATION_CAP} characters.`,
     "",
     `Active REPL language: ${evidence.language}.`,
-    `Turn outcome: ${evidence.ok === false ? "the script FAILED" : "the script succeeded"}.`,
+    evidence.ok === undefined
+      ? "Turn outcome: not known yet (the script is still running)."
+      : `Turn outcome: ${evidence.ok === false ? "the script FAILED" : "the script succeeded"}.`,
     evidence.turn !== undefined ? `Turn: ${evidence.turn}.` : "",
     evidence.envBody
       ? `Runtime facts already reported by [ENV] (context only, do NOT repeat verbatim):\n${evidence.envBody.slice(0, PROMPT_ENV_CAP)}`
       : "",
     evidence.contextGeneral
       ? `Rolling context so far:\n${evidence.contextGeneral.slice(0, PROMPT_CONTEXT_CAP)}`
+      : "",
+    evidence.script
+      ? `SCRIPT (the action being interpreted; its captured result is not available):\n${evidence.script.slice(0, PROMPT_SCRIPT_CAP_SITUATION)}`
       : "",
   ].filter((line) => line !== "");
   return withLocaleDirective(body.join("\n"), locale);

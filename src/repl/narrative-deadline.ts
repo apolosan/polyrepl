@@ -16,9 +16,11 @@
 //
 // Propagate cancellation via AbortSignal; reject late results instead of racing.
 
-export const NARRATIVE_TOTAL_DEFAULT_MS = 20_000;
+// RNF-SF-01 (amended 2026-11-10 by owner instruction): the pool default is the
+// 60 s turn ceiling and the env knob may only LOWER it.
+export const NARRATIVE_TOTAL_DEFAULT_MS = 60_000;
 export const NARRATIVE_TOTAL_MIN_MS = 1_000;
-export const NARRATIVE_TOTAL_MAX_MS = 20_000;
+export const NARRATIVE_TOTAL_MAX_MS = 60_000;
 
 export const TURN_CEILING_MS = 60_000;
 export const NARRATIVE_FINALIZATION_RESERVE_MS = 500;
@@ -36,9 +38,27 @@ export function narrativeTotalMs(
   return Math.min(NARRATIVE_TOTAL_MAX_MS, Math.max(NARRATIVE_TOTAL_MIN_MS, asInt));
 }
 
-/** effective = min(configuredMs, max(0, TURN_CEILING_MS - elapsedMs - NARRATIVE_FINALIZATION_RESERVE_MS)) */
-export function narrativeEffectiveBudgetMs(configuredMs: number, elapsedMs: number): number {
-  const remaining = TURN_CEILING_MS - elapsedMs - NARRATIVE_FINALIZATION_RESERVE_MS;
+/**
+ * PRE-2: the finalization reserve = 500 + min(5 000, remaining) — the snapshot
+ * dump and the context write behind the narrative share this bound, so the
+ * turn cannot overrun its ceiling from below.
+ */
+export function turnReserveMs(remainingMs: number): number {
+  return NARRATIVE_FINALIZATION_RESERVE_MS + Math.min(5_000, Math.max(0, remainingMs));
+}
+
+/**
+ * effective = min(configuredMs, max(0, ceilingMs - elapsedMs - reserve)) where
+ * the reserve is the PRE-2 dynamic one. `ceilingMs` defaults to the 60 s turn
+ * ceiling; a labelled turn passes its grant so a small grant binds the pool.
+ */
+export function narrativeEffectiveBudgetMs(
+  configuredMs: number,
+  elapsedMs: number,
+  ceilingMs: number = TURN_CEILING_MS,
+): number {
+  const left = Math.max(0, ceilingMs - elapsedMs);
+  const remaining = left - turnReserveMs(left);
   const effective = Math.min(configuredMs, Math.max(0, remaining));
   return effective < 0 ? 0 : effective;
 }

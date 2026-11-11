@@ -53,7 +53,12 @@ import {
   buildShellContextWriteSnippet,
   parseJsContextReadOutput,
 } from "../repl/context.js";
-import { runLearnerPipeline, recordLearnerTurn, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
+import {
+  runLearnerPipeline,
+  recordLearnerTurn,
+  resetLearnerPipelineForTests,
+  type PreScriptNarrative,
+} from "../repl/learner-pipeline.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 // ShellSession lives in the Node bridge (ESM) so unit tests and the tool share
 // one implementation. Types come from src/shell/bridge.d.mts.
@@ -197,7 +202,12 @@ export const shellreplTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { code: string; timeout_ms?: number; unsafe_confirm?: boolean },
+    params: {
+      code: string;
+      timeout_ms?: number;
+      unsafe_confirm?: boolean;
+      preNarrative?: PreScriptNarrative;
+    },
     signal?: AbortSignal,
     _onUpdate?: unknown,
     ctx?: {
@@ -350,6 +360,7 @@ export const shellreplTool = {
       projectRoot,
       turnEntryMs,
       language: "shell",
+      ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
       code: turnInput,
       actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: turnOk,

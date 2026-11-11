@@ -52,7 +52,11 @@ import { appendEvent } from "../repl/journal.js";
 import { ReplSession, TurnSessionPool } from "../repl/session.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
-import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
+import {
+  runLearnerPipeline,
+  resetLearnerPipelineForTests,
+  type PreScriptNarrative,
+} from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { buildToolText, type TruncationShape } from "./format.js";
@@ -139,7 +143,7 @@ export const luareplTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { code: string; timeout_ms?: number },
+    params: { code: string; timeout_ms?: number; preNarrative?: PreScriptNarrative },
     signal?: AbortSignal,
     _onUpdate?: unknown,
     ctx?: { cwd?: string; modelRegistry?: unknown; model?: unknown; sessionManager?: { getSessionId?: () => unknown } },
@@ -232,6 +236,7 @@ export const luareplTool = {
       projectRoot,
       turnEntryMs,
       language: "lua",
+      ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
       code: turnInput,
       actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: result.ok,

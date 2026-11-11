@@ -1,0 +1,313 @@
+// src/repl/reflection-stages.ts
+//
+// RF-NARR-SPLIT-01..03: the [REFLECTION] split (I3b, owner decision 2026-11-10).
+//
+// Every [REFLECTION] sub-section reads [INPUT] only, EXCEPT [reinforcement]
+// which reads [INPUT] + [OUTPUT]. So the section runs in TWO stages:
+//
+//   stage A (pre-script)  the 9 prose axes from the script alone — the call is
+//                         in flight while the script executes;
+//   stage B (post-script) ONLY the [reinforcement] verdict, from the script
+//                         plus the captured output.
+//
+// Degradation rules (plan I3b): a stage B failure yields prose WITHOUT a score
+// (a fabricated score never reaches the learner — RF-NARR-SCORE-01 holds); a
+// stage A failure yields the deterministic evidence body with the stage B
+// score riding it — the verdict is never published alone.
+import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
+import { CATALOGS, type LocaleId } from "../i18n/index.js";
+import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
+import {
+  classifyDegradation,
+  narrativeQuality,
+  type NarrativeDegradationCause,
+} from "./degradation-cause.js";
+import { buildReflectionFallback } from "./narrative-fallback.js";
+import {
+  clampReinforcementScore,
+  reflectionScriptLabel,
+  type ReflectionInput,
+  type ReflectionResult,
+} from "./reflection.js";
+
+/** The stage A prompt marker (tests classify calls by it). */
+const STAGE_A_MARKER = "REFLECTION STAGE A";
+/** The stage B prompt marker (tests classify calls by it). */
+const STAGE_B_MARKER = "REINFORCEMENT VERDICT";
+/** Prompt-side cap for the script evidence (bytes discipline mirrors reflection.ts). */
+const PROMPT_SCRIPT_CAP = 1500;
+const PROMPT_OUTPUT_CAP = 1500;
+/** Safety cap on the merged body (mirrors reflection.ts ANALYSIS_CAP). */
+const ANALYSIS_CAP = 4000;
+/** RF-SF-02: the longest UTF-8 byte prefix of `text`. */
+function utf8Prefix(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  let used = 0;
+  let out = "";
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, "utf8");
+    if (used + size > maxBytes) break;
+    out += ch;
+    used += size;
+  }
+  return out;
+}
+
+/** The [reinforcement] markers the active locale accepts (canonical first). */
+function reinforcementMarkers(uiLocale?: LocaleId): string[] {
+  const markers = ["[reinforcement]"];
+  if (uiLocale !== undefined) {
+    const localized = CATALOGS[uiLocale]?.["subsection.marker.reinforcement"];
+    if (typeof localized === "string" && localized.length > 0) markers.push(`[${localized}]`);
+  }
+  return markers;
+}
+
+/** Drop every line carrying the [reinforcement] axis (stage A never emits it). */
+function stripReinforcementAxis(text: string, uiLocale?: LocaleId): string {
+  const markers = reinforcementMarkers(uiLocale);
+  return text
+    .split("\n")
+    .filter((line) => !markers.some((m) => line.includes(m)))
+    .join("\n");
+}
+
+/** Build the stage A prompt: the 9 prose axes from [INPUT] ONLY. */
+export function buildStageAPrompt(
+  inp: ReflectionInput,
+  language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua",
+  uiLocale?: LocaleId,
+): string {
+  const languageLabel =
+    language === "python" ? "Python"
+    : language === "js" ? "JavaScript"
+    : language === "julia" ? "Julia"
+    : language === "lisp" ? "Common Lisp"
+    : language === "shell" ? "POSIX shell"
+    : "Lua";
+  return [
+    `You are the execution-reflection analyst for one ${languageLabel} REPL agent turn.`,
+    STAGE_A_MARKER + " — the script is still RUNNING; its output is NOT available yet.",
+    "Write the prose body of the [REFLECTION] section from the script evidence below.",
+    "",
+    "SCRIPT EVIDENCE",
+    `- script_bytes: ${inp.scriptBytes}`,
+    "",
+    "SCRIPT (may be truncated)",
+    "```" + (language === "shell" ? "bash" : language),
+    utf8Prefix(inp.input, PROMPT_SCRIPT_CAP),
+    "```",
+    "",
+    "RULES",
+    "- Every question and statement MUST be spontaneous and grounded in the script above; generic boilerplate is forbidden.",
+    "- Cover these axes IN THE EXACT CANONICAL ORDER, only where relevant: what, who, when, where, why, how, how_much, simplify, prohibition.",
+    "- Each axis appears at most once; if an axis has no evidence, OMIT it.",
+    '- Format: one finding per line, numbered and axis-tagged: "N. [axis] text".',
+    "- RF-205 (question format): write every finding as a QUESTION ending in \"?\", oriented toward problem-solving (root cause, evidence evaluation, gaps, regressions), citing concrete artifacts from the script.",
+    "- Do NOT emit a [reinforcement] line and do NOT emit any score: the verdict is a separate stage that runs after the output is captured.",
+    "- At most 8 findings. American English only. No preamble, no closing remarks.",
+    ...(uiLocale !== undefined
+      ? (() => {
+          const localized = (CATALOGS[uiLocale] ?? {}) as Record<string, string | undefined>;
+          const names = ["what", "who", "when", "where", "why", "how", "how_much", "simplify", "prohibition"]
+            .map((a) => localized[`subsection.marker.${a}`])
+            .filter((s): s is string => typeof s === "string" && s.length > 0);
+          return names.length > 0
+            ? [`- Use the active UI locale markers [${names.join("], [")}] for the subsection titles; canonical English axis names stay accepted.`]
+            : [];
+        })()
+      : []),
+  ].join("\n");
+}
+
+export interface ReflectionStageA {
+  /** The normalized prose body (no [reinforcement] axis). */
+  analysis: string;
+  llmUsed: boolean;
+  /** The ONE typed cause when the stage degraded. */
+  cause?: NarrativeDegradationCause;
+}
+
+/** Stage A: the prose axes from [INPUT] only (pre-script). */
+export async function generateReflectionStageA(
+  inp: ReflectionInput,
+  llmQuery?: (prompt: string) => Promise<string>,
+  language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua",
+  uiLocale?: LocaleId,
+): Promise<ReflectionStageA> {
+  const fallback = (reason: string, cause: NarrativeDegradationCause): ReflectionStageA => ({
+    analysis: `(analysis unavailable — ${reason})\n(prose axes unavailable — the [REFLECTION] prose stage was degraded this turn)`,
+    llmUsed: false,
+    cause,
+  });
+  if (!llmQuery) return fallback("sub-LLM not active this turn", "no-model");
+  try {
+    const raw = (await llmQuery(buildStageAPrompt(inp, language, uiLocale))).trim();
+    const body = narrativeBody(raw);
+    if (body === "") {
+      return fallback(
+        isReasoningOnlyNarrative(raw)
+          ? "sub-LLM returned reasoning only (answer truncated)"
+          : "sub-LLM returned an empty answer",
+        isReasoningOnlyNarrative(raw) ? "reasoning-only" : "provider",
+      );
+    }
+    const normalized = stripReinforcementAxis(normalizeReflectionAnalysis(body, uiLocale), uiLocale).trim();
+    if (normalized === "") {
+      return fallback("sub-LLM produced no prose axes", "provider");
+    }
+    return { analysis: normalized, llmUsed: true };
+  } catch (err) {
+    return {
+      analysis: `(analysis unavailable — sub-LLM generation failed: ${err instanceof Error ? err.message : String(err)})`,
+      llmUsed: false,
+      cause: classifyDegradation({ hasModel: true, error: err }),
+    };
+  }
+}
+
+/** Build the stage B prompt: ONLY the [reinforcement] verdict from [INPUT]+[OUTPUT]. */
+export function buildStageBPrompt(
+  inp: ReflectionInput,
+  language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua",
+  uiLocale?: LocaleId,
+): string {
+  const marker = reinforcementMarkers(uiLocale)[0]!;
+  return [
+    STAGE_B_MARKER + " — the script finished and its output is captured.",
+    "Produce ONLY the [reinforcement] verdict line for the [REFLECTION] section (RF-206).",
+    "",
+    "TURN EVIDENCE",
+    `- status: ${inp.ok ? "ok" : "error"}`,
+    ...(inp.ok ? [] : [`- error: ${inp.error ?? "unknown"}`]),
+    `- duration_ms: ${inp.durationMs}`,
+    `- output_bytes: ${inp.outputBytes}`,
+    "",
+    "SCRIPT (may be truncated)",
+    "```" + (language === "shell" ? "bash" : language),
+    utf8Prefix(inp.input, PROMPT_SCRIPT_CAP),
+    "```",
+    "",
+    "OUTPUT (may be truncated)",
+    "```text",
+    utf8Prefix(inp.output, PROMPT_OUTPUT_CAP),
+    "```",
+    "",
+    "RULES",
+    `- Output EXACTLY ONE line: "1. ${marker} <a brief grounded statement> [score: ±N]" with the score an integer in [-10, +10].`,
+    "- The statement MUST be grounded in the script and its output; generic boilerplate is forbidden.",
+    "- No prose axes, no other lines, no preamble, no closing remarks.",
+  ].join("\n");
+}
+
+export interface ReflectionStageB {
+  /** The model's [reinforcement] line (clamped), when produced. */
+  reinforcementLine?: string;
+  llmUsed: boolean;
+  /** The ONE typed cause when the stage degraded. */
+  cause?: NarrativeDegradationCause;
+}
+
+/** Extract the model's [reinforcement] line; re-mark a bare score (never fabricate one). */
+function extractReinforcementLine(raw: string, uiLocale?: LocaleId): string | undefined {
+  const markers = reinforcementMarkers(uiLocale);
+  const lines = raw
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  const marked = lines.find((l) => markers.some((m) => l.includes(m)));
+  if (marked !== undefined) return marked;
+  const scored = lines.find((l) => /\[score:[+-]?\d+\]/.test(l));
+  if (scored === undefined) return undefined;
+  return `1. [reinforcement] ${scored.replace(/^\d+\.\s*/, "")}`;
+}
+
+/** Stage B: ONLY the [reinforcement] verdict from [INPUT] + [OUTPUT] (post-script). */
+export async function generateReflectionStageB(
+  inp: ReflectionInput,
+  llmQuery?: (prompt: string) => Promise<string>,
+  language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua",
+  uiLocale?: LocaleId,
+): Promise<ReflectionStageB> {
+  if (!llmQuery) return { reinforcementLine: undefined, llmUsed: false, cause: "no-model" };
+  try {
+    const raw = (await llmQuery(buildStageBPrompt(inp, language, uiLocale))).trim();
+    if (isReasoningOnlyNarrative(raw)) {
+      return { reinforcementLine: undefined, llmUsed: false, cause: "reasoning-only" };
+    }
+    const line = extractReinforcementLine(raw, uiLocale);
+    if (line === undefined) {
+      return { reinforcementLine: undefined, llmUsed: false, cause: "provider" };
+    }
+    return { reinforcementLine: clampReinforcementScore(line), llmUsed: true };
+  } catch (err) {
+    return {
+      reinforcementLine: undefined,
+      llmUsed: false,
+      cause: classifyDegradation({ hasModel: true, error: err }),
+    };
+  }
+}
+
+/**
+ * Merge stage A + stage B into the [REFLECTION] result (RF-205/RF-206 hold;
+ * the deterministic action line is rendered exactly once by formatReflection).
+ */
+export function mergeReflectionStages(
+  stageA: ReflectionStageA,
+  stageB: ReflectionStageB,
+  inp: ReflectionInput,
+): ReflectionResult {
+  const scriptLabel = reflectionScriptLabel(languageOf(inp), inp.actionKind);
+  const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
+  if (stageA.llmUsed) {
+    const tail =
+      stageB.reinforcementLine !== undefined
+        ? stageB.reinforcementLine
+        : `(${stageBNotice(stageB.cause)})`;
+    const analysis = `${stageA.analysis}\n${tail}`;
+    return {
+      ok: inp.ok,
+      actionSummary,
+      analysis:
+        analysis.length <= ANALYSIS_CAP ? analysis : `${analysis.slice(0, ANALYSIS_CAP)}\n… [analysis truncated]`,
+      llmUsed: true,
+      ...(stageB.reinforcementLine === undefined && stageB.cause !== undefined
+        ? { cause: stageB.cause }
+        : {}),
+      quality: narrativeQuality({ present: true, llmUsed: true }),
+    };
+  }
+  // Stage A degraded: the deterministic evidence body with the stage B score
+  // riding it — the verdict is NEVER published alone.
+  const base = buildReflectionFallback({
+    reason: `(analysis unavailable — sub-LLM generation failed: ${stageA.cause ?? "provider"})`,
+    status: inp.ok ? "ok" : "error",
+    durationMs: inp.durationMs,
+    bytes: inp.scriptBytes,
+    outputBytes: inp.outputBytes,
+    stateDiff: "none",
+    actionLine: actionSummary,
+    language: languageOf(inp),
+  });
+  const analysis =
+    stageB.reinforcementLine !== undefined ? `${base}\n${stageB.reinforcementLine}` : base;
+  return {
+    ok: inp.ok,
+    actionSummary,
+    analysis,
+    llmUsed: false,
+    ...(stageA.cause !== undefined ? { cause: stageA.cause } : {}),
+    quality: narrativeQuality({ present: true, llmUsed: false }),
+  };
+}
+
+function stageBNotice(cause: NarrativeDegradationCause | undefined): string {
+  if (cause === "reasoning-only") return "reinforcement verdict unavailable — the sub-LLM returned reasoning only";
+  if (cause === "budget") return "reinforcement verdict unavailable — narrative budget exceeded";
+  return "reinforcement verdict unavailable — the sub-LLM failed";
+}
+
+function languageOf(inp: ReflectionInput): "lua" | "python" | "js" | "julia" | "lisp" | "shell" {
+  return "lua";
+}

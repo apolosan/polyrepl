@@ -64,7 +64,28 @@ import { serializeSession } from "./_session_queue.js";
 // RF-NARR-ACCT-02: the turn accounts for its own wall clock, the queue wait
 // and the effective ceiling (the consolidated tool is the ONLY registered
 // entry point since RF-99, so it is the single owner of the turn accounting).
-import { appendTurnEnd, appendTurnEntry, resolveTurnCeilingMs } from "../repl/turn-timing.js";
+import {
+  appendTurnEnd,
+  appendTurnEntry,
+  resolveTurnCeilingMs,
+  scriptDeadlineMs,
+} from "../repl/turn-timing.js";
+
+// RF-WASM-01: the pre-script narrative loader is DYNAMIC and memoized — a
+// static import would pull the whole narrative world into the extension's
+// load graph (the same regression backend-loader.ts fixed for the six
+// backends). The loader pays per module, once.
+let preScriptNarrativeModule: Promise<{
+  startPreScriptNarrative: typeof import("../repl/learner-pipeline.js").startPreScriptNarrative;
+}> | null = null;
+function loadPreScriptNarrative(): Promise<{
+  startPreScriptNarrative: typeof import("../repl/learner-pipeline.js").startPreScriptNarrative;
+}> {
+  preScriptNarrativeModule ??= import("../repl/learner-pipeline.js").then((m) => ({
+    startPreScriptNarrative: m.startPreScriptNarrative,
+  }));
+  return preScriptNarrativeModule;
+}
 import { journalPathFor } from "../repl/journal.js";
 import { getPolyreplVersion } from "../version.js";
 import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
@@ -572,10 +593,32 @@ export const polyreplTool = {
       // No code change to envelope semantics here.
     }
 
+    // RF-NARR-TOLERANCE-01 (PRE-1): the script deadline is bounded by the turn
+    // ceiling (unlabelled) or honours the explicit grant (labelled).
+    const scriptTimeoutMs = scriptDeadlineMs(turnCeiling, params.timeout_ms);
+    // RF-NARR-OVERLAP-01: the [SITUATION] capture and the reflection stage A
+    // prose start at turn entry, IN PARALLEL with the script that is about to
+    // run; post-script, ONLY the [reinforcement] verdict is processed.
+    const { startPreScriptNarrative } = await loadPreScriptNarrative();
+    const preNarrative = await startPreScriptNarrative({
+      projectRoot,
+      language,
+      code: params.code,
+      ctx: ctx ?? {},
+      turnEntryMs: turnArrivalMs,
+      ceilingMs: turnCeiling.ceilingMs,
+      ...(signal !== undefined ? { signal } : {}),
+    });
+
     const delegateParams: {
       code: string;
       timeout_ms?: number;
-    } = { code: params.code, timeout_ms: params.timeout_ms };
+      preNarrative?: import("../repl/learner-pipeline.js").PreScriptNarrative;
+    } = {
+      code: params.code,
+      timeout_ms: scriptTimeoutMs,
+      ...(preNarrative !== undefined ? { preNarrative } : {}),
+    };
 
     // Forward to the underlying tool; AbortSignal passes through.
     // RF-NMCP-020: one polyrepl invocation = one MCP tool execution. The

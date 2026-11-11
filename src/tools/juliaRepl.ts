@@ -42,7 +42,11 @@ import {
   buildJuliaContextWriteSnippet,
   parseJsContextReadOutput,
 } from "../repl/context.js";
-import { runLearnerPipeline, recordLearnerTurn } from "../repl/learner-pipeline.js";
+import {
+  runLearnerPipeline,
+  recordLearnerTurn,
+  type PreScriptNarrative,
+} from "../repl/learner-pipeline.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { capModelText, describeError } from "./model-text-cap.js";
 import { getPolyreplVersion } from "../version.js";
@@ -130,7 +134,7 @@ export const juliaReplTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { code: string; timeout_ms?: number },
+    params: { code: string; timeout_ms?: number; preNarrative?: PreScriptNarrative },
     signal?: AbortSignal,
     _onUpdate?: unknown,
     ctx?: {
@@ -218,6 +222,7 @@ export const juliaReplTool = {
       projectRoot,
       turnEntryMs,
       language: "julia",
+      ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
       code: turnInput,
       actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: r.ok,

@@ -64,7 +64,11 @@ import {
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
-import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
+import {
+  runLearnerPipeline,
+  resetLearnerPipelineForTests,
+  type PreScriptNarrative,
+} from "../repl/learner-pipeline.js";
 import { createMcpHostCallHandler, isMcpHostKind } from "../mcp/host-calls.js";
 import { getMcpManager, isMcpEnabled } from "../mcp/runtime.js";
 import { ReplSession, TurnSessionPool } from "../repl/session.js";
@@ -152,7 +156,7 @@ export const pyreplTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { code: string; timeout_ms?: number },
+    params: { code: string; timeout_ms?: number; preNarrative?: PreScriptNarrative },
     signal?: AbortSignal,
     _onUpdate?: unknown,
     ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } },
@@ -267,6 +271,7 @@ const t0 = Date.now();
       projectRoot,
       turnEntryMs,
       language: "python",
+      ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
       code: turnInput,
       actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: result.ok,

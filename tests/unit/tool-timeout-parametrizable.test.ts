@@ -255,9 +255,12 @@ describe("RF-183: runtime default for omitted timeout_ms is raised to >= 120_000
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require("node:fs") as typeof import("node:fs");
     const src = fs.readFileSync("src/tools/polyrepl.ts", "utf8");
-    // polyrepl.execute forwards `params.timeout_ms` unchanged — the
-    // effective default is the underlying tool's, which is 120_000 (RF-183
-    // .luarepl/.pyrepl). We assert forwarding happens (no silent drop).
-    expect(src).toMatch(/timeout_ms:\s*params\.timeout_ms/);
+    // RF-NARR-TOLERANCE-01 (PRE-1, owner instruction 2026-11-10): the script
+    // deadline is bounded by the turn ceiling — an explicit timeout_ms is
+    // STILL forwarded verbatim through scriptDeadlineMs(turnCeiling,
+    // params.timeout_ms): labelled ⇒ the grant, unlabelled ⇒ min(value,
+    // ceiling − 500). We assert the forwarding happens (no silent drop).
+    expect(src).toMatch(/scriptDeadlineMs\(turnCeiling,\s*params\.timeout_ms\)/);
+    expect(src).toMatch(/timeout_ms:\s*scriptTimeoutMs/);
   });
 });

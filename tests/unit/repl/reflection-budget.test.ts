@@ -90,11 +90,13 @@ async function capturedPrompt(inp: ReflectionInput): Promise<string> {
 // surrogate ranges; only an unpaired half does.
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 
-describe("RNF-SF-01: the narrative budget can never exceed 20 s", () => {
-  it("RNF-SF-01: POLYREPL_NARRATIVE_TOTAL_MS cannot raise the budget past 20 s", () => {
-    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "120000" })).toBe(20_000);
-    expect(NARRATIVE_TOTAL_MAX_MS).toBeLessThanOrEqual(20_000);
-    expect(NARRATIVE_TOTAL_DEFAULT_MS).toBeLessThanOrEqual(20_000);
+describe("RNF-SF-01: the narrative budget can never exceed 60 s", () => {
+  // RNF-SF-01 re-amended 2026-11-10 by owner instruction: the ceiling rose
+  // 20 s -> 60 s for the ladder arithmetic (RF-NARR-TOLERANCE-02).
+  it("RNF-SF-01: POLYREPL_NARRATIVE_TOTAL_MS cannot raise the budget past 60 s", () => {
+    expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "120000" })).toBe(60_000);
+    expect(NARRATIVE_TOTAL_MAX_MS).toBeLessThanOrEqual(60_000);
+    expect(NARRATIVE_TOTAL_DEFAULT_MS).toBeLessThanOrEqual(60_000);
     // The resolver still honours a value below the ceiling.
     expect(narrativeTotalMs({ POLYREPL_NARRATIVE_TOTAL_MS: "5000" })).toBe(5_000);
   });

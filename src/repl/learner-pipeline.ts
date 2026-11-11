@@ -26,6 +26,8 @@ import {
   createNarrativeDeadline,
   narrativeEffectiveBudgetMs,
   narrativeTotalMs,
+  NarrativeDeadlineExceededError,
+  type NarrativeDeadline,
 } from "./narrative-deadline.js";
 import {
   generateContext,
@@ -33,6 +35,15 @@ import {
   type PreviousContext,
 } from "./context.js";
 import { generateSituation, writeSituation, SITUATION_EMPTY_ENV_NOTICE } from "./situation.js";
+import type { SituationResult } from "./situation.js";
+import { readLastGeneral, writeLastGeneral } from "./learning-context-store.js";
+import {
+  generateReflectionStageA,
+  generateReflectionStageB,
+  mergeReflectionStages,
+  type ReflectionStageA,
+  type ReflectionStageB,
+} from "./reflection-stages.js";
 import {
   NARRATIVE_ANSWER_TOKENS,
   NARRATIVE_THINKING_TOKENS,
@@ -69,7 +80,7 @@ import {
 } from "./learning-telemetry.js";
 import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
-import { recallLocale, t } from "../i18n/index.js";
+import { recallLocale, t, type LocaleId } from "../i18n/index.js";
 import { resolveExtensionRoot } from "./extension-root.js";
 import { resetLearnerChannelForTests } from "./learner-channel.js";
 
@@ -115,8 +126,9 @@ export interface LearnerPipelineInput {
   clearTimeoutFn?: (handle: unknown) => void;
   /** Test seam: direct sub-LLM query. Production leaves it undefined (built from ctx).
    *  RF-NARR-ACCT-01: the seam accepts the phase so the journal can name the
-   *  phase of every sub-call, exactly as the production path does. */
-  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string }) => Promise<string>;
+   *  phase of every sub-call, exactly as the production path does. RF-NARR-OVERLAP-03:
+   *  the opts also carry the caller's abort signal so a seam can honor it. */
+  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal }) => Promise<string>;
   /** RF-2015: backend-resolved learner interpreter (py passes its kernel python). */
   learnerPython?: LearnerPythonOptions;
   /** Test seam for the recommendations refresh channel (production resolves one). */
@@ -132,6 +144,146 @@ export interface LearnerPipelineInput {
   readContext: () => Promise<PreviousContext | null>;
   /** Language-specific write of `AGENT_STATE.context`. */
   writeContext: (state: AgentContextState) => Promise<void>;
+  /**
+   * RF-NARR-OVERLAP-01: the pre-script narrative (situation + reflection stage
+   * A) started by the tool layer BEFORE the script ran. Present on the
+   * production turn; direct callers (tests) omit it and get the legacy
+   * post-script orchestration unchanged.
+   */
+  preNarrative?: PreScriptNarrative;
+}
+
+/**
+ * RF-NARR-OVERLAP-01: the handle the tool layer obtains BEFORE the script runs.
+ * Carries the turn-anchored deadline, the shared bounded query, the pre-started
+ * situation and stage A tasks, and the caller's abort signal.
+ */
+export interface PreScriptNarrative {
+  deadline: NarrativeDeadline;
+  /** The bounded narrative query shared with the post-script phases. */
+  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal }) => Promise<string>;
+  signal?: AbortSignal;
+  uiLocale?: LocaleId;
+  learningActive: boolean;
+  reflectionActive: boolean;
+  effectiveBudgetMs: number;
+  journalPath: string;
+  situationTask?: Promise<SituationResult>;
+  stageATask?: Promise<ReflectionStageA>;
+}
+
+/**
+ * RF-NARR-OVERLAP-01: start the pre-script narrative — the [SITUATION] capture
+ * (context of turn N-1 read from DISK + the script, never the output) and the
+ * [REFLECTION] stage A prose (from [INPUT] only) — BOTH in parallel with the
+ * script that is about to run. Returns immediately; the caller forwards the
+ * handle into the backend, whose pipeline awaits the tasks post-script.
+ */
+export async function startPreScriptNarrative(input: {
+  projectRoot: string;
+  language: LearnerPipelineLanguage;
+  code: string;
+  ctx: LearnerPipelineContext;
+  turnEntryMs?: number;
+  /** The turn ceiling (60 000 unlabelled, the grant labelled). */
+  ceilingMs?: number;
+  envBody?: string;
+  actionKind?: "script" | "tool";
+  narrativeTotalMs?: number;
+  signal?: AbortSignal;
+  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal }) => Promise<string>;
+  now?: () => number;
+  setTimeoutFn?: (fn: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+}): Promise<PreScriptNarrative> {
+  const journalPath = journalPathFor(input.projectRoot);
+  const now = input.now ?? Date.now;
+  const setTimeoutFn = input.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimeoutFn =
+    input.clearTimeoutFn ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const turnEntryMs = input.turnEntryMs ?? now();
+  const configured = input.narrativeTotalMs ?? narrativeTotalMs();
+  const effective = narrativeEffectiveBudgetMs(configured, now() - turnEntryMs, input.ceilingMs);
+  const deadline = createNarrativeDeadline({ totalMs: effective, now, setTimeoutFn, clearTimeoutFn });
+  // RF-NMCP-024/025: the same tool-less + deadline-bounded query as the pipeline.
+  const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
+  const rawBase =
+    input.llmQuery ??
+    narrativeQueryFor(rlm, input.signal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS });
+  const boundedQuery = (
+    phase: string,
+    capMs?: number,
+    maxTokens?: number,
+  ): ((prompt: string) => Promise<string>) | undefined =>
+    rawBase
+      ? (prompt: string) =>
+          deadline.run(
+            phase,
+            () =>
+              rawBase(prompt, {
+                ...(maxTokens === undefined ? {} : { maxTokens }),
+                phase,
+                // RF-NARR-OVERLAP-03: the caller's abort signal rides the
+                // pre-script calls too — a cancelled turn stops paying.
+                signal: input.signal,
+              }),
+            capMs,
+          )
+      : undefined;
+  const uiLocale = recallLocale(input.projectRoot);
+  const learningActive = recallLearningActive(input.projectRoot);
+  const reflectionActive = recallReflectionActive(input.projectRoot);
+  // RF-NARR-OVERLAP-01: the ctx of turn N-1 comes from DISK (never a REPL
+  // round-trip); turn 0 reads null and the situation carries the script only.
+  const prevGeneral = readLastGeneral(input.projectRoot);
+  const envText = (input.envBody ?? "").trim();
+  const hasScript = (input.code ?? "").trim() !== "";
+  let situationTask: Promise<SituationResult> | undefined;
+  if (learningActive && boundedQuery !== undefined && (prevGeneral !== null || envText !== "" || hasScript)) {
+    situationTask = generateSituation(
+      {
+        envBody: envText,
+        script: input.code,
+        language: input.language,
+        ...(prevGeneral !== null ? { contextGeneral: prevGeneral.general } : {}),
+      },
+      boundedQuery("situation.query", SITUATION_LADDER_LEASE_MS, SITUATION_MAX_TOKENS),
+      uiLocale,
+    );
+  }
+  let stageATask: Promise<ReflectionStageA> | undefined;
+  if (reflectionActive && boundedQuery !== undefined) {
+    // Stage A reads [INPUT] ONLY — the post-execution evidence fields are
+    // placeholders the prompt never reads.
+    stageATask = generateReflectionStageA(
+      {
+        input: input.code,
+        output: "",
+        ok: true,
+        stateKeys: [],
+        durationMs: 0,
+        scriptBytes: Buffer.byteLength(input.code),
+        outputBytes: 0,
+        dumpOk: true,
+        ...(input.actionKind !== undefined ? { actionKind: input.actionKind } : {}),
+      },
+      boundedQuery("reflection.query", STAGE_A_LEASE_MS, REFLECTION_MAX_TOKENS),
+      input.language,
+      uiLocale,
+    );
+  }
+  return {
+    deadline,
+    ...(rawBase !== undefined ? { llmQuery: rawBase } : {}),
+    ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    uiLocale,
+    learningActive,
+    reflectionActive,
+    effectiveBudgetMs: effective,
+    journalPath,
+    ...(situationTask !== undefined ? { situationTask } : {}),
+    ...(stageATask !== undefined ? { stageATask } : {}),
+  };
 }
 
 export interface LearnerPipelineResult {
@@ -205,6 +357,24 @@ export const SITUATION_PHASE_CAP_MS = 8_000;
 export function contextChainBudgetMs(windowMs: number): number {
   const reserve = Math.min(SITUATION_PHASE_CAP_MS, Math.max(0, windowMs - 1));
   return Math.max(0, windowMs - reserve);
+}
+
+/**
+ * RF-NARR-LADDER-04: the ladder leases of the SPLIT phases (I3b). The
+ * pre-script stage A and the situation overlap the script (their lease is
+ * script time); the post-script stage B keeps a reserved slice so the context
+ * chain can never starve the verdict that feeds the learning tuples.
+ */
+export const STAGE_A_LEASE_MS = 25_000;
+export const STAGE_B_LEASE_MS = 15_000;
+export const SITUATION_LADDER_LEASE_MS = 25_000;
+
+/**
+ * The post-script chain budget of the OVERLAP layout: the window minus the
+ * stage B reserve (the verdict has priority — RF-NARR-PAIR-01).
+ */
+export function postChainBudgetMs(windowMs: number): number {
+  return Math.max(0, windowMs - Math.min(STAGE_B_LEASE_MS, windowMs));
 }
 /**
  * RF-NARR-LAT-04: per-phase OUTPUT-token budgets. The provider answers with
@@ -421,9 +591,19 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const setTimeoutFn = input.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimeoutFn = input.clearTimeoutFn ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const turnEntryMs = input.turnEntryMs ?? now();
+  // RF-NARR-OVERLAP-01: with a pre-script handle the deadline and the budget
+  // were anchored at TURN ENTRY (the window spans script + narrative).
+  const pre = input.preNarrative;
   const configured = input.narrativeTotalMs ?? narrativeTotalMs();
-  const effective = narrativeEffectiveBudgetMs(configured, now() - turnEntryMs);
-  const deadline = createNarrativeDeadline({ totalMs: effective, now, setTimeoutFn, clearTimeoutFn });
+  const effective =
+    pre !== undefined
+      ? pre.effectiveBudgetMs
+      : narrativeEffectiveBudgetMs(configured, now() - turnEntryMs);
+  const deadline =
+    pre !== undefined
+      ? pre.deadline
+      : createNarrativeDeadline({ totalMs: effective, now, setTimeoutFn, clearTimeoutFn });
+  const callerSignal = pre?.signal ?? input.signal;
   // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
   // The injected test seam skips the host registry; production builds it here.
   const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
@@ -431,6 +611,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // reasoning must never be able to consume the whole answer room.
   const rawBase =
     input.llmQuery ??
+    pre?.llmQuery ??
     narrativeQueryFor(rlm, input.signal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS });
   // Per-phase bound: every narrative sub-call runs under the shared deadline,
   // which rejects before the call starts once expired (production queries are
@@ -444,8 +625,13 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     maxTokens?: number,
   ): ((prompt: string) => Promise<string>) | undefined =>
     rawBase
-      ? (prompt: string) =>
-          deadline.run(
+      ? (prompt: string) => {
+          if (deadline.expired() || callerSignal?.aborted === true) {
+            // RF-NARR-OVERLAP-03 / RF-NARR-LADDER-03: a cancelled turn never
+            // pays for another call — rejected BEFORE it starts.
+            return Promise.reject(new NarrativeDeadlineExceededError(phase));
+          }
+          return deadline.run(
             phase,
             () =>
               rawBase(prompt, {
@@ -453,9 +639,13 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
                 // RF-NARR-ACCT-01: name the phase so the journal can attribute
                 // every sub-call to the phase that made it.
                 phase,
+                // RF-NARR-OVERLAP-03: the caller's abort signal rides every
+                // call (a seam may honor it; production combines it earlier).
+                signal: callerSignal,
               }),
             capMs,
-          )
+          );
+        }
       : undefined;
   // The [CONTEXT] chain keeps its own budget: the specific/merge bodies are the
   // ones that used to run to 14 KB and consume the shared pool.
@@ -463,7 +653,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // the only sequential part of the narrative and the [SITUATION] phase runs
   // behind it, so a chain that spends the whole window leaves the situation
   // with no window at all (the call is rejected before it starts).
-  const chainBudgetMs = contextChainBudgetMs(effective);
+  const chainBudgetMs =
+    pre !== undefined ? postChainBudgetMs(effective) : contextChainBudgetMs(effective);
   const chainStart = now();
   const contextQuery =
     rawBase === undefined
@@ -472,7 +663,14 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
           const cap = Math.max(0, chainBudgetMs - (now() - chainStart));
           return deadline.run(
             "context.query",
-            () => rawBase(prompt, { maxTokens: CONTEXT_MAX_TOKENS, phase: "context.query" }),
+            () =>
+              rawBase(prompt, {
+                maxTokens: CONTEXT_MAX_TOKENS,
+                phase: "context.query",
+                // RF-NARR-OVERLAP-03: the caller's abort signal rides the
+                // chain calls too — a cancelled turn stops paying.
+                signal: callerSignal,
+              }),
             cap,
           );
         };
@@ -559,30 +757,35 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // this project — no sub-LLM call, no Jev channel, and NO [REFLECTION] section
   // in the envelope (§5.4: absence, not an empty header).
   const reflectionActive = recallReflectionActive(input.projectRoot);
-  const reflectionTask = reflectionActive
-    ? (async (): Promise<ReflectionResult | undefined> => {
+  const reflectionEvidence = {
+    input: input.code,
+    actionKind: input.actionKind,
+    output: turnOutput,
+    ok: input.ok,
+    ...(input.ok ? {} : { error: input.error ?? "unknown" }),
+    stateKeys: input.stateKeys,
+    prevStateKeys: input.prevStateKeys,
+    durationMs: input.durationMs,
+    scriptBytes: Buffer.byteLength(input.code),
+    outputBytes: Buffer.byteLength(input.rawOutput),
+    truncated: false,
+    dumpOk: input.dumpOk,
+  };
+  // D25 branch B — legacy single-call [REFLECTION] (direct-caller compat path;
+  // the production turn supplies `preNarrative`, whose stage A already started
+  // in parallel with the script).
+  const reflectionTask =
+    pre === undefined && reflectionActive
+      ? (async (): Promise<ReflectionResult | undefined> => {
     return await generateReflection(
-      {
-        input: input.code,
-        actionKind: input.actionKind,
-        output: turnOutput,
-        ok: input.ok,
-        ...(input.ok ? {} : { error: input.error ?? "unknown" }),
-        stateKeys: input.stateKeys,
-        prevStateKeys: input.prevStateKeys,
-        durationMs: input.durationMs,
-        scriptBytes: Buffer.byteLength(input.code),
-        outputBytes: Buffer.byteLength(input.rawOutput),
-        truncated: false,
-        dumpOk: input.dumpOk,
-      },
+      reflectionEvidence,
       boundedQuery("reflection.query", REFLECTION_PHASE_CAP_MS, REFLECTION_MAX_TOKENS),
       input.language,
       uiLocale,
       // Creating the channel is lazy; the warm worker only spawns on first use.
     );
   })()
-    : Promise.resolve(undefined);
+      : Promise.resolve(undefined);
 
   // RF-NARR-REG T1 (C2): the [SITUATION] call must not wait for the reflection.
   // The context chain resolves first (the situation needs the NEW general
@@ -592,6 +795,28 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const { contextResult, prevCtx } = await contextChain;
   const contextGeneral = contextResult.state?.general ?? prevCtx?.general;
   const contextSection = contextGeneral ?? contextResult.notice;
+  // RF-NARR-OVERLAP-01: persist the new general for the NEXT turn's pre-script
+  // situation (disk read at turn entry, never a REPL round-trip).
+  if (contextResult.state && !deadline.expired()) {
+    writeLastGeneral(input.projectRoot, contextResult.state.general, contextResult.state.turn);
+  }
+  // RF-NARR-SPLIT-02: the post-script [REFLECTION] — ONLY the [reinforcement]
+  // verdict is processed from [INPUT] + [OUTPUT]; the prose (stage A) already
+  // ran in parallel with the script.
+  let reflectionCause: NarrativeDegradationCause | undefined;
+  let preReflection: string | undefined;
+  if (pre?.stageATask !== undefined && reflectionActive) {
+    const stageA = await pre.stageATask;
+    const stageB = await generateReflectionStageB(
+      reflectionEvidence,
+      boundedQuery("reflection.query", STAGE_B_LEASE_MS, REFLECTION_MAX_TOKENS),
+      input.language,
+      uiLocale,
+    );
+    const merged = mergeReflectionStages(stageA, stageB, reflectionEvidence);
+    reflectionCause = merged.cause;
+    preReflection = formatReflection(merged);
+  }
 
   // --- [SITUATION] (learner ON only). D44: skip the call ONLY when both
   // actual inputs are empty — the environment body AND the rolling context.
@@ -605,14 +830,21 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   let situationDegraded = false;
   // RF-NARR-CAUSE-01: the typed cause of the degraded situation, if any.
   let situationCause: NarrativeDegradationCause | undefined;
-  if (learningActive && (hasEnv || hasContext)) {
+  let situationResult: SituationResult | undefined;
+  if (pre?.situationTask !== undefined) {
+    // RF-NARR-OVERLAP-01: the situation already ran in parallel with the
+    // script — await its pre-started task (never a new call here).
+    situationResult = await pre.situationTask;
+  } else if (learningActive && (hasEnv || hasContext)) {
     // RF-2003/RF-2004: the rolling context handed to [SITUATION] is the NEW
     // general (merge result) — [SITUATION] therefore follows the context chain.
-    const situationResult = await generateSituation(
+    situationResult = await generateSituation(
       { envBody: envText, contextGeneral, language: input.language, ok: input.ok },
       boundedQuery("situation.query", SITUATION_PHASE_CAP_MS, SITUATION_MAX_TOKENS),
       uiLocale,
     );
+  }
+  if (situationResult !== undefined) {
     // RF-NARR-CAUSE-01: keep the typed cause for the [LEARNING] section.
     situationCause = situationResult.cause;
     if (situationResult.state) {
@@ -713,7 +945,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // The reflection branch is awaited here: it started in parallel with the
   // context chain, so the wait overlaps the situation call above.
   const reflectionResult = await reflectionTask;
-  const reflection = reflectionResult ? formatReflection(reflectionResult) : undefined;
+  const reflection =
+    preReflection ?? (reflectionResult ? formatReflection(reflectionResult) : undefined);
   // RF-NARR-REG T2 (C5): the payload on disk IS the source of truth. The
   // background refresh is an OPTIMIZATION, never a gate: a process-local flag
   // must not hide a valid recommendations.json.
@@ -729,8 +962,10 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // the [LEARNING] section lists them. A reader can now tell a starved budget
   // from a provider outage from a reasoning-only answer.
   const degradationCauses: Array<{ section: string; cause: NarrativeDegradationCause }> = [];
-  if (reflectionResult?.cause) {
-    degradationCauses.push({ section: "reflection", cause: reflectionResult.cause });
+  const reflectionSectionCause =
+    preReflection !== undefined ? reflectionCause : reflectionResult?.cause;
+  if (reflectionSectionCause) {
+    degradationCauses.push({ section: "reflection", cause: reflectionSectionCause });
   }
   if (situationCause) {
     degradationCauses.push({ section: "situation", cause: situationCause });

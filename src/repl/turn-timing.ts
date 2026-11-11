@@ -20,7 +20,10 @@
 // tolerance flag is set or when an explicit timeout_ms > 60 000 is passed —
 // both are explicit parameters, never an inference.
 import { appendEvent } from "./journal.js";
-import { TURN_CEILING_MS } from "./narrative-deadline.js";
+import {
+  NARRATIVE_FINALIZATION_RESERVE_MS,
+  TURN_CEILING_MS,
+} from "./narrative-deadline.js";
 
 /** The hard maximum a grant may reach (the tool schema's upper bound). */
 export const TURN_TIMEOUT_MAX_MS = 1_800_000;
@@ -92,6 +95,35 @@ export function resolveTurnCeilingMs(opts: {
     tolerant: true,
     tolerantBy: byFlag ? "flag" : "timeout_ms",
   };
+}
+
+/**
+ * PRE-1: the SCRIPT deadline of one turn.
+ *
+ *   labelled   => the caller's grant, clamped to [TURN_TIMEOUT_MIN, MAX];
+ *   unlabelled => min(explicit timeout_ms or the documented default, the
+ *                  ceiling minus the finalization reserve) — a smaller
+ *                  explicit timeout is honoured, a larger one is cut at the
+ *                  ceiling so the whole turn (script + narrative) ends inside
+ *                  60 000 ms (owner instruction 2026-11-10).
+ */
+export function scriptDeadlineMs(
+  ceiling: TurnCeiling,
+  explicitTimeoutMs?: number,
+): number {
+  const explicit =
+    typeof explicitTimeoutMs === "number" && Number.isFinite(explicitTimeoutMs)
+      ? Math.trunc(explicitTimeoutMs)
+      : undefined;
+  if (ceiling.tolerant) {
+    const grant = explicit ?? TURN_TIMEOUT_DEFAULT_MS;
+    return Math.min(TURN_TIMEOUT_MAX_MS, Math.max(TURN_TIMEOUT_MIN_MS, grant));
+  }
+  const bounded = Math.min(
+    explicit ?? TURN_TIMEOUT_DEFAULT_MS,
+    ceiling.ceilingMs - NARRATIVE_FINALIZATION_RESERVE_MS,
+  );
+  return Math.max(TURN_TIMEOUT_MIN_MS, bounded);
 }
 
 /**

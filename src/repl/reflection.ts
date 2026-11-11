@@ -338,7 +338,7 @@ export async function generateReflection(
  * text to the canonical [-10, +10] range. Defensive against sub-LLM drift.
  * Idempotent: safe to apply multiple times.
  */
-function clampReinforcementScore(text: string): string {
+export function clampReinforcementScore(text: string): string {
   return text.replace(/\[score:([+-]?\d+)\]/g, (_match, numStr: string) => {
     const n = parseInt(numStr, 10);
     if (Number.isNaN(n)) return _match;

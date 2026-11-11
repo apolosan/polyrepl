@@ -12,9 +12,17 @@
 // (notice-only fallback in generateContext/generateReflection).
 
 import { createHostRegistryBackend } from "../rlm/backend.js";
-import type { NarrativeDeadline } from "./narrative-deadline.js";
+import {
+  NarrativeDeadlineExceededError,
+  type NarrativeDeadline,
+} from "./narrative-deadline.js";
 import { isReasoningOnlyNarrative } from "./narrative-text.js";
-import { MIN_ANSWER_TOKENS } from "./narrative-budget.js";
+import {
+  MIN_ANSWER_TOKENS,
+  NARRATIVE_RUNG_MS,
+  narrativeRungMs,
+  narrativeRungNoThinking,
+} from "./narrative-budget.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { appendEvent } from "./journal.js";
 import { buildSubLlmToolHooks } from "../mcp/runtime.js";
@@ -162,8 +170,8 @@ export function narrativeQueryFor(
   // stays the backstop (its abort signal cancels the call and its `run()` wrapper
   // rejects the promise), but it must not CONSTRUCT a window smaller than the
   // work: clamping the per-call timeout to `deadline.remainingMs()` made every
-  // narrative call unsatisfiable inside a 12 s window.
-  const timeoutMs = narrativeTimeoutMs();
+  // narrative call unsatisfiable inside a 12 s window. The per-call timeout is
+  // now the ladder rung value (RF-NARR-LADDER-02).
 
   let combinedSignal: AbortSignal | undefined = signal;
   if (deadline) {
@@ -187,40 +195,72 @@ export function narrativeQueryFor(
     }
   }
 
-  return (prompt: string, callOptions?: NarrativeCallOptions) => {
+  return async (prompt: string, callOptions?: NarrativeCallOptions) => {
     const budget = callOptions?.maxTokens ?? options?.maxTokens;
     const thinking = callOptions?.thinkingBudgetTokens ?? options?.thinkingBudgetTokens;
     // RF-NARR-ACCT-01: the journal must know WHICH phase the call belongs to
     // and WHICH rung of the ladder it is — the incident was undiagnosable
     // without them.
-    const phase = callOptions?.phase;
-    const run = (
-      extra?: { noThinking?: boolean; maxTokens?: number },
-      rung?: number,
-    ): Promise<string> =>
-      rlm.llmQuery(prompt, {
+    const phase = callOptions?.phase ?? "narrative.query";
+    // RF-NARR-LADDER-03: an expired deadline or an aborted caller signal rejects
+    // BEFORE any attempt — a cancelled turn never pays for another call.
+    const callerAborted = (): boolean => combinedSignal !== undefined && combinedSignal.aborted;
+    if (deadline !== undefined && deadline.expired()) {
+      throw new NarrativeDeadlineExceededError(phase);
+    }
+    if (callerAborted()) {
+      throw new NarrativeDeadlineExceededError(phase);
+    }
+    const attempt = (rung: number): Promise<string> => {
+      const noThinking = narrativeRungNoThinking(rung);
+      // RF-NARR-POOL-02: a no-thinking rung keeps the PHASE answer-room ceiling
+      // (max(budget, 1024)) — never twice it.
+      const maxTokens = noThinking
+        ? Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS)
+        : budget;
+      return rlm.llmQuery(prompt, {
         signal: combinedSignal,
         useTools: false,
-        timeoutMs,
-        ...(budget !== undefined ? { maxTokens: budget } : {}),
-        ...(thinking !== undefined ? { thinkingBudgetTokens: thinking } : {}),
-        ...(extra ?? {}),
-        ...(rung !== undefined ? { rung } : {}),
-        ...(phase !== undefined ? { phase } : {}),
+        timeoutMs: narrativeRungMs(rung),
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
+        ...(thinking !== undefined && !noThinking ? { thinkingBudgetTokens: thinking } : {}),
+        ...(noThinking ? { noThinking: true } : {}),
+        rung,
+        phase,
       });
-    // RF-NARR-BUDGET-05: a reasoning-only answer carries no prose - retry ONCE
-    // with the reasoning disabled, so a provider that ignores the thinking
-    // budget still yields the section body.
-    // RF-NARR-POOL-02: the retry keeps the PHASE ceiling. With the reasoning
-    // disabled the whole ceiling is answer room, so a doubled ceiling only asks
-    // for a body twice as long as the section publishes - and a call that long
-    // cannot fit the 20 s window, which is how the retry used to kill the
-    // [REFLECTION] instead of saving it.
-    return run(undefined, 1).then((answer) => {
-      if (!isReasoningOnlyNarrative(answer)) return answer;
-      const retryBudget = Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS);
-      // RF-NARR-ACCT-01: the escalation is rung 2 — the journal must show it.
-      return run({ noThinking: true, maxTokens: retryBudget }, 2);
-    });
+    };
+    let rung = 1;
+    for (;;) {
+      let answer: string | undefined;
+      let caught: unknown;
+      try {
+        answer = await attempt(rung);
+      } catch (err) {
+        const isDeadlineError =
+          err instanceof NarrativeDeadlineExceededError ||
+          (err instanceof Error && err.message.startsWith("NARRATIVE_DEADLINE_EXCEEDED"));
+        const deadlineDead = deadline !== undefined && deadline.expired();
+        const callerGone = callerAborted();
+        const isAbortLike =
+          err instanceof Error &&
+          (err.name === "ProviderAbortedError" || err.message.startsWith("PROVIDER_ABORTED"));
+        // RF-NARR-LADDER-03: a deadline/aborted-signal rejection or a provider
+        // (non-abort) error is terminal — no further rung is paid for it.
+        if (isDeadlineError || deadlineDead || callerGone || !isAbortLike) throw err;
+        caught = err;
+      }
+      if (answer !== undefined) {
+        if (!isReasoningOnlyNarrative(answer)) return answer;
+        // RF-NARR-BUDGET-05: a reasoning-only answer consumed this rung; a
+        // reasoning-only answer on the LAST (already reasoning-off) rung is
+        // returned verbatim — the caller's normalization owns the verdict.
+        if (rung >= NARRATIVE_RUNG_MS.length) return answer;
+      } else {
+        // The rung timed out (aborted): escalate; exhausted rungs rethrow the
+        // LAST abort error so the section reports the real failure.
+        if (rung >= NARRATIVE_RUNG_MS.length) throw caught;
+      }
+      rung += 1;
+    }
   };
 }
