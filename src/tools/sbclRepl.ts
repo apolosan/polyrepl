@@ -52,7 +52,7 @@ import { capModelText, describeError } from "./model-text-cap.js";
 import { getPolyreplVersion } from "../version.js";
 import { backendGuidelines } from "./conformance.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
-import { ensureMcpBroker } from "../mcp/broker-spawn.js";
+import { ensureMcpBroker, waitForMcpBrokerReady } from "../mcp/broker-spawn.js";
 
 const extensionRootPath = resolveExtensionRoot();
 /**
@@ -148,7 +148,8 @@ export const sbclReplTool = {
     // RF-12: per-turn tool-activation guard (root-aware; idempotent).
     runBuiltinGuard(projectRoot);
     // RF-CONF-12: publish the MCP socket contract before the session spawns (env inheritance).
-    ensureMcpBroker(projectRoot);
+    // RF-NMCP-029: bounded wait (<= 2 s) so the first MCP frame never races the broker.
+    await waitForMcpBrokerReady(ensureMcpBroker(projectRoot));
     const timeoutMs = clampTurnTimeoutMs(params.timeout_ms ?? 120_000);
     // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
     const payload = readTurnPayload(params);

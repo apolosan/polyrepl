@@ -10,11 +10,12 @@
 // Kill switch: `POLYREPL_MCP_SOCKET=0` (or `POLYREPL_MCP=0`) restores the CLI path exactly.
 
 import { spawn as nodeSpawn } from "node:child_process";
+import * as fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveSocketPath } from "./socket-path.js";
-import { writeChannelToken } from "./channel-token.js";
+import { readChannelToken, writeChannelToken } from "./channel-token.js";
 
 export interface BrokerHandle {
   socketPath: string;
@@ -117,4 +118,37 @@ export function ensureMcpBroker(projectRoot: string, deps: BrokerDeps = {}): Bro
   target.POLYREPL_MCP_SOCK = socketPath;
   target.POLYREPL_MCP_SOCK_TOKEN = token;
   return handle;
+}
+
+/** RF-NMCP-029: upper bound of the per-turn readiness wait (debug RC7). */
+export const MCP_BROKER_READY_TIMEOUT_MS = 2000;
+const READY_INTERVAL_MS = 25;
+
+function channelReady(handle: BrokerHandle): boolean {
+  try {
+    return fs.statSync(handle.socketPath).isSocket() && readChannelToken(handle.socketPath).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * RF-NMCP-029: resolve true once the broker's socket is listening and its token file is
+ * published, polling every `intervalMs` up to `timeoutMs` (clamped to 2 s). Never throws:
+ * false (no broker, or not ready in time) leaves the bridges on their CLI fallback.
+ */
+export async function waitForMcpBrokerReady(
+  handle: BrokerHandle | null,
+  opts: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<boolean> {
+  if (!handle) return false;
+  if (channelReady(handle)) return true;
+  const timeoutMs = Math.min(Math.max(0, opts.timeoutMs ?? MCP_BROKER_READY_TIMEOUT_MS), MCP_BROKER_READY_TIMEOUT_MS);
+  const intervalMs = Math.max(1, opts.intervalMs ?? READY_INTERVAL_MS);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, Math.max(1, deadline - Date.now()))));
+    if (channelReady(handle)) return true;
+  }
+  return false;
 }
