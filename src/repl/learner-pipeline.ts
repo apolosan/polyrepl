@@ -21,13 +21,14 @@
 // a missing JEV channel NEVER breaks a turn (the tools still return the
 // envelope).
 
-import { buildSessionRlm, narrativeQueryFor } from "./rlm-wiring.js";
+import { anySignal, buildSessionRlm, narrativeQueryFor } from "./rlm-wiring.js";
 import {
   createNarrativeDeadline,
   narrativeEffectiveBudgetMs,
   narrativeTotalMs,
   NarrativeDeadlineExceededError,
   type NarrativeDeadline,
+  type NarrativeDeadlineRejection,
 } from "./narrative-deadline.js";
 import {
   generateContext,
@@ -167,9 +168,25 @@ export interface PreScriptNarrative {
   learningActive: boolean;
   reflectionActive: boolean;
   effectiveBudgetMs: number;
+  /** RF-NARR-POOL-04: anchors of the FRESH post-script pool (turn entry, ceiling, configured). */
+  turnEntryMs: number;
+  ceilingMs?: number;
+  configuredMs: number;
   journalPath: string;
   situationTask?: Promise<SituationResult>;
   stageATask?: Promise<ReflectionStageA>;
+}
+
+/** RF-NARR-CAP-02: journal one deadline rejection with its phase and timing. */
+function journalDeadlineRejection(journalPath: string): (r: NarrativeDeadlineRejection) => void {
+  return (r) =>
+    appendEvent(journalPath, {
+      event: "narrative_deadline",
+      phase: r.phase,
+      aborted_by: r.abortedBy,
+      remainingMs: r.remainingMs,
+      elapsedMs: r.elapsedMs,
+    });
 }
 
 /**
@@ -204,7 +221,13 @@ export async function startPreScriptNarrative(input: {
   const turnEntryMs = input.turnEntryMs ?? now();
   const configured = input.narrativeTotalMs ?? narrativeTotalMs();
   const effective = narrativeEffectiveBudgetMs(configured, now() - turnEntryMs, input.ceilingMs);
-  const deadline = createNarrativeDeadline({ totalMs: effective, now, setTimeoutFn, clearTimeoutFn });
+  const deadline = createNarrativeDeadline({
+    totalMs: effective,
+    now,
+    setTimeoutFn,
+    clearTimeoutFn,
+    onReject: journalDeadlineRejection(journalPath),
+  });
   // RF-NMCP-024/025: the same tool-less + deadline-bounded query as the pipeline.
   const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
   const rawBase =
@@ -219,13 +242,14 @@ export async function startPreScriptNarrative(input: {
       ? (prompt: string) =>
           deadline.run(
             phase,
-            () =>
+            (callSignal) =>
               rawBase(prompt, {
                 ...(maxTokens === undefined ? {} : { maxTokens }),
                 phase,
                 // RF-NARR-OVERLAP-03: the caller's abort signal rides the
                 // pre-script calls too — a cancelled turn stops paying.
-                signal: input.signal,
+                // RF-NARR-CAP-01: so does the per-call signal (the phase cap).
+                signal: anySignal([input.signal, callSignal]),
               }),
             capMs,
           )
@@ -280,6 +304,9 @@ export async function startPreScriptNarrative(input: {
     learningActive,
     reflectionActive,
     effectiveBudgetMs: effective,
+    turnEntryMs,
+    ...(input.ceilingMs !== undefined ? { ceilingMs: input.ceilingMs } : {}),
+    configuredMs: configured,
     journalPath,
     ...(situationTask !== undefined ? { situationTask } : {}),
     ...(stageATask !== undefined ? { stageATask } : {}),
@@ -581,7 +608,10 @@ function kickBackgroundRecommend(opts: {
  *   [CONTEXT] specific -> general -> ([SITUATION] -> [RECOMMENDED_ACTIONS])
  *   IN PARALLEL WITH [REFLECTION] (+ Jev scoring inside the reflection branch).
  * D33: the budget is adaptive — effective = min(configured, max(0,
- * 15_000 - elapsed - 500)); 0 means immediate fallback.
+ * ceiling - elapsed - reserve)) with the 60 000 ms turn ceiling (or the labelled
+ * grant) and the PRE-2 reserve; 0 means immediate fallback.
+ * RF-NARR-POOL-04: with a pre-script handle the post-script pool is built FRESH at
+ * script end from the same formula; the pre-script tasks keep the turn-entry pool.
  * Every state write is guarded against a post-expiry write; every failure
  * degrades to the documented fallback instead of throwing.
  */
@@ -591,28 +621,35 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const setTimeoutFn = input.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimeoutFn = input.clearTimeoutFn ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const turnEntryMs = input.turnEntryMs ?? now();
-  // RF-NARR-OVERLAP-01: with a pre-script handle the deadline and the budget
-  // were anchored at TURN ENTRY (the window spans script + narrative).
+  // RF-NARR-POOL-04 (debug RC1): with a pre-script handle the post-script pool is
+  // re-anchored at SCRIPT END — the time left under the turn ceiling (or the labelled
+  // grant), never the remainder of a turn-entry pool a long script already drained.
   const pre = input.preNarrative;
-  const configured = input.narrativeTotalMs ?? narrativeTotalMs();
+  const configured = pre?.configuredMs ?? input.narrativeTotalMs ?? narrativeTotalMs();
   const effective =
     pre !== undefined
-      ? pre.effectiveBudgetMs
+      ? narrativeEffectiveBudgetMs(configured, now() - pre.turnEntryMs, pre.ceilingMs)
       : narrativeEffectiveBudgetMs(configured, now() - turnEntryMs);
-  const deadline =
-    pre !== undefined
-      ? pre.deadline
-      : createNarrativeDeadline({ totalMs: effective, now, setTimeoutFn, clearTimeoutFn });
+  const deadline = createNarrativeDeadline({
+    totalMs: effective,
+    now,
+    setTimeoutFn,
+    clearTimeoutFn,
+    onReject: journalDeadlineRejection(journalPath),
+  });
   const callerSignal = pre?.signal ?? input.signal;
   // RF-NMCP-024/025: narrative calls are tool-less + deadline-bounded.
   // The injected test seam skips the host registry; production builds it here.
   const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
   // RF-NARR-BUDGET-02: the narrative seam owns the reasoning budget — the
   // reasoning must never be able to consume the whole answer room.
+  // RF-NARR-POOL-04: production rebuilds the query over the FRESH pool (the pre-script
+  // query is bound to the turn-entry pool's signal); a test seam is reused as-is.
   const rawBase =
     input.llmQuery ??
-    pre?.llmQuery ??
-    narrativeQueryFor(rlm, input.signal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS });
+    (rlm
+      ? narrativeQueryFor(rlm, callerSignal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS })
+      : pre?.llmQuery);
   // Per-phase bound: every narrative sub-call runs under the shared deadline,
   // which rejects before the call starts once expired (production queries are
   // additionally self-bounding; the double enforcement is idempotent).
@@ -633,7 +670,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
           }
           return deadline.run(
             phase,
-            () =>
+            (runSignal) =>
               rawBase(prompt, {
                 ...(maxTokens === undefined ? {} : { maxTokens }),
                 // RF-NARR-ACCT-01: name the phase so the journal can attribute
@@ -641,7 +678,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
                 phase,
                 // RF-NARR-OVERLAP-03: the caller's abort signal rides every
                 // call (a seam may honor it; production combines it earlier).
-                signal: callerSignal,
+                // RF-NARR-CAP-01: joined with the per-call signal (the phase cap).
+                signal: anySignal([callerSignal, runSignal]),
               }),
             capMs,
           );
@@ -663,13 +701,13 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
           const cap = Math.max(0, chainBudgetMs - (now() - chainStart));
           return deadline.run(
             "context.query",
-            () =>
+            (runSignal) =>
               rawBase(prompt, {
                 maxTokens: CONTEXT_MAX_TOKENS,
                 phase: "context.query",
                 // RF-NARR-OVERLAP-03: the caller's abort signal rides the
                 // chain calls too — a cancelled turn stops paying.
-                signal: callerSignal,
+                signal: anySignal([callerSignal, runSignal]),
               }),
             cap,
           );

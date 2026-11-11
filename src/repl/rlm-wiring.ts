@@ -156,6 +156,21 @@ export interface NarrativeCallOptions {
    * metadata ONLY — it is never sent to the provider.
    */
   phase?: string;
+  /** RF-NARR-CAP-01: the per-call signal (aborted by the phase cap); joins the turn signals. */
+  signal?: AbortSignal;
+}
+
+/** Abort as soon as ANY of the given signals aborts (undefined entries ignored). */
+export function anySignal(signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+  const live = signals.filter((s): s is AbortSignal => s !== undefined);
+  if (live.length <= 1) return live[0];
+  const AS = AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal };
+  if (typeof AS.any === "function") return AS.any(live);
+  const c = new AbortController();
+  const abort = () => c.abort();
+  if (live.some((s) => s.aborted)) c.abort();
+  else for (const s of live) s.addEventListener("abort", abort, { once: true });
+  return c.signal;
 }
 
 export function narrativeQueryFor(
@@ -173,27 +188,7 @@ export function narrativeQueryFor(
   // narrative call unsatisfiable inside a 12 s window. The per-call timeout is
   // now the ladder rung value (RF-NARR-LADDER-02).
 
-  let combinedSignal: AbortSignal | undefined = signal;
-  if (deadline) {
-    const ds = deadline.signal;
-    if (signal) {
-      const AS = AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal };
-      if (typeof AS.any === "function") {
-        combinedSignal = AS.any([signal, ds]);
-      } else {
-        const c = new AbortController();
-        const abort = () => c.abort();
-        if (signal.aborted || ds.aborted) c.abort();
-        else {
-          signal.addEventListener("abort", abort, { once: true });
-          ds.addEventListener("abort", abort, { once: true });
-        }
-        combinedSignal = c.signal;
-      }
-    } else {
-      combinedSignal = ds;
-    }
-  }
+  const combinedSignal = anySignal([signal, deadline?.signal]);
 
   return async (prompt: string, callOptions?: NarrativeCallOptions) => {
     const budget = callOptions?.maxTokens ?? options?.maxTokens;
@@ -202,9 +197,10 @@ export function narrativeQueryFor(
     // and WHICH rung of the ladder it is — the incident was undiagnosable
     // without them.
     const phase = callOptions?.phase ?? "narrative.query";
+    const callSignal = anySignal([combinedSignal, callOptions?.signal]);
     // RF-NARR-LADDER-03: an expired deadline or an aborted caller signal rejects
     // BEFORE any attempt — a cancelled turn never pays for another call.
-    const callerAborted = (): boolean => combinedSignal !== undefined && combinedSignal.aborted;
+    const callerAborted = (): boolean => callSignal !== undefined && callSignal.aborted;
     if (deadline !== undefined && deadline.expired()) {
       throw new NarrativeDeadlineExceededError(phase);
     }
@@ -219,7 +215,7 @@ export function narrativeQueryFor(
         ? Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS)
         : budget;
       return rlm.llmQuery(prompt, {
-        signal: combinedSignal,
+        signal: callSignal,
         useTools: false,
         timeoutMs: narrativeRungMs(rung),
         ...(maxTokens !== undefined ? { maxTokens } : {}),

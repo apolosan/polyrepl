@@ -69,12 +69,25 @@ export function hostCallBudgetMs(elapsedMs: number): number {
   return Math.min(HOST_CALL_CEILING_MS, Math.max(0, v));
 }
 
+/** RF-NARR-CAP-02: why a narrative call was rejected. */
+export type NarrativeAbortCause = "phase-cap" | "deadline" | "pre-start";
+
+/** RF-NARR-CAP-02: one observable rejection (journaled as `narrative_deadline`). */
+export interface NarrativeDeadlineRejection {
+  phase: string;
+  abortedBy: NarrativeAbortCause;
+  remainingMs: number;
+  elapsedMs: number;
+}
+
 export class NarrativeDeadlineExceededError extends Error {
   readonly phase: string;
-  constructor(phase: string) {
+  readonly abortedBy: NarrativeAbortCause;
+  constructor(phase: string, abortedBy: NarrativeAbortCause = "pre-start") {
     super(`NARRATIVE_DEADLINE_EXCEEDED: ${phase}`);
     this.name = "NarrativeDeadlineExceededError";
     this.phase = phase;
+    this.abortedBy = abortedBy;
   }
 }
 
@@ -93,6 +106,8 @@ export function createNarrativeDeadline(opts?: {
   now?: () => number;
   setTimeoutFn?: (fn: () => void, ms: number) => unknown;
   clearTimeoutFn?: (handle: unknown) => void;
+  /** RF-NARR-CAP-02: observer of every rejection; a throwing observer is ignored. */
+  onReject?: (rejection: NarrativeDeadlineRejection) => void;
 }): NarrativeDeadline {
   const totalMs = opts?.totalMs ?? narrativeTotalMs();
   const now = opts?.now ?? (() => Date.now());
@@ -123,6 +138,15 @@ export function createNarrativeDeadline(opts?: {
 
   const expired = (): boolean => abortIfExpired();
 
+  const rejection = (phase: string, abortedBy: NarrativeAbortCause): NarrativeDeadlineExceededError => {
+    try {
+      opts?.onReject?.({ phase, abortedBy, remainingMs: remainingMs(), elapsedMs: now() - startedAt });
+    } catch {
+      /* observability never breaks the turn */
+    }
+    return new NarrativeDeadlineExceededError(phase, abortedBy);
+  };
+
   // Total-expiry timer (uses injectable scheduler).
   const totalHandle = setTimeoutFn(() => {
     if (!controller.signal.aborted) {
@@ -139,49 +163,51 @@ export function createNarrativeDeadline(opts?: {
     fn: (signal: AbortSignal) => Promise<T>,
     capMs?: number,
   ): Promise<T> => {
-    if (expired()) {
-      return Promise.reject(new NarrativeDeadlineExceededError(phase));
-    }
     const cap = Math.min(capMs === undefined ? Infinity : capMs, remainingMs());
-    if (!Number.isFinite(cap) || cap <= 0) {
-      return Promise.reject(new NarrativeDeadlineExceededError(phase));
+    if (expired() || !Number.isFinite(cap) || cap <= 0) {
+      return Promise.reject(rejection(phase, "pre-start"));
     }
 
+    // RF-NARR-CAP-01: a per-call controller chained to the pool. The cap aborts THIS
+    // call's provider request (no ghost request) while the pool stays alive; pool expiry
+    // aborts every in-flight call. A settled call is detached from the pool.
+    const call = new AbortController();
     let settled = false;
     let timerHandle: unknown = null;
 
     return new Promise<T>((resolve, reject) => {
-      const finishReject = (err: unknown) => {
-        if (settled) return;
+      const detach = (): void => {
         settled = true;
         if (timerHandle !== null) clearTimeoutFn(timerHandle);
         controller.signal.removeEventListener("abort", onAbort);
+      };
+      const finishReject = (abortedBy: NarrativeAbortCause) => {
+        if (settled) return;
+        detach();
+        const err = rejection(phase, abortedBy);
+        call.abort();
         reject(err);
       };
-      const onAbort = () => finishReject(new NarrativeDeadlineExceededError(phase));
+      const onAbort = () => finishReject("deadline");
 
       controller.signal.addEventListener("abort", onAbort, { once: true });
 
       timerHandle = setTimeoutFn(() => {
-        finishReject(new NarrativeDeadlineExceededError(phase));
+        finishReject(remainingMs() <= 0 ? "deadline" : "phase-cap");
       }, cap);
 
       // Kick off fn on a microtask so synchronous throws are captured.
       Promise.resolve()
-        .then(() => fn(controller.signal))
+        .then(() => fn(call.signal))
         .then(
           (value) => {
             if (settled) return;
-            settled = true;
-            if (timerHandle !== null) clearTimeoutFn(timerHandle);
-            controller.signal.removeEventListener("abort", onAbort);
+            detach();
             resolve(value);
           },
           (err) => {
             if (settled) return;
-            settled = true;
-            if (timerHandle !== null) clearTimeoutFn(timerHandle);
-            controller.signal.removeEventListener("abort", onAbort);
+            detach();
             reject(err);
           },
         );
@@ -190,41 +216,38 @@ export function createNarrativeDeadline(opts?: {
 
   const guard = <T>(phase: string, p: Promise<T>): Promise<T> => {
     if (expired()) {
-      return Promise.reject(new NarrativeDeadlineExceededError(phase));
+      return Promise.reject(rejection(phase, "pre-start"));
     }
     let settled = false;
     let timerHandle: unknown = null;
 
     return new Promise<T>((resolve, reject) => {
-      const finishReject = (err: unknown) => {
-        if (settled) return;
+      const detach = (): void => {
         settled = true;
         if (timerHandle !== null) clearTimeoutFn(timerHandle);
         controller.signal.removeEventListener("abort", onAbort);
-        reject(err);
       };
-      const onAbort = () => finishReject(new NarrativeDeadlineExceededError(phase));
+      const finishReject = () => {
+        if (settled) return;
+        detach();
+        reject(rejection(phase, "deadline"));
+      };
+      const onAbort = () => finishReject();
 
       controller.signal.addEventListener("abort", onAbort, { once: true });
 
       const cap = remainingMs();
-      timerHandle = setTimeoutFn(() => {
-        finishReject(new NarrativeDeadlineExceededError(phase));
-      }, cap > 0 ? cap : 0);
+      timerHandle = setTimeoutFn(finishReject, cap > 0 ? cap : 0);
 
       p.then(
         (value) => {
           if (settled) return;
-          settled = true;
-          if (timerHandle !== null) clearTimeoutFn(timerHandle);
-          controller.signal.removeEventListener("abort", onAbort);
+          detach();
           resolve(value);
         },
         (err) => {
           if (settled) return;
-          settled = true;
-          if (timerHandle !== null) clearTimeoutFn(timerHandle);
-          controller.signal.removeEventListener("abort", onAbort);
+          detach();
           reject(err);
         },
       );
