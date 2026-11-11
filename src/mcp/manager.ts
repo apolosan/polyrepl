@@ -40,7 +40,7 @@ import {
   type McpErrorClass,
   type McpTransport,
 } from "./transport.js";
-import { consumeMcpTurnCall } from "./turn-budget.js";
+import { consumeMcpTurnCall, refundMcpTurnCall } from "./turn-budget.js";
 
 export interface McpCallResult {
   ok: boolean;
@@ -358,8 +358,20 @@ export class McpManager {
 
     const startedAt = this.now();
     this.calls += 1;
+    let conn: Connection;
     try {
-      const conn = await this.connect(server);
+      conn = await this.connect(server);
+    } catch (err) {
+      // RF-NMCP-028: `tools/call` was never sent — nothing executed, so the slot is refunded.
+      const errorClass = err instanceof McpTransportError ? err.error_class : "rpc";
+      const message = err instanceof Error ? err.message : String(err);
+      const refunded = refundMcpTurnCall(opts.turn ?? undefined);
+      const durationMs = this.now() - startedAt;
+      this.journal({ event: "mcp_call", server, tool, ok: false, error_class: errorClass, durationMs });
+      this.journal({ event: "mcp_dispatch_error", server, tool, error_class: errorClass, refunded, durationMs });
+      return this.fail(server, errorClass, message);
+    }
+    try {
       conn.lastUsedAt = this.now();
       // RF-NMCP-015: a tool that declares destructiveHint requires the same
       // one-shot approval as a destructive shell turn (/polyrepl unsafe).

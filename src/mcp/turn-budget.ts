@@ -11,7 +11,9 @@
 // Scope: one polyrepl tool invocation. Discovery (servers/tools/tools-list)
 // is free; only `tools/call` consumes the slot. A FAILED execution still burns
 // the slot — the agent must wait for the next polyrepl execution instead of
-// retrying in the same turn.
+// retrying in the same turn. RF-NMCP-028 (amends RF-NMCP-020): the ONE exception
+// is a dispatch that failed BEFORE `tools/call` was sent (spawn/connect/list);
+// it provably executed nothing, so the manager refunds via `refundMcpTurnCall`.
 //
 // Cross-process: the shell backend runs `bun dist/mcp/cli.js` (a fresh process
 // per call), so an in-memory counter would reset every call. The allowance is
@@ -272,6 +274,22 @@ export function consumeTurnCall(family: string = "mcp", explicitTurn?: McpTurnBu
 
 export function consumeMcpTurnCall(explicitTurn?: McpTurnBudget | null): McpTurnConsume {
   return consumeTurnCall("mcp", explicitTurn);
+}
+
+/**
+ * RF-NMCP-028: give the slot back after a dispatch that never sent `tools/call`.
+ * Removes only THIS turn's marker; idempotent (a second refund finds no marker and
+ * returns false), so a refund can never raise the allowance above one.
+ */
+export function refundMcpTurnCall(explicitTurn?: McpTurnBudget | null): boolean {
+  const turn = explicitTurn ?? active ?? envTurn();
+  if (!turn) return false;
+  try {
+    fs.unlinkSync(turnMarkerPath(turn));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
