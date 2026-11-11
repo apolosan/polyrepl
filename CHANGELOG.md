@@ -2,6 +2,74 @@
 
 ### Nothing yet
 
+## [0.28.0] - 2026-11-11
+
+### Note
+- **Pre-1.0 SemVer**: new public surface (`/polyrepl probe narrative`, the Julia/Lisp `mcp` namespace) plus
+  behavior changes to the turn timeout and the narrative budget. SemVer rule 4/7 keeps the major at 0, so
+  this lands as a MINOR bump (0.27.0 → 0.28.0).
+
+### Added
+- **`mcp` namespace in Julia and Common Lisp** — `mcp.call(server, tool, args)` / `mcp.servers()` /
+  `mcp.tools(server)` (Julia module `mcp`) and `(mcp:call …)` / `(mcp:servers)` / `(mcp:tools …)` (Lisp
+  package `MCP`) now match the Lua/Python/JS surface. They share the single per-turn MCP slot with the legacy
+  `mcp_call`/`mcp-call`; structured args (`Dict`/`NamedTuple`, hash-table) are JSON-encoded (RF-NMCP-027).
+- **`/polyrepl probe narrative`** (hidden subdomain) — runs the provider matrix P1..P8 through the host model
+  registry with the narrative's own request shape and writes `.agent/probe/<ts>.json`, outside the learning
+  lane (RF-NARR-PROBE-01).
+- **Narrative observability** — every narrative sub-call journals the provider's accounting (stopReason,
+  usage, options sent, phase, ladder rung); every turn journals `turn_entry`/`turn_end` (ceiling, label, wall
+  clock, queue wait); every deadline rejection journals `narrative_deadline` with `phase`, `aborted_by`
+  (`phase-cap` | `deadline` | `pre-start`), `remainingMs` and `elapsedMs` (RF-NARR-ACCT-01..02, RF-NARR-CAP-02).
+- **Typed degradation** — a degraded narrative section names exactly one cause (`budget` | `reasoning-only` |
+  `provider` | `no-model` | `cache-miss`) and the quality ladder states the body source (`model` |
+  `stale-model` | `deterministic` | `omitted`) (RF-NARR-CAUSE-01, RF-NARR-LADDER-01).
+- **`mcp_dispatch_error` journal event** for MCP dispatches that failed before `tools/call` was sent
+  (RF-NMCP-028).
+
+### Changed
+- **Pre-script overlap** — `[SITUATION]` and the `[REFLECTION]` prose (stage A) start at turn entry in parallel
+  with the script; after the script only the `[reinforcement]` verdict (stage B) runs, from `[INPUT]` +
+  `[OUTPUT]`. The situation reads the `[CONTEXT]` of turn N−1 from disk (RF-NARR-OVERLAP-01..03,
+  RF-NARR-SPLIT-01..03).
+- **Narrative rung ladder** — per-call provider timeouts of 10 / 15 / 25 s, rungs 2-3 with reasoning off, under
+  per-phase leases (stage A 25 s, stage B 15 s, situation 25 s) (RF-NARR-LADDER-02..05).
+- **Narrative budget ceiling raised to 60 s** (owner amendment of RNF-SF-01; was 20 s);
+  `POLYREPL_NARRATIVE_TOTAL_MS` may only lower it.
+- **Post-script narrative pool re-anchored at script end** — built fresh from the time left under the turn
+  ceiling (or the labelled grant), so a long labelled turn still records a scored `[reinforcement]`
+  (RF-NARR-POOL-04).
+- **One turn timeout contract** — all six backends default `timeout_ms` to 120 000 ms and clamp it to
+  [100, 1 800 000]; an unlabelled turn's script is bounded by 59.5 s, a `timeout_ms` above 60 s is the label
+  and is passed verbatim (PRE-3, RF-NARR-TOLERANCE-01..02). Lua and Python previously did not clamp.
+- **MCP slot refund** — a dispatch that failed while connecting (spawn, `tools/list`) refunds the turn's single
+  MCP slot; failures after `tools/call` was sent and policy refusals still burn it (RF-NMCP-028, amends
+  RF-NMCP-020).
+- **Provider request vocabulary** — narrative calls send pi-ai's `reasoningEffort`/`thinkingBudgets` and express
+  "no reasoning" by omitting `reasoningEffort` (RF-NARR-PROVIDER-01..03).
+- Per-phase output-token budgets; narrative caps lowered from 2000 to 1500 chars (RF-NARR-LAT-04).
+
+### Fixed
+- **Narrative starvation on long turns** — a phase cap now aborts its own provider request instead of leaving
+  a ghost request draining the shared pool; the pool stays alive for the other phases (RF-NARR-CAP-01).
+- **"WASM core call failed … op 10 failed: TypeError: …" on the first script error** — the host mistook the
+  `error` field of a decoded ERR sentinel for the core failure envelope (`{"error": …}`, one key). Only the
+  ABI envelope is rejected now; `parseSentinelLine` returns null for non-string input (RF-WASM-11). The WASM
+  artifact is unchanged.
+- **Collapsed preview stuck on the old locale** (`[CONTEXTO]` after switching to en-us) — the locale cache is
+  validated against `.agent/polyrepl-state.json` (mtime + size) and roots are normalized, so a switch made by
+  another process or under another spelling of the root is seen at once (RF-IO-15.8).
+- **[REFLECTION] in pt-br** publishing the English `[reinforcement]` marker or degradation notice (RF-329).
+- **Intermittent first MCP call failure in Julia/Lisp** — turns wait (≤ 2 s) for the broker socket and token
+  before the first dispatch (RF-NMCP-029).
+- `[SITUATION]` no longer refused before it starts: the context chain is budgeted against the shared window
+  (RF-NARR-POOL-01..03).
+
+### Internal
+- WASM core artifact committed with a build-id identity and freshness gate (RF-WASM-06).
+- `tests/REQUIREMENTS.md` versioned; traceability gate `bun run audit:requirements --check` in CI.
+- Test suite: 420 files / 3,797 tests.
+
 ## [0.27.0] - 2026-11-08
 
 ### Note

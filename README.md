@@ -45,27 +45,44 @@ Windows has no official SBCL binary in this contract: `/polyrepl binaries status
 /polyrepl julia on           # switch to the Julia REPL
 /polyrepl lisp on            # switch to the Common Lisp (SBCL) REPL
 
-polyrepl({ code: "AGENT_STATE['counter'] = 41" })          # active backend
-polyrepl({ code: "AGENT_STATE.total = 41", lang: "lua" })   # explicit backend
+polyrepl({ code: "AGENT_STATE['counter'] = 41" })          # runs in the active backend
 ```
 
 ## Tools
 
-Only ONE tool is registered: `polyrepl` (RF-99). The historical per-language tool names (`pyrepl`, `luarepl`, `jsrepl`, `shellrepl`, `juliaRepl`, `sbclRepl`) still exist as internal backend modules and are NOT registered with pi — the backend is selected by the persisted language hint or by the `lang` argument.
+Only ONE tool is registered: `polyrepl` (RF-99). The historical per-language tool names (`pyrepl`, `luarepl`, `jsrepl`, `shellrepl`, `juliaRepl`, `sbclRepl`) still exist as internal backend modules and are NOT registered with pi — the backend is selected ONLY by the persisted language hint set with `/polyrepl <lang> on` (RF-184: there is no per-call `language` argument).
 
 ### `polyrepl` — the single registered tool
 
 ```
-pyrepl({
+polyrepl({
   code: "AGENT_STATE['counter'] = AGENT_STATE.get('counter', 0) + 1\nprint(AGENT_STATE['counter'])",
   timeout_ms: 15_000,
 })
 ```
 
-- `AGENT_STATE` is a dict that persists across turns inside the kernel process.
-- Only `print()` / `sys.stdout.write()` enter the context window (print-gating).
+- `AGENT_STATE` persists across turns (dict / table / object / hash-table, per backend).
+- Only printed output enters the context window (print-gating).
 - Output truncated at 50KB / 2000 lines; full output lands at `.agent/last-full-output.log`.
 - Per-turn journal at `.agent/events.log`; auditable envelope.
+
+### Turn timeout
+
+All six backends share one contract (PRE-3, RF-NARR-TOLERANCE-01): `timeout_ms` defaults to 120 000 ms and is clamped to [100, 1 800 000]. An unlabelled turn is bounded by the 60 s turn ceiling (the script gets at most 59.5 s); a `timeout_ms` above 60 000 is the explicit grant and is honored verbatim. The narrative sections (`[CONTEXT]`, `[SITUATION]`, `[REFLECTION]`) share a budget capped at 60 s (`POLYREPL_NARRATIVE_TOTAL_MS` may only lower it); the post-script part is re-anchored at script end, so a long labelled turn still gets its scored `[reinforcement]`.
+
+## Native MCP surface
+
+MCP servers configured in `.pi/mcp.json` are callable from every backend. Exactly ONE `tools/call` is allowed per `polyrepl` execution (RF-NMCP-020); discovery is free. A dispatch that failed before `tools/call` was sent (spawn, connect, `tools/list`) refunds the slot (RF-NMCP-028).
+
+| Backend | Call | Discovery |
+|---|---|---|
+| Lua / Python | `mcp.call(server, tool, args)` | `mcp.servers()`, `mcp.tools(server)` |
+| JavaScript | `await mcp.call(server, tool, args)` | `await mcp.servers()`, `await mcp.tools(server)` |
+| Julia | `mcp.call(server, tool, args)` — `args` a JSON string, `Dict` or `NamedTuple` (legacy `mcp_call`) | `mcp.servers()`, `mcp.tools(server)` |
+| Common Lisp | `(mcp:call server tool args)` — `args` a JSON string or hash-table, default `{}` (legacy `mcp-call`) | `(mcp:servers)`, `(mcp:tools server)` |
+| Shell | `mcp_call server tool '<json>'` | `mcp_servers`, `mcp_tools server` |
+
+Julia, Lisp and shell reach a per-project broker over a unix socket (token-authenticated), with a CLI fallback. Kill switches: `POLYREPL_MCP=0` disables native MCP; `POLYREPL_MCP_SOCKET=0` forces the CLI path.
 
 ### `luarepl` — Lua REPL (alternate)
 
@@ -116,21 +133,25 @@ Every backend also exposes runtime discovery: `helpers.catalog` / `helpers.list 
 
 | Subcommand | Effect |
 |---|---|
-| `/polyrepl` (no args) | Help + deactivate built-ins and extensions (legacy default). |
-| `/polyrepl lua on` / `lua activate` | Switch to the Lua REPL (deactivates `pyrepl`). |
-| `/polyrepl lua off` / `lua deactivate` | Switch off the Lua REPL. |
-| `/polyrepl python on` / `python activate` | Switch to the Python REPL (deactivates `luarepl`). |
-| `/polyrepl python off` / `python deactivate` | Switch off the Python REPL. |
-| `/polyrepl shell on` / `shell activate` | Switch to the POSIX shell REPL (aliases `bash`, `sh`). |
-| `/polyrepl shell off` / `shell deactivate` | Switch the shell REPL off (falls back to Lua). |
-| `/polyrepl builtin on` / `builtin activate` | Restore pi built-in tools. |
-| `/polyrepl builtin off` / `builtin deactivate` | Remove built-in tools. |
-| `/polyrepl extension on` / `extension activate` | Restore tools from other extensions/MCP. |
-| `/polyrepl extension off` / `extension deactivate` | Remove other-extension tools. |
+| `/polyrepl` (no args) | Localized menu: version, live status, subdomain list. |
+| `/polyrepl <lang> on\|off` | Switch the active backend: `lua`, `python`, `js` (`javascript`), `julia`, `lisp`, `shell` (`bash`, `sh`). Auto-exclusive. |
+| `/polyrepl on\|off` | Add / remove the `polyrepl` tool itself (RF-189; lockout guard keeps a usable tool set). |
+| `/polyrepl builtin on\|off` | Restore / remove pi built-in tools. |
+| `/polyrepl extension on\|off` | Restore / remove tools from other extensions/MCP. |
+| `/polyrepl locale [<id>]` | List or switch the UI locale (`en-us`, `pt-br`). |
+| `/polyrepl learning on\|off` \| `top-k <N>` \| `min-samples <N>` \| `mode <knn\|xmeans>` | Unsupervised learner (ON by default) and its knobs. |
+| `/polyrepl reflection on\|off` | The `[REFLECTION]` section. |
+| `/polyrepl strict-follow [reflection\|recommended_actions] on\|off` | Make the closing notice mandatory instead of advisory. |
+| `/polyrepl libraries install\|status` | Synchronous library provisioning. |
+| `/polyrepl binaries install\|status` | Synchronous Julia/SBCL toolchain provisioning. |
+| `/polyrepl caps [learn\|json]` | Capability index. |
+| `/polyrepl clm on\|off` | CLM learner flag. |
+| `/polyrepl unsafe` | Arm ONE destructive turn (shell gate, `destructiveHint` MCP tools). |
+| `/polyrepl probe narrative` | Run the narrative provider matrix and write `.agent/probe/<ts>.json`. |
 
-Aliases: `on` ⇄ `activate`, `off` ⇄ `deactivate`. REPL switching is **auto-exclusive**: activating one REPL removes the other from the active tool set. The `luarepl` and `pyrepl` tools are NEVER affected by the `builtin`/`extension` toggles.
+Aliases: `on` ⇄ `activate`, `off` ⇄ `deactivate`. Authoritative inventory: `src/tools/builtin-toggle.ts`.
 
-## Envelope (identical for both REPLs)
+## Envelope (identical for all six backends)
 
 ```
 [ENV]       lang=python py=<v> ipykernel=<v> jc=<v> zmq=<v> rep=<bridge>
@@ -196,7 +217,7 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 | RLM (sub-LLM, chunking, JIT, memory) | `src/rlm/*.ts` |
 | WASM core (pure domain, Rust) | `crates/polyrepl-core/` -> `assets/polyrepl_core.wasm`, bridged by `src/wasm/*.ts` |
 | Output truncation (50KB/2000-line cap) | `src/repl/truncate.ts` |
-| Entry point | `src/index.ts` (registers both tools + the `/polyrepl` command) |
+| Entry point | `src/index.ts` (registers the `polyrepl` tool + the `/polyrepl` command) |
 
 ### WASM core (ADR-0025)
 
@@ -241,10 +262,11 @@ All authored content (code, comments, docs, commit messages, envelopes) MUST be 
 
 ## REPL Backends
 
-`polyrepl` ships adapters for five REPL languages:
+`polyrepl` ships adapters for six REPL languages:
 
 | Backend | Binary | Sentinel | State format |
 |---|---|---|---|
+| Shell | `bash` | `MARK_<turn>_<pid>` | `declare -p` snapshot → JSON |
 | Lua | `lua` (any 5.x) | `<<LUAREPL:n:KIND:payload>>` | `AGENT_STATE={k=v,...}` |
 | Python | `python3` (3.11+) | `<<PYREPL:n:KIND:payload>>` via ZMQ | JSON via `_pyrepl_state` |
 | JavaScript | `node` (18+) | `<<JSREPL:n:KIND:payload>>` | JSON via `globalThis.AGENT_STATE` |
@@ -259,5 +281,6 @@ Switch backends at runtime with:
 - `/polyrepl js on` / `off`
 - `/polyrepl julia on` / `off`
 - `/polyrepl lisp on` / `off`
+- `/polyrepl shell on` / `off`
 
-Note: Julia and SBCL require the respective binaries to be on `PATH` at runtime.
+Note: Julia and SBCL are provisioned automatically (see Installation) or taken from `POLYREPL_JULIA` / `POLYREPL_SBCL` / `PATH`.
