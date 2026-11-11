@@ -246,7 +246,13 @@ const t0 = Date.now();
               // neither another call nor a retry resets it, and it is ENFORCED
               // whatever the provider does with its timeout. Exhaustion is a
               // call error, never a fabricated result.
-              return runHostLlmCall(rlm, req.prompt, { turnEntryMs, ...(signal !== undefined ? { signal } : {}) });
+              // RF-NMCP-008: the host handler owns the TOOL-ENABLED call shape;
+              // runHostLlmCall only enforces the aggregate budget around it.
+              return runHostLlmCall(
+                { llmQuery: (_prompt, callOpts) => rlm.llmQuery(req.prompt, callOpts) },
+                req.prompt,
+                { turnEntryMs, ...(signal !== undefined ? { signal } : {}) },
+              );
             },
             { timeoutMs, signal },
           )

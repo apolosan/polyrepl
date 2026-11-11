@@ -3,6 +3,14 @@
 // Types-only import (disappears into the build); the project's single pi-ai touch point (plan §4).
 import type { AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { redact } from "./redact.js";
+import { reasoningControlFor, type ReasoningControlKind } from "./reasoning-control.js";
+import {
+  hasReasoningReserve,
+  REASONING_RESERVE_SEED_TOKENS,
+  reasoningReserveFor,
+  recordReasoningObservation,
+} from "./reasoning-reserve.js";
+export { modelSupportsThinkingBudget } from "./reasoning-control.js";
 
 /** Structural subset of the ModelRegistry used by the backend (eases test fakes). */
 export interface HostRegistryLike {
@@ -38,6 +46,13 @@ export interface ProviderRequestSummary {
   reasoningEffort?: string;
   /** pi-ai's per-level thinking budget object (RF-NARR-PROVIDER-03). */
   thinkingBudgets?: Record<string, number>;
+  /** RF-NARR-AGNOSTIC-01: anthropic adaptive effort / simple-vocabulary level actually sent. */
+  effort?: string;
+  reasoning?: string;
+  /** RF-NARR-AGNOSTIC-01: what the reasoning control could do (bounded|floor|off|none). */
+  reasoningControl?: ReasoningControlKind;
+  /** RF-NARR-AGNOSTIC-05: the learned reasoning reserve added to the ceiling. */
+  reservedTokens?: number;
 }
 
 /** RF-NARR-ACCT-01: what the provider said about one call. */
@@ -63,6 +78,8 @@ export function summarizeProviderOptions(
   if (typeof sent.maxTokens === "number") summary.maxTokens = sent.maxTokens;
   if (typeof sent.timeoutMs === "number") summary.timeoutMs = sent.timeoutMs;
   if (typeof sent.reasoningEffort === "string") summary.reasoningEffort = sent.reasoningEffort;
+  if (typeof sent.effort === "string") summary.effort = sent.effort;
+  if (typeof sent.reasoning === "string") summary.reasoning = sent.reasoning;
   // RF-NARR-PROVIDER-03: the journal records the keys pi-ai actually reads, so
   // the recorded options ARE the options the provider received. The legacy
   // `thinkingEnabled` / `thinkingBudgetTokens` keys are gone (no provider reads
@@ -85,6 +102,7 @@ export function summarizeProviderOptions(
 export function providerCallMeta(
   message: unknown,
   sent: Record<string, unknown> | undefined,
+  narrative?: { control: ReasoningControlKind; reservedTokens: number },
 ): ProviderCallMeta {
   const m = (message ?? {}) as Record<string, unknown>;
   const meta: ProviderCallMeta = {};
@@ -104,6 +122,13 @@ export function providerCallMeta(
   if (typeof m.model === "string") meta.model = m.model;
   const options = summarizeProviderOptions(sent);
   if (options) meta.options = options;
+  if (narrative !== undefined) {
+    meta.options = {
+      ...(meta.options ?? {}),
+      reasoningControl: narrative.control,
+      ...(narrative.reservedTokens > 0 ? { reservedTokens: narrative.reservedTokens } : {}),
+    };
+  }
   return meta;
 }
 
@@ -778,20 +803,44 @@ export function createHostRegistryBackend(
   sessionId?: string,
   toolLoop?: ToolLoopHooks,
 ): LLMBackend {
+  const modelKey = reasoningModelKey(model);
   return {
     async complete(prompt: string, opts?: CompleteOptions): Promise<string> {
       // RF-NMCP-024: the narrative opt-out is decided per CALL, not per backend,
       // so one RLM instance serves both surfaces without doubling its budget.
       const allowTools = opts?.useTools !== false;
+      // RF-NARR-AGNOSTIC-05: a capped call gets the reasoning room this model
+      // showed it needs (maxTokens is the one control every provider obeys).
+      const capped =
+        typeof opts?.maxTokens === "number" && Number.isFinite(opts.maxTokens) && opts.maxTokens > 0;
+      const narrative = opts?.thinkingBudgetTokens !== undefined || opts?.noThinking === true;
+      const control = narrative
+        ? reasoningControlFor(model, {
+            noThinking: opts?.noThinking === true,
+            ...(opts?.thinkingBudgetTokens !== undefined ? { budgetTokens: opts.thinkingBudgetTokens } : {}),
+          }).kind
+        : "none";
+      // RF-NARR-AGNOSTIC-08: a reasoning model whose control cannot bound the
+      // reasoning starts with the seed — one lease cannot pay a failed rung
+      // plus its escalation.
+      const seeded =
+        capped &&
+        !hasReasoningReserve(modelKey) &&
+        (control === "floor" || control === "none") &&
+        (model as { reasoning?: unknown }).reasoning === true;
+      const reserved = capped
+        ? seeded
+          ? REASONING_RESERVE_SEED_TOKENS
+          : reasoningReserveFor(modelKey)
+        : 0;
       const options = buildProviderOptions(
         joinSignals(opts?.signal, opts?.rungSignal),
         sessionId,
         resolveProviderSessionHeaders(model, sessionId),
         opts?.timeoutMs,
-        opts?.maxTokens,
-        // D3: forward the budget ONLY when this model's compat can enforce it —
-        // an unboundable model silently dropped it anyway and unbounded
-        // reasoning ate the whole ceiling.
+        capped ? (opts!.maxTokens as number) + reserved : opts?.maxTokens,
+        // RF-NARR-AGNOSTIC-01: the budget is translated into the model's own API
+        // vocabulary (reasoning-control.ts).
         opts?.thinkingBudgetTokens,
         opts?.noThinking,
         // RF-NARR-REASON-01: the model gates its OWN reasoning options — an
@@ -820,11 +869,28 @@ export function createHostRegistryBackend(
       for (let round = 0; ; round += 1) {
         // Registry errors are NOT swallowed: they propagate to caller/budget/journal.
         last = await registry.complete(model, context, options);
+        const roundMeta = providerCallMeta(
+          last,
+          options,
+          capped ? { control, reservedTokens: reserved } : undefined,
+        );
+        // RF-NARR-AGNOSTIC-03/05: learn from every capped round whose reasoning
+        // the control could not shrink further (a `bounded` cut is the off
+        // rung's job, RF-NARR-POOL-02).
+        if (capped && control !== "bounded" && typeof options?.maxTokens === "number") {
+          recordReasoningObservation(modelKey, {
+            sentMaxTokens: options.maxTokens,
+            ...(roundMeta.stopReason !== undefined ? { stopReason: roundMeta.stopReason } : {}),
+            ...(roundMeta.usage?.reasoningTokens !== undefined
+              ? { reasoningTokens: roundMeta.usage.reasoningTokens }
+              : {}),
+          }, reserved);
+        }
         // RF-NARR-ACCT-01: report the provider's own accounting of this round.
         // The observer must never break the call, so a throwing observer is
         // swallowed here (the journal is observability, not the contract).
         try {
-          opts?.onResponse?.(providerCallMeta(last, options));
+          opts?.onResponse?.(roundMeta);
         } catch {
           /* an observer never breaks the call */
         }
@@ -884,27 +950,20 @@ export function buildProviderOptions(
   if (signal) options.signal = signal;
   if (headers) options.headers = headers;
   if (typeof sessionId === "string" && sessionId.length > 0) options.sessionId = sessionId;
-  // RF-NARR-PROVIDER-01: bound the reasoning so it cannot eat the answer room.
-  // The keys are pi-ai's OWN vocabulary (dist/api/openai-completions.d.ts:
-  // `reasoningEffort` is a ThinkingLevel, `thinkingBudgets` is the per-level
-  // budget object). The legacy `thinkingEnabled` / `thinkingBudgetTokens` keys
-  // were removed: no provider reads them (0 hits across the installed
-  // @earendil-works/pi-ai), so they only ever produced a false sense of control.
+  // RF-NARR-AGNOSTIC-01: the reasoning control in the model's OWN API
+  // vocabulary (reasoning-control.ts). Sent only on a narrative call (a budget
+  // or the off rung) so the legacy no-options shape is preserved.
   if (
-    typeof thinkingBudgetTokens === "number" &&
-    Number.isFinite(thinkingBudgetTokens) &&
-    thinkingBudgetTokens > 0 &&
-    modelSupportsThinkingBudget(model)
+    (typeof thinkingBudgetTokens === "number" && Number.isFinite(thinkingBudgetTokens) && thinkingBudgetTokens > 0) ||
+    noThinking === true
   ) {
-    options.reasoningEffort = "minimal";
-    options.thinkingBudgets = { minimal: thinkingBudgetTokens };
-  }
-  // RF-NARR-BUDGET-05 / RF-NARR-PROVIDER-02: the escalation asks for no
-  // reasoning at all — expressed the way pi-ai does it, by OMITTING the level,
-  // so the provider applies the model's own off level. No flag of our own.
-  if (noThinking === true) {
-    delete options.reasoningEffort;
-    delete options.thinkingBudgets;
+    Object.assign(
+      options,
+      reasoningControlFor(model, {
+        noThinking: noThinking === true,
+        ...(typeof thinkingBudgetTokens === "number" ? { budgetTokens: thinkingBudgetTokens } : {}),
+      }).options,
+    );
   }
   // RF-NMCP-025: only a finite, positive deadline is sent — 0/NaN keep the
   // legacy no-timeout call shape verbatim.
@@ -913,26 +972,21 @@ export function buildProviderOptions(
   }
   // RF-NARR-LAT: same rule — only a finite, positive budget is sent.
   if (typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0) {
-    options.maxTokens = maxTokens;
+    // RF-NARR-AGNOSTIC-02: never above the model's own output cap.
+    const cap = (model as { maxTokens?: unknown } | undefined)?.maxTokens;
+    options.maxTokens =
+      typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? Math.min(maxTokens, cap) : maxTokens;
   }
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
-/**
- * D3: a model can enforce a thinking-token budget only when pi-ai's compat
- * carries one of the two signals — a non-empty `thinkingTokenBudgetField` or
- * `supportsThinkingTokenBudget: true`. Everything else (opencode-go family)
- * silently DROPPED the budget and unbounded reasoning ate the whole ceiling.
- */
-export function modelSupportsThinkingBudget(model: unknown): boolean {
-  if (!model || typeof model !== "object") return false;
-  const compat = (model as { compat?: unknown }).compat;
-  if (!compat || typeof compat !== "object") return false;
-  const c = compat as { thinkingTokenBudgetField?: unknown; supportsThinkingTokenBudget?: unknown };
-  return (
-    (typeof c.thinkingTokenBudgetField === "string" && c.thinkingTokenBudgetField.length > 0) ||
-    c.supportsThinkingTokenBudget === true
-  );
+/** RF-NARR-AGNOSTIC-05: the per-model key of the learned reasoning reserve. */
+export function reasoningModelKey(model: unknown): string | undefined {
+  if (!model || typeof model !== "object") return undefined;
+  const m = model as { provider?: unknown; id?: unknown };
+  return typeof m.id === "string" && m.id.length > 0
+    ? `${typeof m.provider === "string" ? m.provider : "?"}/${m.id}`
+    : undefined;
 }
 
 /**

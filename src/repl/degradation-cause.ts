@@ -40,15 +40,21 @@ export type NarrativeDegradationCause =
 /** Where a narrative section's body came from. */
 export type NarrativeQuality = "model" | "stale-model" | "deterministic" | "omitted";
 
-/** Every cause the product can name. */
+/** RF-NARR-CAUSE-01: the closed BASE taxonomy of a degraded section. */
 export const NARRATIVE_DEGRADATION_CAUSES: readonly NarrativeDegradationCause[] = [
   "budget",
   "reasoning-only",
-  "truncated",
   "provider",
   "no-model",
   "cache-miss",
 ];
+
+/**
+ * RF-NARR-CAUSE-02 / RF-NARR-PROFILE-01: the refinements the ladder carries on
+ * its refusal (`firstCause`). `truncated` is a provider failure the base
+ * taxonomy files under `provider`; it is named only when the ladder proved it.
+ */
+export const NARRATIVE_CARRIED_CAUSES: readonly NarrativeDegradationCause[] = ["truncated"];
 
 /** Every rung of the quality ladder. */
 export const NARRATIVE_QUALITY_LADDER: readonly NarrativeQuality[] = [
@@ -61,7 +67,9 @@ export const NARRATIVE_QUALITY_LADDER: readonly NarrativeQuality[] = [
 /** True when the value is one of the named causes. */
 export function isNarrativeDegradationCause(value: unknown): value is NarrativeDegradationCause {
   return (
-    typeof value === "string" && (NARRATIVE_DEGRADATION_CAUSES as readonly string[]).includes(value)
+    typeof value === "string" &&
+    ((NARRATIVE_DEGRADATION_CAUSES as readonly string[]).includes(value) ||
+      (NARRATIVE_CARRIED_CAUSES as readonly string[]).includes(value))
   );
 }
 

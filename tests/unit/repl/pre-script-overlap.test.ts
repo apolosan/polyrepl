@@ -321,10 +321,10 @@ describe("RF-NARR-OVERLAP-03: a cancelled turn stops paying", () => {
 });
 
 describe("RF-NARR-LADDER-04: the split-phase leases and the post-script chain budget", () => {
-  it("the leases are stageA 26 s, stageB 8 s, situation 10 s", () => {
+  it("the leases are stageA 26 s, stageB 8 s, situation 25 s", () => {
     expect(STAGE_A_LEASE_MS).toBe(26_000);
     expect(STAGE_B_LEASE_MS).toBe(8_000);
-    expect(SITUATION_LADDER_LEASE_MS).toBe(10_000);
+    expect(SITUATION_LADDER_LEASE_MS).toBe(25_000); // RF-NARR-SIT-01: pays the measured answer window
   });
 
   it("postChainBudgetMs reserves the stage B slice and floors at zero", () => {

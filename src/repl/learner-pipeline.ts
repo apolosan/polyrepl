@@ -434,10 +434,18 @@ export function contextChainBudgetMs(windowMs: number): number {
  * pre-script stage A and the situation overlap the script (their lease is
  * script time); the post-script stage B keeps a reserved slice so the context
  * chain can never starve the verdict that feeds the learning tuples.
+ *
+ * RF-NARR-SIT-01 (amended 2026-11-11 pass 3, owner instruction): the situation
+ * lease must pay the MEASURED situation answer window. The production
+ * composition passes no providerKey, so the narrative gate is inert and the
+ * situation call is on the wire from turn entry; a 10 s lease fired while the
+ * ~10.5-14.5 s answer was still generating and refused the section on nearly
+ * every real turn — the same lease-vs-latency defect the reflection already
+ * had (RF-NARR-PROSE-01). 25 s is the pre-regression value that paid it.
  */
 export const STAGE_A_LEASE_MS = 26_000;
 export const STAGE_B_LEASE_MS = 8_000;
-export const SITUATION_LADDER_LEASE_MS = 10_000;
+export const SITUATION_LADDER_LEASE_MS = 25_000;
 /**
  * D8/M-fix: the [CONTEXT] chain phase cap — the chain is the only sequential
  * part of the narrative and can never take more than this slice of the pool.

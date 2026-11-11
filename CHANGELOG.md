@@ -1,6 +1,24 @@
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-11
+
 ### Fixed
+- **The [SITUATION] prose is published again on real turns** (2026-11-11 pass 3, owner instruction) — the
+  situation lease was cut to 10 s in pass 2 while the measured situation answer lands ~10.5-14.5 s, so the
+  phase cap fired while the answer was still generating and every real turn published the degraded notice
+  (`situation unavailable - NARRATIVE_DEADLINE_EXCEEDED: situation.query`). The lease is restored to the
+  pre-regression 25 s (`SITUATION_LADDER_LEASE_MS`), which pays the measured window; the nominal rung stays
+  the only provider hint and the lease stays a real boundary beyond it. The narrative gate is inert in
+  production (no caller supplies `providerKey`), so the situation call runs in parallel with the reflection.
+  Traceability: RF-NARR-SIT-01..02, RF-NARR-LADDER-04/08 (pass 3).
+- **The [REFLECTION] 5W2H prose works on ANY model** (2026-11-11 pass 3) — the reasoning control is now sent
+  in each pi-ai API's OWN vocabulary at the lowest level the model's `thinkingLevelMap` admits
+  (`src/rlm/reasoning-control.ts`; anthropic-messages models such as MiniMax-M3.1-Flash previously got NO
+  control and reasoned through the whole 1536-token ceiling), and a cut the control cannot prevent grows a
+  per-model reasoning reserve on the ceiling (`src/rlm/reasoning-reserve.ts`), so the escalation rung never
+  re-sends the identical request and the next turn starts with the learned room; an unboundable reasoning
+  model starts with a 1024-token seed so its first call fits. The ceiling is clamped to the model's
+  `maxTokens`. Traceability: RF-NARR-AGNOSTIC-01..08.
 - **The [REFLECTION] 5W2H prose survives the provider ladder** (2026-11-11 pass 2) — the provider ignores
   the per-rung `timeoutMs`, so the per-rung host ladder was removed: the rungs (10/15/25 s) are now
   `timeoutMs` HINTS, the phase cap (the lease) is the only enforcement boundary, and the leases were
