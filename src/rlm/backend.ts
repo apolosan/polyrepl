@@ -34,9 +34,10 @@ export interface ProviderCallUsage {
 export interface ProviderRequestSummary {
   maxTokens?: number;
   timeoutMs?: number;
-  thinkingEnabled?: boolean;
-  thinkingBudgetTokens?: number;
+  /** pi-ai's ThinkingLevel (RF-NARR-PROVIDER-03). */
   reasoningEffort?: string;
+  /** pi-ai's per-level thinking budget object (RF-NARR-PROVIDER-03). */
+  thinkingBudgets?: Record<string, number>;
 }
 
 /** RF-NARR-ACCT-01: what the provider said about one call. */
@@ -61,11 +62,18 @@ export function summarizeProviderOptions(
   const summary: ProviderRequestSummary = {};
   if (typeof sent.maxTokens === "number") summary.maxTokens = sent.maxTokens;
   if (typeof sent.timeoutMs === "number") summary.timeoutMs = sent.timeoutMs;
-  if (typeof sent.thinkingEnabled === "boolean") summary.thinkingEnabled = sent.thinkingEnabled;
-  if (typeof sent.thinkingBudgetTokens === "number") {
-    summary.thinkingBudgetTokens = sent.thinkingBudgetTokens;
-  }
   if (typeof sent.reasoningEffort === "string") summary.reasoningEffort = sent.reasoningEffort;
+  // RF-NARR-PROVIDER-03: the journal records the keys pi-ai actually reads, so
+  // the recorded options ARE the options the provider received. The legacy
+  // `thinkingEnabled` / `thinkingBudgetTokens` keys are gone (no provider reads
+  // them) and must never reach the journal.
+  if (typeof sent.thinkingBudgets === "object" && sent.thinkingBudgets !== null) {
+    const projected: Record<string, number> = {};
+    for (const [level, value] of Object.entries(sent.thinkingBudgets as Record<string, unknown>)) {
+      if (typeof value === "number") projected[level] = value;
+    }
+    if (Object.keys(projected).length > 0) summary.thinkingBudgets = projected;
+  }
   return Object.keys(summary).length > 0 ? summary : undefined;
 }
 
@@ -843,19 +851,20 @@ export function buildProviderOptions(
   if (signal) options.signal = signal;
   if (headers) options.headers = headers;
   if (typeof sessionId === "string" && sessionId.length > 0) options.sessionId = sessionId;
-  // RF-NARR-BUDGET-02: bound the reasoning so it cannot eat the answer room.
-  // The keys are provider vocabularies; a provider that does not know one
-  // ignores it, so both are sent (Anthropic + OpenAI-shaped).
+  // RF-NARR-PROVIDER-01: bound the reasoning so it cannot eat the answer room.
+  // The keys are pi-ai's OWN vocabulary (dist/api/openai-completions.d.ts:
+  // `reasoningEffort` is a ThinkingLevel, `thinkingBudgets` is the per-level
+  // budget object). The legacy `thinkingEnabled` / `thinkingBudgetTokens` keys
+  // were removed: no provider reads them (0 hits across the installed
+  // @earendil-works/pi-ai), so they only ever produced a false sense of control.
   if (typeof thinkingBudgetTokens === "number" && Number.isFinite(thinkingBudgetTokens) && thinkingBudgetTokens > 0) {
-    options.thinkingEnabled = true;
-    options.thinkingBudgetTokens = thinkingBudgetTokens;
     options.reasoningEffort = "minimal";
     options.thinkingBudgets = { minimal: thinkingBudgetTokens };
   }
-  // RF-NARR-BUDGET-05: the escalation asks for no reasoning at all.
+  // RF-NARR-BUDGET-05 / RF-NARR-PROVIDER-02: the escalation asks for no
+  // reasoning at all — expressed the way pi-ai does it, by OMITTING the level,
+  // so the provider applies the model's own off level. No flag of our own.
   if (noThinking === true) {
-    options.thinkingEnabled = false;
-    delete options.thinkingBudgetTokens;
     delete options.reasoningEffort;
     delete options.thinkingBudgets;
   }

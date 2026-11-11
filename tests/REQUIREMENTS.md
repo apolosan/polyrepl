@@ -1817,3 +1817,23 @@ current owner instruction (10 s) wins; `NARRATIVE_RUNG_MS` is a one-line constan
 | **RF-NARR-PAIR-01** | The merged reflection's model score reaches the unsupervised-learning pair lane: `parseReinforcementScore` parses it and `recordLearnerTurn` records the (environment, action, score) tuple (never `pair_skipped`); without a stage B score the pair is skipped with its documented reason. | `tests/unit/repl/reflection-stages.test.ts` |
 | **RF-NARR-TOLERANCE-01** | PRE-1: an UNLABELLED turn passes `min(timeout_ms, 60 000 − 500)` into the script; an explicit `timeout_ms` above 60 000 counts as the label and passes the grant verbatim (clamped to [100, 1 800 000]); a smaller explicit `timeout_ms` is honoured. | `tests/unit/repl/turn-ceiling-enforcement.test.ts` |
 | **RF-NARR-TOLERANCE-02** | The narrative effective budget is `min(configured, ceiling − elapsed − reserve)` under the turn ceiling (60 000 unlabelled, the grant labelled) with the PRE-2 reserve `500 + min(5 000, remaining)`; the token-capacity proxy of the pool scales with the ceiling (10 800 tokens at ~180 tok/s). | `tests/unit/repl/turn-ceiling-enforcement.test.ts`, `tests/unit/narrative-latency-budget.test.ts` |
+
+## 2026-11-11 — the provider request contract (RF-NARR-PROVIDER-01..03)
+
+Owner instruction (2026-11-11): the narrative request must speak the HOST SDK's
+vocabulary. The 2026-11-11 incident (`docs/DEBUG_REPORT_2026-11-11.md`, measured on
+`.agent/events.log`) showed the request carrying `thinkingEnabled` and
+`thinkingBudgetTokens` — key names NO provider reads (`grep` over the installed
+`@earendil-works/pi-ai`: 0 hits) — so the reasoning control was a no-op, the model's
+reasoning consumed the whole token ceiling (measured: `reasoningTokens` 1535 of
+`maxTokens` 1536), the ladder escalated through every rung, the phase lease expired
+and the `[REFLECTION]` degraded with cause `budget`. pi-ai's contract is
+`reasoningEffort` (a ThinkingLevel) plus `thinkingBudgets` (the per-level budget
+object), resolved by `thinkingBudgetForLevel` and clamped by
+`clampThinkingBudgetToAnswerRoom`.
+
+| ID | Requirement | Tests |
+|----|-------------|-------|
+| **RF-NARR-PROVIDER-01** | The provider request speaks pi-ai's vocabulary and nothing else: a bounded reasoning call carries `reasoningEffort` (a ThinkingLevel) and `thinkingBudgets` (the per-level budget object), and carries NO key outside pi-ai's `ModelsApiStreamOptions` vocabulary (the legacy `thinkingEnabled` / `thinkingBudgetTokens` keys are removed — no provider reads them); the answer room reserved by the phase ceiling (`ceiling - effective thinking budget`) holds at least the 1024-token floor under pi-ai's own resolution. | `tests/unit/repl/narrative-provider-contract.test.ts` |
+| **RF-NARR-PROVIDER-02** | The reasoning-off escalation expresses "no reasoning" the way pi-ai does — by OMITTING `reasoningEffort` (the provider then applies the model's own off level) — and fabricates no flag of its own; a request that carries no reasoning vocabulary at all keeps the legacy shape. | `tests/unit/repl/narrative-provider-contract.test.ts` |
+| **RF-NARR-PROVIDER-03** | The journal projection of the provider request records the keys pi-ai actually reads (`maxTokens`, `timeoutMs`, `reasoningEffort`, `thinkingBudgets`), so the recorded options ARE the options the provider received (extends RF-NARR-ACCT-01); the legacy keys never reach the journal. | `tests/unit/repl/narrative-provider-contract.test.ts`, `tests/unit/narrative-journal-accounting.test.ts` |

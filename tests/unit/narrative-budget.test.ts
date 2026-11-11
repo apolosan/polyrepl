@@ -54,8 +54,16 @@ describe("RF-NARR-BUDGET-02/03: the request bounds the reasoning", () => {
     const backend = createHostRegistryBackend(registry as never, fakeModel());
     await backend.complete("prompt", { maxTokens: 2560, thinkingBudgetTokens: 512 });
     const opts = registry.calls[0]?.options;
-    expect(opts?.thinkingEnabled).toBe(true);
-    expect(opts?.thinkingBudgetTokens).toBe(512);
+    // RF-NARR-PROVIDER-01 (2026-11-11, exception b): the request speaks
+    // pi-ai's vocabulary — `reasoningEffort` (a ThinkingLevel) plus the
+    // per-level `thinkingBudgets` object. The legacy `thinkingEnabled` /
+    // `thinkingBudgetTokens` keys were asserted here; no provider reads them
+    // (0 hits across the installed @earendil-works/pi-ai), so the assertion
+    // described a control the provider never received.
+    expect(opts?.reasoningEffort).toBe("minimal");
+    expect(opts?.thinkingBudgets).toMatchObject({ minimal: 512 });
+    expect(Object.keys(opts ?? {})).not.toContain("thinkingEnabled");
+    expect(Object.keys(opts ?? {})).not.toContain("thinkingBudgetTokens");
   });
 
   it("RF-NARR-BUDGET-03: the implied answer room holds at least the floor", async () => {
@@ -101,8 +109,13 @@ describe("RF-NARR-BUDGET-05: the escalation asks for no reasoning", () => {
     const out = await query?.("a reflection prompt");
     expect(seen.length).toBe(2);
     // The PROVIDER request is what matters: the retry disables the reasoning.
-    expect(registry.calls[1]?.options?.thinkingEnabled).toBe(false);
-    expect(registry.calls[0]?.options?.thinkingEnabled).toBe(true);
+    // RF-NARR-PROVIDER-02 (2026-11-11, exception b): "no reasoning" is
+    // expressed the way pi-ai does it — by OMITTING the level, so the provider
+    // applies the model's own off level. The legacy `thinkingEnabled: false`
+    // flag was asserted here; no provider reads it.
+    expect(registry.calls[1]?.options?.reasoningEffort).toBeUndefined();
+    expect(registry.calls[1]?.options?.thinkingBudgets).toBeUndefined();
+    expect(registry.calls[0]?.options?.reasoningEffort).toBe("minimal");
     expect(out ?? "").not.toContain("[non-text-fallback]");
   });
 });

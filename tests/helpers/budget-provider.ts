@@ -18,9 +18,12 @@ import { kindOf } from "../unit/narrative-harness.js";
 
 export interface BudgetProviderOptions {
   maxTokens?: number;
-  thinkingEnabled?: boolean;
-  thinkingBudgetTokens?: number;
+  /**
+   * pi-ai's ThinkingLevel (RF-NARR-PROVIDER-01). Absent => the provider
+   * applies the model's own off level (the reasoning-off escalation).
+   */
   reasoningEffort?: string;
+  /** pi-ai's per-level thinking budget object. */
   thinkingBudgets?: Record<string, number>;
 }
 
@@ -53,17 +56,26 @@ const DEFAULT_EFFORT_BUDGET: Record<string, number> = {
   high: 16384,
 };
 
-/** The thinking budget the request bounds the reasoning to (undefined = unbounded). */
+/**
+ * The thinking budget the request bounds the reasoning to.
+ *
+ * RF-NARR-PROVIDER-01: the bound is resolved ONLY from pi-ai's vocabulary —
+ * `reasoningEffort` plus the per-level `thinkingBudgets` object. The legacy
+ * `thinkingEnabled` / `thinkingBudgetTokens` keys are GONE: no provider reads
+ * them, so honouring them here would have modelled a provider that obeys a
+ * control the real provider never receives (the "parallel reality" that hid
+ * the 2026-11-11 incident).
+ *
+ * pi-ai: `thinkingBudgetForLevel(level, customBudgets)` = the per-level budget
+ * when present, else `DEFAULT_THINKING_BUDGETS[level]`; no level requested
+ * means the model reasons OFF.
+ */
 export function thinkingBudgetOf(options: BudgetProviderOptions | undefined): number | undefined {
   if (!options) return undefined;
-  if (options.thinkingEnabled === false) return 0;
-  if (typeof options.thinkingBudgetTokens === "number") return options.thinkingBudgetTokens;
-  if (typeof options.reasoningEffort === "string") {
-    const perLevel = options.thinkingBudgets?.[options.reasoningEffort];
-    if (typeof perLevel === "number") return perLevel;
-    return DEFAULT_EFFORT_BUDGET[options.reasoningEffort];
-  }
-  return undefined;
+  if (options.reasoningEffort === undefined) return 0;
+  const perLevel = options.thinkingBudgets?.[options.reasoningEffort];
+  if (typeof perLevel === "number") return perLevel;
+  return DEFAULT_EFFORT_BUDGET[options.reasoningEffort] ?? 0;
 }
 
 function approxTokens(text: string): number {
@@ -87,6 +99,13 @@ export interface BudgetRegistryOptions {
    * outright (thinkingEnabled === false) — the RF-NARR-BUDGET-05 escalation case.
    */
   truncateAll?: boolean;
+  /**
+   * RF-NARR-PROVIDER-01: model the MEASURED provider of the 2026-11-11
+   * incident — the reasoning consumes the whole ceiling whatever the request
+   * asks for (observed: reasoningTokens 1535 of maxTokens 1536, stopReason
+   * "length"). The request's reasoning control is IGNORED.
+   */
+  ignoresThinkingBudget?: boolean;
 }
 
 export function makeBudgetRegistry(
@@ -104,8 +123,13 @@ export function makeBudgetRegistry(
       const reply = replies[kind] ?? "acknowledged";
       const neededAnswer = approxTokens(reply);
       const bound = thinkingBudgetOf(opts);
-      const thinkingTokens = bound === undefined ? REASONING_TOKENS : Math.min(bound, REASONING_TOKENS);
       const ceiling = typeof opts?.maxTokens === "number" ? opts.maxTokens : Number.POSITIVE_INFINITY;
+      const thinkingTokens = registryOptions?.ignoresThinkingBudget
+        ? // The reasoning eats the whole ceiling (the measured behaviour).
+          Number.isFinite(ceiling) ? ceiling : REASONING_TOKENS
+        : bound === undefined
+          ? REASONING_TOKENS
+          : Math.min(bound, REASONING_TOKENS);
       const answerRoom = ceiling - thinkingTokens;
       const truncated = registryOptions?.truncateAll
         ? thinkingTokens > 0

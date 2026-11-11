@@ -200,6 +200,18 @@ export const enUs: Record<string, string> = {
 
 // Error notice inline labels (when analysis/context unavailable)
 "notice.analysis.unavailable": "(analysis unavailable",
+  // RF-IO-15: the typed degradation causes and the [REFLECTION] notices are
+  // rendered in the active UI locale (the 2026-11-11 transcript published the
+  // English sentence inside a pt-br [REFLEXÃO]).
+  "degradation.cause.budget": "narrative deadline exceeded",
+  "degradation.cause.reasoning-only": "the sub-LLM returned reasoning only",
+  "degradation.cause.provider": "the sub-LLM failed",
+  "degradation.cause.no-model": "no sub-LLM was available",
+  "degradation.cause.cache-miss": "the cached reading was absent",
+  "notice.reflection.analysis_unavailable": "(analysis unavailable — sub-LLM generation failed: {cause})",
+  "notice.reflection.verdict.reasoning_only": "reinforcement verdict unavailable — the sub-LLM returned reasoning only",
+  "notice.reflection.verdict.budget": "reinforcement verdict unavailable — narrative deadline exceeded",
+  "notice.reflection.verdict.failed": "reinforcement verdict unavailable — the sub-LLM failed",
 "notice.context.unavailable": "(context unavailable",
 
 // Sub-LLM prompt directives (RF-IO-07/08)

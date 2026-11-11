@@ -26,7 +26,7 @@ import { createHostRegistryBackend } from "../../src/rlm/backend.js";
 import { narrativeQueryFor } from "../../src/repl/rlm-wiring.js";
 import { rememberLearningActive } from "../../src/repl/learning-flag.js";
 import { runLearnerPipeline } from "../../src/repl/learner-pipeline.js";
-import { makeBudgetRegistry, fakeModel } from "../helpers/budget-provider.js";
+import { makeBudgetRegistry, fakeModel, thinkingBudgetOf } from "../helpers/budget-provider.js";
 import {
   baseInput,
   makeClock,
@@ -87,9 +87,13 @@ describe("RF-NARR-VAL-01..06: the narrative sections publish the model's synthes
       expect(result.reflection ?? "").not.toContain("[score:+0]");
 
       // RF-NARR-VAL-06: every narrative call asked for a bounded reasoning.
+      // RF-NARR-PROVIDER-01 (2026-11-11, exception b): the bound is read from
+      // pi-ai's vocabulary (`reasoningEffort` + the per-level `thinkingBudgets`
+      // object). The legacy `thinkingBudgetTokens` key was asserted here; no
+      // provider reads it.
       expect(registry.calls.length).toBeGreaterThan(0);
       for (const call of registry.calls) {
-        expect(call.options?.thinkingBudgetTokens ?? 0).toBeGreaterThan(0);
+        expect(thinkingBudgetOf(call.options) ?? 0).toBeGreaterThan(0);
         expect(call.truncated).toBe(false);
       }
     } finally {

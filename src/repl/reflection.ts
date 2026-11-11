@@ -339,12 +339,12 @@ export async function generateReflection(
  * Idempotent: safe to apply multiple times.
  */
 export function clampReinforcementScore(text: string): string {
-  return text.replace(/\[score:([+-]?\d+)\]/g, (_match, numStr: string) => {
+  return text.replace(/\[score:(\s*)([+-]?\d+)\]/g, (_match, ws: string, numStr: string) => {
     const n = parseInt(numStr, 10);
     if (Number.isNaN(n)) return _match;
     const clamped = Math.max(-10, Math.min(10, n));
     const sign = clamped >= 0 ? "+" : "";
-    return `[score:${sign}${clamped}]`;
+    return `[score:${ws}${sign}${clamped}]`;
   });
 }
 

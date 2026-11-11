@@ -15,7 +15,7 @@
 // stage A failure yields the deterministic evidence body with the stage B
 // score riding it — the verdict is never published alone.
 import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
-import { CATALOGS, type LocaleId } from "../i18n/index.js";
+import { CATALOGS, t, type LocaleId } from "../i18n/index.js";
 import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
 import {
   classifyDegradation,
@@ -61,6 +61,15 @@ function reinforcementMarkers(uiLocale?: LocaleId): string[] {
     if (typeof localized === "string" && localized.length > 0) markers.push(`[${localized}]`);
   }
   return markers;
+}
+
+/** The marker the ACTIVE locale PUBLISHES (localized when configured, else the canonical one). */
+function reinforcementMarker(uiLocale?: LocaleId): string {
+  if (uiLocale !== undefined) {
+    const localized = CATALOGS[uiLocale]?.["subsection.marker.reinforcement"];
+    if (typeof localized === "string" && localized.length > 0) return `[${localized}]`;
+  }
+  return "[reinforcement]";
 }
 
 /** Drop every line carrying the [reinforcement] axis (stage A never emits it). */
@@ -172,10 +181,10 @@ export function buildStageBPrompt(
   language: "lua" | "python" | "js" | "julia" | "lisp" | "shell" = "lua",
   uiLocale?: LocaleId,
 ): string {
-  const marker = reinforcementMarkers(uiLocale)[0]!;
+  const marker = reinforcementMarker(uiLocale);
   return [
     STAGE_B_MARKER + " — the script finished and its output is captured.",
-    "Produce ONLY the [reinforcement] verdict line for the [REFLECTION] section (RF-206).",
+    `Produce ONLY the ${marker} verdict line for the [REFLECTION] section (RF-206).`,
     "",
     "TURN EVIDENCE",
     `- status: ${inp.ok ? "ok" : "error"}`,
@@ -217,9 +226,11 @@ function extractReinforcementLine(raw: string, uiLocale?: LocaleId): string | un
     .filter((l) => l !== "");
   const marked = lines.find((l) => markers.some((m) => l.includes(m)));
   if (marked !== undefined) return marked;
-  const scored = lines.find((l) => /\[score:[+-]?\d+\]/.test(l));
+      // The prompt asks for "[score: ±N]" (with a space); the marker is accepted
+    // with or without it, or a bare verdict line is dropped (2026-11-11).
+    const scored = lines.find((l) => /\[score:\s*[+-]?\d+\]/.test(l));
   if (scored === undefined) return undefined;
-  return `1. [reinforcement] ${scored.replace(/^\d+\.\s*/, "")}`;
+  return `1. ${reinforcementMarker(uiLocale)} ${scored.replace(/^\d+\.\s*/, "")}`;
 }
 
 /** Stage B: ONLY the [reinforcement] verdict from [INPUT] + [OUTPUT] (post-script). */
@@ -257,6 +268,7 @@ export function mergeReflectionStages(
   stageA: ReflectionStageA,
   stageB: ReflectionStageB,
   inp: ReflectionInput,
+  uiLocale?: LocaleId,
 ): ReflectionResult {
   const scriptLabel = reflectionScriptLabel(languageOf(inp), inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
@@ -264,7 +276,7 @@ export function mergeReflectionStages(
     const tail =
       stageB.reinforcementLine !== undefined
         ? stageB.reinforcementLine
-        : `(${stageBNotice(stageB.cause)})`;
+        : `(${stageBNotice(stageB.cause, uiLocale)})`;
     const analysis = `${stageA.analysis}\n${tail}`;
     return {
       ok: inp.ok,
@@ -281,7 +293,11 @@ export function mergeReflectionStages(
   // Stage A degraded: the deterministic evidence body with the stage B score
   // riding it — the verdict is NEVER published alone.
   const base = buildReflectionFallback({
-    reason: `(analysis unavailable — sub-LLM generation failed: ${stageA.cause ?? "provider"})`,
+    reason: t(
+      "notice.reflection.analysis_unavailable",
+      { cause: causeLabel(stageA.cause ?? "provider", uiLocale) },
+      uiLocale,
+    ),
     status: inp.ok ? "ok" : "error",
     durationMs: inp.durationMs,
     bytes: inp.scriptBytes,
@@ -302,10 +318,17 @@ export function mergeReflectionStages(
   };
 }
 
-function stageBNotice(cause: NarrativeDegradationCause | undefined): string {
-  if (cause === "reasoning-only") return "reinforcement verdict unavailable — the sub-LLM returned reasoning only";
-  if (cause === "budget") return "reinforcement verdict unavailable — narrative budget exceeded";
-  return "reinforcement verdict unavailable — the sub-LLM failed";
+/** RF-IO-15: the localized name of one typed degradation cause. */
+function causeLabel(cause: NarrativeDegradationCause | string, uiLocale?: LocaleId): string {
+  return t(`degradation.cause.${cause}`, String(cause), uiLocale);
+}
+
+function stageBNotice(cause: NarrativeDegradationCause | undefined, uiLocale?: LocaleId): string {
+  if (cause === "reasoning-only") {
+    return t("notice.reflection.verdict.reasoning_only", undefined, uiLocale);
+  }
+  if (cause === "budget") return t("notice.reflection.verdict.budget", undefined, uiLocale);
+  return t("notice.reflection.verdict.failed", undefined, uiLocale);
 }
 
 function languageOf(inp: ReflectionInput): "lua" | "python" | "js" | "julia" | "lisp" | "shell" {

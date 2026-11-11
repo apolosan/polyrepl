@@ -813,7 +813,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       input.language,
       uiLocale,
     );
-    const merged = mergeReflectionStages(stageA, stageB, reflectionEvidence);
+    const merged = mergeReflectionStages(stageA, stageB, reflectionEvidence, uiLocale);
     reflectionCause = merged.cause;
     preReflection = formatReflection(merged);
   }

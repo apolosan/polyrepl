@@ -202,6 +202,16 @@ export const ptBr: Record<string, string> = {
 
 // Error notice inline labels
 "notice.analysis.unavailable": "(análise indisponível",
+  // RF-IO-15: causas tipadas e avisos do [REFLECTION] no idioma ativo.
+  "degradation.cause.budget": "prazo narrativo esgotado",
+  "degradation.cause.reasoning-only": "o sub-LLM retornou apenas raciocínio",
+  "degradation.cause.provider": "o sub-LLM falhou",
+  "degradation.cause.no-model": "nenhum sub-LLM estava disponível",
+  "degradation.cause.cache-miss": "a leitura em cache estava ausente",
+  "notice.reflection.analysis_unavailable": "(análise indisponível — falha na geração do sub-LLM: {cause})",
+  "notice.reflection.verdict.reasoning_only": "veredito de reforço indisponível — o sub-LLM retornou apenas raciocínio",
+  "notice.reflection.verdict.budget": "veredito de reforço indisponível — prazo narrativo esgotado",
+  "notice.reflection.verdict.failed": "veredito de reforço indisponível — o sub-LLM falhou",
 "notice.context.unavailable": "(contexto indisponível",
 
 // Sub-LLM prompt directives

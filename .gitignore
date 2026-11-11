@@ -7,6 +7,8 @@ data/
 docs/*
 !docs/CONTINUATION.md
 !docs/TIMEOUT_PLAN.md
+!docs/DEBUG_REPORT_2026-11-11.md
+!docs/FIX_PLAN_2026-11-11.md
 
 # TODOS os diretórios ocultos (.pi/, .agent/, .vector-memory/, ...)
 .*/
