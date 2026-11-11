@@ -22,8 +22,36 @@ export const CATALOGS: Record<LocaleId, Record<string, string>> = {
 /** RF-322: locale registry (Registry pattern) — id + native label. */
 export const LIST_LOCALES: ReadonlyArray<{ id: LocaleId; label: string }> = EN_LOCALES;
 
-/** Mirror rememberLanguage: per-root in-memory cache, write-through to disk. */
-const liveLocaleByRoot: Map<string, LocaleId> = new Map();
+/**
+ * Mirror rememberLanguage: per-root in-memory cache, write-through to disk.
+ * RF-IO-15.8: an entry is valid only while the state file keeps the stamp
+ * (mtime+size) seen when it was cached, so a switch written by another process
+ * or under another spelling of the same root reaches every renderer. `pinned`
+ * entries (test harness, no disk) never expire.
+ */
+interface LocaleCacheEntry {
+  locale: LocaleId;
+  stamp: string;
+  pinned: boolean;
+}
+const liveLocaleByRoot: Map<string, LocaleCacheEntry> = new Map();
+
+function rootKey(projectRoot?: string): string {
+  return path.resolve(projectRoot ?? process.cwd());
+}
+
+function stateFile(root: string): string {
+  return path.join(root, ".agent", "polyrepl-state.json");
+}
+
+function stateStamp(root: string): string {
+  try {
+    const st = fs.statSync(stateFile(root));
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "absent";
+  }
+}
 
 /** Test isolation helper — clears the entire cache. */
 export function resetLiveLocaleForTests(): void {
@@ -42,8 +70,8 @@ export function resetLiveLocaleForTests(): void {
  * in a known state at test entry.
  */
 export function setLiveLocaleForTests(locale: LocaleId, projectRoot?: string): void {
-  const root = projectRoot ?? process.cwd();
-  liveLocaleByRoot.set(root, locale);
+  const root = rootKey(projectRoot);
+  liveLocaleByRoot.set(root, { locale, stamp: stateStamp(root), pinned: true });
 }
 
 /** RF-323: case-insensitive locale id resolution; null for unknown ids. */
@@ -60,19 +88,22 @@ export function normalizeLocaleId(raw: string | undefined | null): LocaleId | nu
  * Visible warnings on corrupt JSON (RF-188 contract parity with rememberLanguage).
  */
 export function recallLocale(projectRoot?: string): LocaleId {
-  const root = projectRoot ?? process.cwd();
+  const root = rootKey(projectRoot);
   const cached = liveLocaleByRoot.get(root);
-  if (cached !== undefined) return cached;
+  if (cached?.pinned) return cached.locale;
+  const stamp = stateStamp(root);
+  if (cached !== undefined && cached.stamp === stamp) return cached.locale;
+  if (stamp === "absent") return cached?.locale ?? DEFAULT_LOCALE;
   try {
-    const p = path.join(root, ".agent", "polyrepl-state.json");
-    if (!fs.existsSync(p)) return DEFAULT_LOCALE;
-    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+    const data = JSON.parse(fs.readFileSync(stateFile(root), "utf8")) as Record<string, unknown>;
     const v = data[LOCALE_STATE_KEY];
-    if (v === "en-us" || v === "pt-br") return v;
-    return DEFAULT_LOCALE;
+    const locale: LocaleId = v === "en-us" || v === "pt-br" ? v : DEFAULT_LOCALE;
+    liveLocaleByRoot.set(root, { locale, stamp, pinned: false });
+    return locale;
   } catch (e) {
     console.warn("polyrepl: failed to read ui locale", e);
-    return DEFAULT_LOCALE;
+    // A corrupt file never silently resets a known locale to the default.
+    return cached?.locale ?? DEFAULT_LOCALE;
   }
 }
 
@@ -83,8 +114,8 @@ export function recallLocale(projectRoot?: string): LocaleId {
  * throws. Visible warnings on write failure (RF-188 parity).
  */
 export function rememberLocale(locale: LocaleId, projectRoot?: string): void {
-  const root = projectRoot ?? process.cwd();
-  liveLocaleByRoot.set(root, locale);
+  const root = rootKey(projectRoot);
+  liveLocaleByRoot.set(root, { locale, stamp: stateStamp(root), pinned: false });
   try {
     const dir = path.join(root, ".agent");
     fs.mkdirSync(dir, { recursive: true });
@@ -99,6 +130,7 @@ export function rememberLocale(locale: LocaleId, projectRoot?: string): void {
     }
     existing[LOCALE_STATE_KEY] = locale;
     fs.writeFileSync(statePath, JSON.stringify(existing));
+    liveLocaleByRoot.set(root, { locale, stamp: stateStamp(root), pinned: false });
   } catch (e) {
     console.warn(`polyrepl: failed to persist ui locale "${locale}"`, e);
   }
