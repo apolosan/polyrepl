@@ -244,6 +244,16 @@ function buildReflectionPrompt(inp: ReflectionInput, language: ReflectionLanguag
     ...buildMarkerDirective(uiLocale),
   ].join("\n");
 }
+/**
+ * RF-NARR-SYNTH-01: the [reinforcement] marker the active locale publishes — the
+ * synthesized verdict is numbered and localized like the stage B one
+ * (`1. [reforco] …`), never the legacy `- [reinforcement] …` dash line.
+ */
+function publishedReinforcementMarker(uiLocale?: LocaleId): string {
+  const localized = uiLocale !== undefined ? CATALOGS[uiLocale]?.["subsection.marker.reinforcement"] : undefined;
+  return typeof localized === "string" && localized.length > 0 ? `[${localized}]` : "[reinforcement]";
+}
+
 export async function generateReflection(
   inp: ReflectionInput,
   llmQuery?: ReflectionLlmQuery,
@@ -304,7 +314,7 @@ export async function generateReflection(
         actionSummary,
         analysis: `${fallbackBody(
           "(analysis unavailable — sub-LLM returned reasoning only, no text content)",
-        )}\n- [reinforcement] ${SYNTHESIZED_REINFORCEMENT}`,
+        )}\n1. ${publishedReinforcementMarker(uiLocale)} ${SYNTHESIZED_REINFORCEMENT}`,
         llmUsed: false,
         // RF-NARR-CAUSE-01: the deliberation is not an answer — name it.
         cause: classifyDegradation({ hasModel: true, reasoningOnly: true }),

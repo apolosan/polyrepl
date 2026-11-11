@@ -196,7 +196,7 @@ export const enUs: Record<string, string> = {
   "notice.strictFollow.onReflectionOnly": "strict-follow: reflection on — recommended_actions needs /polyrepl learning on, so the recommendation notice stays advisory",
   "notice.strictFollow.status": "strict-follow: reflection={reflection}, recommended_actions={recommended_actions}, effective recommended_actions={effective_recommended_actions}",
   "strict_follow.reflection.notice": "[notice] The analyses above are MANDATORY: before your next action, EXECUTE or MODIFY your original action or intention so that AT LEAST ONE of the findings above is satisfied. Leaving every finding unsatisfied is a violation.",
-  "strict_follow.recommended_actions.notice": "[notice] The items above are OBLIGATORY: before your next action, EXECUTE or MODIFY your original action or intention so that AT LEAST ONE of the recommended items above is performed. Treating them as optional is a violation.",
+  "strict_follow.recommended_actions.notice": "[notice] The items above present strategies executed by the agent in previous actions similar to your current action. Adopting these strategies is OBLIGATORY! Before your next action, MODIFY your original action or intention so that AT LEAST ONE of the strategies adopted in the recommended items above is executed/implemented or ASSIMILATED, in the BEST WAY, into your action. Prioritize strategies with higher similarity and higher score. Treating them as optional is a violation.",
   "learning.degraded.reflectionOff": "reflection off - the learner corpus is frozen",
   "learning.degraded.budget": "narrative budget exceeded",
   "learning.degraded.situation": "situation degraded",

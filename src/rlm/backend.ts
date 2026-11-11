@@ -111,6 +111,12 @@ export interface CompleteOptions {
   /** System prompt opcional da sub-chamada. */
   system?: string;
   /**
+   * RF-NARR-LADDER-06: the HOST-enforced rung deadline. The backend joins it to
+   * `signal` for the provider request, so a timed-out rung is cut (no ghost
+   * request) while `signal` keeps the caller's own signal by identity.
+   */
+  rungSignal?: AbortSignal;
+  /**
    * RF-NARR-ACCT-01: observes the provider's own accounting of this call.
    * The observer is called once per provider round with the stopReason, the
    * reported usage and the options actually sent.
@@ -127,6 +133,14 @@ export interface CompleteOptions {
    * metadata only — it is NEVER forwarded to the provider.
    */
   phase?: string;
+  /**
+   * M1/M3/M4: journal-only attribution of the call — never forwarded to the
+   * provider (buildProviderOptions only reads the provider keys).
+   */
+  model?: string;
+  sessionId?: string;
+  turnId?: string;
+  gateWaitMs?: number;
   /** Cancelamento cooperativo propagado ao host. */
   signal?: AbortSignal;
   /**
@@ -742,6 +756,17 @@ function extractAnyTextFromBlock(block: Record<string, unknown>): string | null 
   return null;
 }
 
+/** RF-NARR-LADDER-06: abort when either signal aborts (absent entries ignored). */
+function joinSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  const AS = AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal };
+  if (typeof AS.any === "function") return AS.any([a, b]);
+  const c = new AbortController();
+  if (a.aborted || b.aborted) c.abort();
+  else for (const s of [a, b]) s.addEventListener("abort", () => c.abort(), { once: true });
+  return c.signal;
+}
+
 /**
  * Primary backend (Route R): delegates to the host's modelRegistry, which
  * resolves credentials/OAuth/retries. Provider failures propagate as typed
@@ -759,13 +784,19 @@ export function createHostRegistryBackend(
       // so one RLM instance serves both surfaces without doubling its budget.
       const allowTools = opts?.useTools !== false;
       const options = buildProviderOptions(
-        opts?.signal,
+        joinSignals(opts?.signal, opts?.rungSignal),
         sessionId,
         resolveProviderSessionHeaders(model, sessionId),
         opts?.timeoutMs,
         opts?.maxTokens,
+        // D3: forward the budget ONLY when this model's compat can enforce it —
+        // an unboundable model silently dropped it anyway and unbounded
+        // reasoning ate the whole ceiling.
         opts?.thinkingBudgetTokens,
         opts?.noThinking,
+        // RF-NARR-REASON-01: the model gates its OWN reasoning options — an
+        // unboundable model gets nothing on the wire.
+        model,
       );
       const messages: Context["messages"] = [{ role: "user", content: prompt, timestamp: Date.now() }];
       // RF-NMCP-024: skipping specs() keeps the 25 KB tool schema AND the
@@ -846,6 +877,8 @@ export function buildProviderOptions(
   maxTokens?: number,
   thinkingBudgetTokens?: number,
   noThinking?: boolean,
+  /** RF-NARR-REASON-01: the resolved model — its compat gates the reasoning options. */
+  model?: unknown,
 ): Record<string, unknown> | undefined {
   const options: Record<string, unknown> = {};
   if (signal) options.signal = signal;
@@ -857,7 +890,12 @@ export function buildProviderOptions(
   // budget object). The legacy `thinkingEnabled` / `thinkingBudgetTokens` keys
   // were removed: no provider reads them (0 hits across the installed
   // @earendil-works/pi-ai), so they only ever produced a false sense of control.
-  if (typeof thinkingBudgetTokens === "number" && Number.isFinite(thinkingBudgetTokens) && thinkingBudgetTokens > 0) {
+  if (
+    typeof thinkingBudgetTokens === "number" &&
+    Number.isFinite(thinkingBudgetTokens) &&
+    thinkingBudgetTokens > 0 &&
+    modelSupportsThinkingBudget(model)
+  ) {
     options.reasoningEffort = "minimal";
     options.thinkingBudgets = { minimal: thinkingBudgetTokens };
   }
@@ -878,6 +916,23 @@ export function buildProviderOptions(
     options.maxTokens = maxTokens;
   }
   return Object.keys(options).length > 0 ? options : undefined;
+}
+
+/**
+ * D3: a model can enforce a thinking-token budget only when pi-ai's compat
+ * carries one of the two signals — a non-empty `thinkingTokenBudgetField` or
+ * `supportsThinkingTokenBudget: true`. Everything else (opencode-go family)
+ * silently DROPPED the budget and unbounded reasoning ate the whole ceiling.
+ */
+export function modelSupportsThinkingBudget(model: unknown): boolean {
+  if (!model || typeof model !== "object") return false;
+  const compat = (model as { compat?: unknown }).compat;
+  if (!compat || typeof compat !== "object") return false;
+  const c = compat as { thinkingTokenBudgetField?: unknown; supportsThinkingTokenBudget?: unknown };
+  return (
+    (typeof c.thinkingTokenBudgetField === "string" && c.thinkingTokenBudgetField.length > 0) ||
+    c.supportsThinkingTokenBudget === true
+  );
 }
 
 /**

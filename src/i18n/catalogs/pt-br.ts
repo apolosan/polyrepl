@@ -198,7 +198,7 @@ export const ptBr: Record<string, string> = {
   "notice.strictFollow.onReflectionOnly": "strict-follow: reflection ativada — recommended_actions exige /polyrepl learning on, o aviso de recomendações permanece orientador",
   "notice.strictFollow.status": "strict-follow: reflection={reflection}, recommended_actions={recommended_actions}, recommended_actions efetivo={effective_recommended_actions}",
   "strict_follow.reflection.notice": "[aviso] As análises acima são OBRIGATÓRIAS: antes da sua próxima ação, EXECUTE ou MODIFIQUE sua ação ou intenção original de modo que PELO MENOS uma das análises acima seja atendida. Deixar todas as análises sem atendimento é uma violação.",
-  "strict_follow.recommended_actions.notice": "[aviso] Os itens acima são OBRIGATÓRIOS: antes da sua próxima ação, EXECUTE ou MODIFIQUE sua ação ou intenção original de modo que PELO MENOS um dos itens recomendados acima seja executado. Tratá-los como opcionais é uma violação.",
+  "strict_follow.recommended_actions.notice": "[aviso] Os itens acima apresentam estratégias executadas pelo agente em ações anteriores similares à sua ação atual. A adoção destas estratégias é OBRIGATÓRIA! Antes da sua próxima ação, MODIFIQUE sua ação ou intenção original de modo que PELO MENOS uma das estratégias adotadas nos itens recomendados acima seja executada/implementada ou ASSIMILADA, da MELHOR MANEIRA, à sua ação. Priorize estratégias com maior similaridade e maior pontuação. Tratá-las como opcionais é uma violação.",
   "learning.degraded.reflectionOff": "reflection off - o corpus do aprendizado está congelado",
   "learning.degraded.budget": "orçamento narrativo excedido",
   "learning.degraded.situation": "situação degradada",

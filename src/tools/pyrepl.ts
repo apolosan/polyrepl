@@ -63,7 +63,7 @@ import {
 } from "../repl/context-store.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
-import { hostCallBudgetMs } from "../repl/narrative-deadline.js";
+import { runHostLlmCall } from "./host-llm-call.js";
 import {
   runLearnerPipeline,
   resetLearnerPipelineForTests,
@@ -242,12 +242,11 @@ const t0 = Date.now();
                 throw new Error(`Unknown HOST_CALL: ${req.kind}`);
               }
               if (!rlm) throw new Error("HOST_CALL llm_query requires the sub-LLM backend (LUAREPL_RLM=0?)");
-              // D36: one aggregate host-call budget per turn — neither another
-              // call nor a retry resets it. Exhaustion is a call error, never
-              // a fabricated result.
-              const hostBudgetMs = hostCallBudgetMs(Date.now() - turnEntryMs);
-              if (hostBudgetMs <= 0) throw new Error("HOST_CALL llm_query budget exhausted for this turn (aggregate host-call budget spent)");
-              return rlm.llmQuery(req.prompt, { signal, timeoutMs: hostBudgetMs });
+              // D36 / RF-HOSTCALL-01: one aggregate host-call budget per turn —
+              // neither another call nor a retry resets it, and it is ENFORCED
+              // whatever the provider does with its timeout. Exhaustion is a
+              // call error, never a fabricated result.
+              return runHostLlmCall(rlm, req.prompt, { turnEntryMs, ...(signal !== undefined ? { signal } : {}) });
             },
             { timeoutMs, signal },
           )

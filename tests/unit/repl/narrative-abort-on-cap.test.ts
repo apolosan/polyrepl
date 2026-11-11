@@ -90,7 +90,8 @@ describe("RF-NARR-CAP-02: typed, observable rejections", () => {
     timers.fireMs(3_000);
     await expect(p).rejects.toMatchObject({ phase: "reflection.query", abortedBy: "phase-cap" });
     expect(rejections).toEqual([
-      { phase: "reflection.query", abortedBy: "phase-cap", remainingMs: 7_000, elapsedMs: 3_000 },
+      // remainingMs is PHASE-relative (RF-NARR-PROFILE-01): the cap expired exactly, so 0.
+      { phase: "reflection.query", abortedBy: "phase-cap", remainingMs: 0, elapsedMs: 3_000 },
     ]);
   });
 

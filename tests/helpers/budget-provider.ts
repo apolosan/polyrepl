@@ -173,5 +173,12 @@ export function makeBudgetRegistry(
 
 /** A minimal model object for the host-registry backend. */
 export function fakeModel(): never {
-  return { id: "test-model", provider: "test", api: "openai-completions" } as never;
+  // RF-NARR-REASON-01: boundable compat so a budget sent through
+  // createHostRegistryBackend stays on the wire in contract tests.
+  return {
+    id: "test-model",
+    provider: "test",
+    api: "openai-completions",
+    compat: { supportsThinkingTokenBudget: true },
+  } as never;
 }

@@ -1,6 +1,16 @@
 ## [Unreleased]
 
-### Nothing yet
+### Fixed
+- **The [REFLECTION] 5W2H prose survives the provider ladder** (2026-11-11 pass 2) — the provider ignores
+  the per-rung `timeoutMs`, so the per-rung host ladder was removed: the rungs (10/15/25 s) are now
+  `timeoutMs` HINTS, the phase cap (the lease) is the only enforcement boundary, and the leases were
+  recalibrated (stage A 26 s, stage B 8 s, situation 10 s). Reasoning options are sent ONLY when the
+  model's compat can enforce the thinking-token budget; the first substantive failure's cause is carried
+  onto the thrown error (no more masked `budget`); a configured model chain restarts the ladder with
+  fresh rungs on the next model; the stage-B verdict is kicked before the [CONTEXT] chain is awaited; the
+  post-script narrative budget no longer loses the script's wall time (D8, pre-script lease cap);
+  every sub-LLM event journals model/session/turnId/providerStartTs/ttfbMs/gateWaitMs; refused-late
+  answers are journaled. Traceability: `tests/REQUIREMENTS.md` RF-NARR-* (LADDER-06 retired, 9 new ids).
 
 ## [0.28.0] - 2026-11-11
 

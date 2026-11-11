@@ -495,6 +495,8 @@ export async function runHostNarrativeProbe(opts: {
       cell.request.maxTokens,
       cell.request.thinkingBudgetTokens,
       cell.request.noThinking,
+      // RF-NARR-REASON-01: the model gates its own reasoning options.
+      model,
     );
     const startedAt = Date.now();
     const message = await opts.registry.complete(

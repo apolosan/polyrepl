@@ -21,6 +21,7 @@ import { isReasoningOnlyNarrative } from "./narrative-text.js";
 import {
   MIN_ANSWER_TOKENS,
   NARRATIVE_RUNG_MS,
+  NARRATIVE_RUNG_SAFETY_MARGIN_MS,
   narrativeRungMs,
   narrativeRungNoThinking,
 } from "./narrative-budget.js";
@@ -159,7 +160,127 @@ export interface NarrativeCallOptions {
   phase?: string;
   /** RF-NARR-CAP-01: the per-call signal (aborted by the phase cap); joins the turn signals. */
   signal?: AbortSignal;
+  /**
+   * RF-NARR-LADDER-08: the phase lease (ms) this call is subordinate to. The rung
+   * budgets derive from it and an unaffordable escalation is refused
+   * (RF-NARR-LADDER-07). Ladder metadata ONLY — never sent to the provider.
+   */
+  leaseMs?: number;
+  /**
+   * RF-NARR-TRUNC-05/06: a `stopReason: "length"` answer is a FAILED rung (the
+   * ladder escalates; the last rung rejects with NARRATIVE_TRUNCATED) instead of
+   * a body the caller publishes half-written. Never sent to the provider.
+   */
+  rejectTruncated?: boolean;
+  /**
+   * D5: the concurrency gate key — ONE narrative request per provider on the
+   * wire. When absent, no gate is acquired (legacy direct-caller compat).
+   */
+  providerKey?: string;
+  /** M2: journal-only — the model this call should be attributed to. */
+  model?: string;
+  /** M3: journal-only turn id. */
+  turnId?: string;
+  /**
+   * D4: the fallback MODELS. The primary rlm runs first; after the current
+   * entry is exhausted (abort exhaustion, pre-start refusal, truncation) the
+   * ladder restarts FRESH rungs on the next entry.
+   */
+  modelChain?: ReadonlyArray<{
+    model: string;
+    llmQuery: (prompt: string, opts?: Record<string, unknown>) => Promise<string>;
+  }>;
+  /** M2: the ladder stamps the ANSWERING entry's model here for the journal. */
+  modelTrace?: { model?: string; rung?: number };
 }
+
+/** D5: the clock of the narrative concurrency gate (tests inject fakes). */
+export interface NarrativeLadderTimers {
+  now?: () => number;
+  setTimeoutFn?: (fn: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+}
+
+/** RF-NARR-TRUNC-06: every affordable rung answered with a length-truncated body. */
+export class NarrativeTruncatedError extends Error {
+  readonly phase: string;
+  /** RF-NARR-CAUSE-02: the substantive cause carried onto the refusal. */
+  firstCause?: string;
+  constructor(phase: string) {
+    super(`NARRATIVE_TRUNCATED: ${phase} (stopReason=length on the last rung)`);
+    this.name = "NarrativeTruncatedError";
+    this.phase = phase;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// D5 — the narrative concurrency gate: ONE request per provider on the wire.
+// A module-global per-key queue; lower priority wins (reflection = 0 beats the
+// other phases = 1), then FIFO. The gate is acquired BEFORE each ladder
+// attempt and held until the attempt settles; the wait is JOURNAL metadata
+// (gateWaitMs) and is never charged to the provider or to the rung budget.
+// ---------------------------------------------------------------------------
+interface NarrativeGateWaiter {
+  priority: number;
+  enqueuedAt: number;
+  resolve: (grant: { waitedMs: number; release: () => void }) => void;
+}
+const narrativeGateQueues = new Map<string, { busy: boolean; busySince: number; waiters: NarrativeGateWaiter[] }>();
+
+/** D5 (tests): drop every queue so a battery never inherits another's waiters. */
+export function resetNarrativeGateForTests(): void {
+  narrativeGateQueues.clear();
+}
+
+/**
+ * D5: acquire the per-provider narrative gate. Resolves immediately when the
+ * provider is free; otherwise queues (priority, then FIFO) and resolves on the
+ * next release with the ms waited. The returned `release` hands the slot to
+ * the highest-priority waiter or frees the provider.
+ */
+export function acquireNarrativeGate(
+  key: string,
+  priority: number,
+  timers?: NarrativeLadderTimers,
+): Promise<{ waitedMs: number; release: () => void }> {
+  const now = timers?.now ?? Date.now;
+  let q = narrativeGateQueues.get(key);
+  if (q === undefined) {
+    q = { busy: false, busySince: 0, waiters: [] };
+    narrativeGateQueues.set(key, q);
+  }
+  const queue = q;
+  const grant = (waitedMs: number): { waitedMs: number; release: () => void } => ({
+    waitedMs,
+    release: () => {
+      const next = [...queue.waiters].sort(
+        (a, b) => a.priority - b.priority || a.enqueuedAt - b.enqueuedAt,
+      )[0];
+      if (next !== undefined) {
+        queue.waiters.splice(queue.waiters.indexOf(next), 1);
+        next.resolve(grant(now() - queue.busySince));
+      } else {
+        queue.busy = false;
+      }
+    },
+  });
+  if (!queue.busy) {
+    queue.busy = true;
+    queue.busySince = now();
+    return Promise.resolve(grant(0));
+  }
+  return new Promise((resolve) => {
+    queue.waiters.push({ priority, enqueuedAt: now(), resolve });
+  });
+}
+
+/** Real timers, unref'd: a pending rung timer never keeps the process alive. */
+const realSetTimeout = (fn: () => void, ms: number): unknown => {
+  const h = setTimeout(fn, ms) as unknown as { unref?: () => void };
+  h.unref?.();
+  return h;
+};
+const realClearTimeout = (h: unknown): void => clearTimeout(h as ReturnType<typeof setTimeout>);
 
 
 export function narrativeQueryFor(
@@ -167,18 +288,18 @@ export function narrativeQueryFor(
   signal?: AbortSignal,
   deadline?: NarrativeDeadline,
   options?: NarrativeCallOptions,
+  timers?: NarrativeLadderTimers,
 ): ((prompt: string, opts?: NarrativeCallOptions) => Promise<string>) | undefined {
   if (!rlm) return undefined;
+  const now = timers?.now ?? Date.now;
   // RF-NARR-REG (C3): the PER-CALL timeout is the call's own budget and is no
   // longer silently reduced to the shared window's remainder. The shared deadline
   // stays the backstop (its abort signal cancels the call and its `run()` wrapper
   // rejects the promise), but it must not CONSTRUCT a window smaller than the
-  // work: clamping the per-call timeout to `deadline.remainingMs()` made every
-  // narrative call unsatisfiable inside a 12 s window. The per-call timeout is
-  // now the ladder rung value (RF-NARR-LADDER-02).
-
+  // work. The per-call timeout is now the NOMINAL ladder rung value — a provider
+  // HINT only (RF-NARR-LADDER-06 amended: the host never cuts a rung; the phase
+  // lease is enforced by the deadline's per-call cap).
   const combinedSignal = anySignal([signal, deadline?.signal]);
-
   return async (prompt: string, callOptions?: NarrativeCallOptions) => {
     const budget = callOptions?.maxTokens ?? options?.maxTokens;
     const thinking = callOptions?.thinkingBudgetTokens ?? options?.thinkingBudgetTokens;
@@ -196,54 +317,147 @@ export function narrativeQueryFor(
     if (callerAborted()) {
       throw new NarrativeDeadlineExceededError(phase);
     }
-    const attempt = (rung: number): Promise<string> => {
+    const leaseMs = callOptions?.leaseMs ?? options?.leaseMs;
+    const rejectTruncated = (callOptions?.rejectTruncated ?? options?.rejectTruncated) === true;
+    const startedAt = now();
+    const rungBudget = (rung: number): number => narrativeRungMs(rung, leaseMs);
+    // RF-NARR-LADDER-07: what is left of the lease AND of the shared pool.
+    const leaseLeftMs = (): number =>
+      Math.min(
+        leaseMs !== undefined && Number.isFinite(leaseMs) && leaseMs > 0
+          ? leaseMs - (now() - startedAt)
+          : Number.POSITIVE_INFINITY,
+        deadline !== undefined ? deadline.remainingMs() : Number.POSITIVE_INFINITY,
+      );
+    // Per-attempt response meta: a late callback of a timed-out rung can never
+    // mark the NEXT rung's answer as truncated.
+    let rungMeta: { stopReason?: string } = {};
+    // D6: the FIRST substantive failure's cause, carried onto the refusal so
+    // the envelope never says "budget" when the truth is reasoning-only or a
+    // length-cut body.
+    let firstSubstantiveCause: string | undefined;
+    const attempt = (
+      rung: number,
+      entryModel: string | undefined,
+      callLlm: (p: string, o: Record<string, unknown>) => Promise<string>,
+      gateWaitMs: number,
+    ): Promise<string> => {
       const noThinking = narrativeRungNoThinking(rung);
       // RF-NARR-POOL-02: a no-thinking rung keeps the PHASE answer-room ceiling
       // (max(budget, 1024)) — never twice it.
       const maxTokens = noThinking
         ? Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS)
         : budget;
-      return rlm.llmQuery(prompt, {
-        signal: callSignal,
+      const rungMs = rungBudget(rung);
+      const meta: { stopReason?: string } = {};
+      rungMeta = meta;
+      return callLlm(prompt, {
+        // RF-NMCP-024.7: the caller's signal reaches the provider by identity.
+        ...(callSignal !== undefined ? { signal: callSignal } : {}),
         useTools: false,
-        timeoutMs: narrativeRungMs(rung),
+        timeoutMs: rungMs,
         ...(maxTokens !== undefined ? { maxTokens } : {}),
         ...(thinking !== undefined && !noThinking ? { thinkingBudgetTokens: thinking } : {}),
         ...(noThinking ? { noThinking: true } : {}),
+        ...(rejectTruncated
+          ? {
+              onResponse: (m: { stopReason?: string }) => {
+                meta.stopReason = m.stopReason;
+              },
+            }
+          : {}),
+        ...(gateWaitMs > 0 ? { gateWaitMs } : {}),
+        ...(entryModel !== undefined ? { model: entryModel } : {}),
+        ...(callOptions?.turnId !== undefined ? { turnId: callOptions.turnId } : {}),
         rung,
         phase,
       });
     };
+    // D4: the model chain — the primary rlm first, then the labeled backups.
+    const chain: Array<{ model?: string; call: (p: string, o: Record<string, unknown>) => Promise<string> }> = [
+      { call: (p, o) => rlm.llmQuery(p, o as never) },
+      ...((callOptions?.modelChain ?? options?.modelChain ?? []).map((e) => ({
+        model: e.model,
+        call: e.llmQuery,
+      }))),
+    ];
+    const providerKey = callOptions?.providerKey ?? options?.providerKey;
+    // D5: reflection is served before the older, less urgent phases.
+    const gatePriority = phase === "reflection.query" ? 0 : 1;
+    let chainIndex = 0;
     let rung = 1;
     for (;;) {
+      const entry = chain[chainIndex]!;
+      // D5: the gate is acquired BEFORE the attempt and held until it settles.
+      const gate =
+        providerKey !== undefined
+          ? await acquireNarrativeGate(providerKey, gatePriority, timers)
+          : { waitedMs: 0, release: (): void => {} };
       let answer: string | undefined;
       let caught: unknown;
       try {
-        answer = await attempt(rung);
+        answer = await attempt(rung, entry.model, entry.call, gate.waitedMs);
       } catch (err) {
+        caught = err;
+      } finally {
+        gate.release();
+      }
+      const lastRung = rung >= NARRATIVE_RUNG_MS.length;
+      const stampTrace = (): void => {
+        if (callOptions !== undefined && entry.model !== undefined) {
+          callOptions.modelTrace = { model: entry.model, rung };
+        }
+      };
+      const restart = (): boolean => {
+        if (chainIndex + 1 < chain.length) {
+          chainIndex += 1;
+          rung = 1; // D4: FRESH rungs on the next model
+          return true;
+        }
+        return false;
+      };
+      if (answer !== undefined) {
+        const truncated = rejectTruncated && rungMeta.stopReason === "length";
+        if (!truncated && !isReasoningOnlyNarrative(answer)) {
+          stampTrace();
+          return answer;
+        }
+        firstSubstantiveCause = truncated ? "truncated" : "reasoning-only";
+        if (lastRung) {
+          if (truncated) {
+            if (restart()) continue;
+            const err = new NarrativeTruncatedError(phase);
+            err.firstCause = firstSubstantiveCause;
+            throw err;
+          }
+          // RF-NARR-BUDGET-05: a reasoning-only answer on the LAST (already
+          // reasoning-off) rung is returned verbatim — the caller's
+          // normalization owns the verdict.
+          stampTrace();
+          return answer;
+        }
+      } else {
         const isDeadlineError =
-          err instanceof NarrativeDeadlineExceededError ||
-          (err instanceof Error && err.message.startsWith("NARRATIVE_DEADLINE_EXCEEDED"));
+          caught instanceof NarrativeDeadlineExceededError ||
+          (caught instanceof Error && caught.message.startsWith("NARRATIVE_DEADLINE_EXCEEDED"));
         const deadlineDead = deadline !== undefined && deadline.expired();
         const callerGone = callerAborted();
         const isAbortLike =
-          err instanceof Error &&
-          (err.name === "ProviderAbortedError" || err.message.startsWith("PROVIDER_ABORTED"));
+          caught instanceof Error &&
+          (caught.name === "ProviderAbortedError" || caught.message.startsWith("PROVIDER_ABORTED"));
         // RF-NARR-LADDER-03: a deadline/aborted-signal rejection or a provider
         // (non-abort) error is terminal — no further rung is paid for it.
-        if (isDeadlineError || deadlineDead || callerGone || !isAbortLike) throw err;
-        caught = err;
+        if (isDeadlineError || deadlineDead || callerGone || !isAbortLike) throw caught;
+        if (lastRung) {
+          if (restart()) continue;
+          throw caught;
+        }
       }
-      if (answer !== undefined) {
-        if (!isReasoningOnlyNarrative(answer)) return answer;
-        // RF-NARR-BUDGET-05: a reasoning-only answer consumed this rung; a
-        // reasoning-only answer on the LAST (already reasoning-off) rung is
-        // returned verbatim — the caller's normalization owns the verdict.
-        if (rung >= NARRATIVE_RUNG_MS.length) return answer;
-      } else {
-        // The rung timed out (aborted): escalate; exhausted rungs rethrow the
-        // LAST abort error so the section reports the real failure.
-        if (rung >= NARRATIVE_RUNG_MS.length) throw caught;
+      // RF-NARR-LADDER-07: a rung the lease cannot pay for is REFUSED before any
+      // provider call — the section degrades instead of being cut mid-flight.
+      if (leaseLeftMs() < rungBudget(rung + 1) + NARRATIVE_RUNG_SAFETY_MARGIN_MS) {
+        if (restart()) continue;
+        throw new NarrativeDeadlineExceededError(phase, "pre-start", firstSubstantiveCause);
       }
       rung += 1;
     }

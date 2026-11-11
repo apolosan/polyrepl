@@ -46,6 +46,14 @@ export interface V3Status {
   degraded?: string | null;
   /** RF-2016: wall-clock of the last recommend pass (ms) — rendered next to the cluster count. */
   runtime_ms?: number;
+  /** RF-2026: the ranker mode the pass that wrote this status ran (`knn` | `xmeans`). */
+  mode?: string;
+}
+
+/** RF-2026: true when the status was written by a k-NN pass (no X-Means pass ran). */
+function statusRanKnn(status: V3Status): boolean {
+  const norm = typeof status.mode === "string" ? status.mode.trim().toLowerCase().replace(/-/g, "") : "";
+  return norm === "knn";
 }
 
 export interface RecommendationLine {
@@ -274,13 +282,18 @@ export function buildLearningV3Lines(projectRoot?: string): string[] {
   const envs = status.env_universe_size ?? 0;
   const pairs = status.pair_count ?? 0;
   lines.push(t("learning.v3.counters", { actions: String(actions), environments: String(envs), pairs: String(pairs) }));
-  // RF-2016: the REAL X-Means pass and its REAL runtime are the only cluster numbers on the card.
-  const ms = Number(status.runtime_ms);
-  lines.push(t("learning.v3.clusters", {
-    k: String(status.clusters ?? 0),
-    kmax: String(status.k_max ?? 0),
-    ms: Number.isFinite(ms) && ms > 0 ? `, ${Math.round(ms)}ms` : "",
-  }));
+  // RF-2026/RF-2027: the clusters line reports the X-Means pass — its REAL count,
+  // k_max and runtime (RF-2016). A k-NN pass runs no clustering, so the line
+  // would report a non-event and is omitted. The mode is the one the pass that
+  // WROTE these numbers ran; a status without the field keeps the line.
+  if (!statusRanKnn(status)) {
+    const ms = Number(status.runtime_ms);
+    lines.push(t("learning.v3.clusters", {
+      k: String(status.clusters ?? 0),
+      kmax: String(status.k_max ?? 0),
+      ms: Number.isFinite(ms) && ms > 0 ? `, ${Math.round(ms)}ms` : "",
+    }));
+  }
   lines.push(t("learning.v3.topK", { k: String(status.top_k ?? 3) }));
   lines.push(t("learning.v3.floor", { current: String(pairs), required: String(status.min_samples ?? 20) }));
   if (status.degraded) lines.push(t("learning.v3.degraded", { reason: String(status.degraded) }));

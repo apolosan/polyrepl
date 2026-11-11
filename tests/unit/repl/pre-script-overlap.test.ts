@@ -185,7 +185,7 @@ describe("RF-NARR-OVERLAP-02: situation + stage A start before the script ends",
     expect(fake.starts).toContain("stageA@0");
   });
 
-  it("the chain and stage B run strictly AFTER the script (post-script order)", async () => {
+  it("the chain and stage B run strictly AFTER the script (stage B kicked before the chain is awaited, D7)", async () => {
     const root = tmpRoot("polyrepl-overlap-");
     roots.push(root);
     rememberLearningActive(true, root);
@@ -228,7 +228,9 @@ describe("RF-NARR-OVERLAP-02: situation + stage A start before the script ends",
     const stageBAt = kinds.indexOf("stageB");
     expect(stageAAt).toBeGreaterThanOrEqual(0);
     expect(specificAt).toBeGreaterThan(stageAAt);
-    expect(stageBAt).toBeGreaterThan(specificAt);
+    // D7: the verdict is kicked BEFORE the context chain is awaited, so it
+    // reaches the wire before the chain's specific call.
+    expect(stageBAt).toBeLessThan(specificAt);
     // The situation section is the pre-script capture, not a chain byproduct.
     expect(result.situationSection ?? "").toContain("working copy");
     // The merged reflection carries stage A prose AND the stage B score.
@@ -319,14 +321,14 @@ describe("RF-NARR-OVERLAP-03: a cancelled turn stops paying", () => {
 });
 
 describe("RF-NARR-LADDER-04: the split-phase leases and the post-script chain budget", () => {
-  it("the leases are stageA 25 s, stageB 15 s, situation 25 s", () => {
-    expect(STAGE_A_LEASE_MS).toBe(25_000);
-    expect(STAGE_B_LEASE_MS).toBe(15_000);
-    expect(SITUATION_LADDER_LEASE_MS).toBe(25_000);
+  it("the leases are stageA 26 s, stageB 8 s, situation 10 s", () => {
+    expect(STAGE_A_LEASE_MS).toBe(26_000);
+    expect(STAGE_B_LEASE_MS).toBe(8_000);
+    expect(SITUATION_LADDER_LEASE_MS).toBe(10_000);
   });
 
   it("postChainBudgetMs reserves the stage B slice and floors at zero", () => {
-    expect(postChainBudgetMs(60_000)).toBe(45_000);
-    expect(postChainBudgetMs(15_000)).toBe(0);
+    expect(postChainBudgetMs(60_000)).toBe(52_000); // 60 000 - 8 000 stage-B lease
+    expect(postChainBudgetMs(8_000)).toBe(0); // the window floors at the lease
   });
 });

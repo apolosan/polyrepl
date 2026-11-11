@@ -30,6 +30,18 @@ export interface SubLlmEvent {
   rung?: number;
   /** The narrative phase this attempt belongs to. */
   phase?: string;
+  /** M1: WHICH model produced (or attempted) this call. */
+  model?: string;
+  /** M1: the session this call belongs to. */
+  session?: string;
+  /** M3: the turn this call belongs to. */
+  turnId?: string;
+  /** M4: ms epoch when the backend.complete call started. */
+  providerStartTs?: number;
+  /** M4: ms from providerStartTs to the FIRST onResponse (only when it fired). */
+  ttfbMs?: number;
+  /** M4: ms the call waited in the narrative concurrency gate (journal-only). */
+  gateWaitMs?: number;
 }
 
 export interface RlmBudgetOptions {
@@ -73,6 +85,10 @@ export interface CreateRlmOptions {
   budget: RlmBudgetOptions;
   /** Journal observer (RF-26); text NEVER raw — redacted metadata only. */
   onEvent?: (e: SubLlmEvent) => void;
+  /** M1: the journal default model of this RLM (the sub-LLM's configured model). */
+  model?: string;
+  /** M1: the journal default session id of this RLM. */
+  session?: string;
 }
 
 export function createRlm(opts: CreateRlmOptions) {
@@ -84,6 +100,9 @@ export function createRlm(opts: CreateRlmOptions) {
   let counter = 0;
   // RF-SUBP2-04: guard against mid-turn resetBudget() bypassing the per-turn cap.
   let inflight = 0;
+  // M1: the journal-level defaults (model/session) of this RLM.
+  const defaultModel = opts.model;
+  const defaultSession = opts.session;
 
   /**
    * Executa uma sub-chamada com budget + journal. Falhas propagam (RNF-16).
@@ -111,9 +130,11 @@ export function createRlm(opts: CreateRlmOptions) {
     // observer can never break the call.
     const callerObserver = callOpts?.onResponse;
     let meta: ProviderCallMeta | undefined;
+    let firstOnResponseMs: number | undefined;
     const effectiveOpts: CompleteOptions = {
       ...callOpts,
       onResponse: (m: ProviderCallMeta) => {
+        if (firstOnResponseMs === undefined) firstOnResponseMs = Date.now();
         meta = m;
         try {
           callerObserver?.(m);
@@ -124,16 +145,27 @@ export function createRlm(opts: CreateRlmOptions) {
     };
     const rung = callOpts?.rung;
     const phase = callOpts?.phase;
+    // M1/M3: WHO is calling — the per-call override wins over the RLM default.
+    const perCallModel = callOpts?.model;
+    const model = perCallModel ?? defaultModel;
+    const session = callOpts?.sessionId ?? defaultSession;
+    const turnId = callOpts?.turnId;
+    const gateWaitMs = callOpts?.gateWaitMs;
     opts.onEvent?.({
       type: "sub_llm_start",
       subcallId: id,
       ...(rung !== undefined ? { rung } : {}),
       ...(phase !== undefined ? { phase } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(session !== undefined ? { session } : {}),
+      ...(turnId !== undefined ? { turnId } : {}),
     });
     // RF-IO-09: resolve locale for this call (per-call override > active UI locale).
     const locale: LocaleId = (callOpts?.locale as LocaleId | undefined) ?? recallLocale();
     // RF-IO-07/08: prepend the locale directive to the prompt sent to the backend.
     const localizedPrompt = withLocaleDirective(prompt, locale);
+    // M4: the provider-side clock starts at the backend call.
+    const providerStartTs = Date.now();
     try {
       let out = await opts.backend.complete(localizedPrompt, effectiveOpts);
       // RF-IO-10: post-check the response; append the mismatch notice if needed.
@@ -143,6 +175,11 @@ export function createRlm(opts: CreateRlmOptions) {
       }
       const tokensOutEst = estimateTokens(out);
       budget.tokens_out_est += tokensOutEst;
+      // M3: the END model falls back to the provider's own meta when neither
+      // the caller nor the RLM named one.
+      // The END event names the model that actually served the call: the
+      // per-call override when given, otherwise the provider's own meta.
+      const endModel = perCallModel ?? meta?.model;
       opts.onEvent?.({
         type: "sub_llm_end",
         subcallId: id,
@@ -154,6 +191,15 @@ export function createRlm(opts: CreateRlmOptions) {
         ...(meta?.options !== undefined ? { options: meta.options } : {}),
         ...(rung !== undefined ? { rung } : {}),
         ...(phase !== undefined ? { phase } : {}),
+        ...(endModel !== undefined ? { model: endModel } : {}),
+        ...(session !== undefined ? { session } : {}),
+        ...(turnId !== undefined ? { turnId } : {}),
+        ...(gateWaitMs !== undefined ? { gateWaitMs } : {}),
+        ...(providerStartTs !== undefined ? { providerStartTs } : {}),
+        // M4: ttfbMs is measured at the FIRST onResponse, only when it fired.
+        ...(providerStartTs !== undefined && firstOnResponseMs !== undefined
+          ? { ttfbMs: firstOnResponseMs - providerStartTs }
+          : {}),
       });
       return out;
     } catch (err) {
@@ -164,6 +210,9 @@ export function createRlm(opts: CreateRlmOptions) {
         error: redact(String(err)),
         ...(rung !== undefined ? { rung } : {}),
         ...(phase !== undefined ? { phase } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(session !== undefined ? { session } : {}),
+        ...(turnId !== undefined ? { turnId } : {}),
       });
       throw err;
     } finally {

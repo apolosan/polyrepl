@@ -69,9 +69,11 @@ describe("RNF-SF-04/RNF-SF-05: the strict-follow texts live in the catalogs", ()
     expect(reflection).toContain("é uma violação");
 
     const recommended = pt["strict_follow.recommended_actions.notice"] ?? "";
-    expect(recommended).toContain("são OBRIGATÓRIOS");
+    // RF-SF-15 (owner text 2026-11-11; Restriction 15 exception (d), logged in
+    // AGENT_STATE.tests_modified): the strategy-framing notice is verbatim.
+    expect(recommended).toContain("é OBRIGATÓRIA!");
     expect(recommended).toContain("próxima ação");
-    expect(recommended).toContain("Tratá-los");
+    expect(recommended).toContain("Tratá-las");
     expect(recommended).toContain("é uma violação");
   });
 

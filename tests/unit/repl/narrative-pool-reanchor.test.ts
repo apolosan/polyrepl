@@ -102,8 +102,10 @@ describe("RF-NARR-POOL-04: the post-script pool is re-anchored at script end", (
     const { input } = await turn({ ceilingMs: 330_000, scriptMs: 300_000, stageB: STAGE_B_LINE });
     const result = await runLearnerPipeline(input);
     expect(parseReinforcementScore(result.reflection ?? "")).toBe(8);
-    // 330 000 - 300 000 = 30 000 left; reserve 500 + 5 000 -> 24 500 fresh
-    expect(result.narrativeBudgetMs).toBe(24_500);
+    // D8: the script's wall time no longer eats the narrative budget — the
+    // pre-script wall is capped at the 26 s pre-script lease, so the pool is
+    // sized from that wall against the turn ceiling, not from the script runtime.
+    expect(result.narrativeBudgetMs).toBe(60_000);
   });
 
   it("RF-NARR-POOL-04: the fresh pool is sized from the time LEFT at script end (unlabelled 10 s script)", async () => {
@@ -114,12 +116,13 @@ describe("RF-NARR-POOL-04: the post-script pool is re-anchored at script end", (
     expect(parseReinforcementScore(result.reflection ?? "")).toBe(8);
   });
 
-  it("RF-NARR-POOL-04: an unlabelled script that used the whole ceiling gets an EMPTY post-script pool (bound kept)", async () => {
+  it("RF-NARR-POOL-04: a whole-ceiling script still leaves the pre-script-lease pool (script wall no longer eats the budget)", async () => {
     const { input, fake } = await turn({ ceilingMs: 60_000, scriptMs: 59_500, stageB: STAGE_B_LINE });
     const result = await runLearnerPipeline(input);
-    expect(result.narrativeBudgetMs).toBe(0);
-    expect(fake.signals.has("stageB")).toBe(false); // never started: no overrun past the ceiling
-    expect(parseReinforcementScore(result.reflection ?? "")).toBeUndefined();
+    // D8: preWall is capped at the 26 s pre-script lease -> 60 000 - 26 000 - 5 500
+    expect(result.narrativeBudgetMs).toBe(28_500);
+    expect(fake.signals.has("stageB")).toBe(true); // the verdict runs: the script wall no longer zeroes the pool
+    expect(parseReinforcementScore(result.reflection ?? "")).toBe(8);
   });
 });
 

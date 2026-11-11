@@ -18,6 +18,8 @@
 
 // RNF-SF-01 (amended 2026-11-10 by owner instruction): the pool default is the
 // 60 s turn ceiling and the env knob may only LOWER it.
+import { NARRATIVE_RUNG_SAFETY_MARGIN_MS } from "./narrative-budget.js";
+
 export const NARRATIVE_TOTAL_DEFAULT_MS = 60_000;
 export const NARRATIVE_TOTAL_MIN_MS = 1_000;
 export const NARRATIVE_TOTAL_MAX_MS = 60_000;
@@ -83,11 +85,14 @@ export interface NarrativeDeadlineRejection {
 export class NarrativeDeadlineExceededError extends Error {
   readonly phase: string;
   readonly abortedBy: NarrativeAbortCause;
-  constructor(phase: string, abortedBy: NarrativeAbortCause = "pre-start") {
+  /** RF-NARR-CAUSE-02: the FIRST substantive failure's cause, when carried. */
+  readonly firstCause?: string;
+  constructor(phase: string, abortedBy: NarrativeAbortCause = "pre-start", firstCause?: string) {
     super(`NARRATIVE_DEADLINE_EXCEEDED: ${phase}`);
     this.name = "NarrativeDeadlineExceededError";
     this.phase = phase;
     this.abortedBy = abortedBy;
+    if (firstCause !== undefined) this.firstCause = firstCause;
   }
 }
 
@@ -108,6 +113,9 @@ export function createNarrativeDeadline(opts?: {
   clearTimeoutFn?: (handle: unknown) => void;
   /** RF-NARR-CAP-02: observer of every rejection; a throwing observer is ignored. */
   onReject?: (rejection: NarrativeDeadlineRejection) => void;
+  /** M5: a fn that RESOLVES after the cap/pool settled is refused-late — the
+   *  journal learns the answer existed but was never published. */
+  onLate?: (info: { phase: string; elapsedMs: number }) => void;
 }): NarrativeDeadline {
   const totalMs = opts?.totalMs ?? narrativeTotalMs();
   const now = opts?.now ?? (() => Date.now());
@@ -138,9 +146,20 @@ export function createNarrativeDeadline(opts?: {
 
   const expired = (): boolean => abortIfExpired();
 
-  const rejection = (phase: string, abortedBy: NarrativeAbortCause): NarrativeDeadlineExceededError => {
+  const rejection = (
+    phase: string,
+    abortedBy: NarrativeAbortCause,
+    phaseRemainingMs?: number,
+  ): NarrativeDeadlineExceededError => {
     try {
-      opts?.onReject?.({ phase, abortedBy, remainingMs: remainingMs(), elapsedMs: now() - startedAt });
+      opts?.onReject?.({
+        phase,
+        abortedBy,
+        // M5: a PHASE-cap rejection reports the remaining of the PHASE (the cap),
+        // not of the pool; the elapsed stays pool-relative.
+        remainingMs: phaseRemainingMs ?? remainingMs(),
+        elapsedMs: now() - startedAt,
+      });
     } catch {
       /* observability never breaks the turn */
     }
@@ -172,6 +191,7 @@ export function createNarrativeDeadline(opts?: {
     // call's provider request (no ghost request) while the pool stays alive; pool expiry
     // aborts every in-flight call. A settled call is detached from the pool.
     const call = new AbortController();
+    const capStart = now();
     let settled = false;
     let timerHandle: unknown = null;
 
@@ -181,10 +201,10 @@ export function createNarrativeDeadline(opts?: {
         if (timerHandle !== null) clearTimeoutFn(timerHandle);
         controller.signal.removeEventListener("abort", onAbort);
       };
-      const finishReject = (abortedBy: NarrativeAbortCause) => {
+      const finishReject = (abortedBy: NarrativeAbortCause, phaseRemainingMs?: number) => {
         if (settled) return;
         detach();
-        const err = rejection(phase, abortedBy);
+        const err = rejection(phase, abortedBy, phaseRemainingMs);
         call.abort();
         reject(err);
       };
@@ -193,7 +213,10 @@ export function createNarrativeDeadline(opts?: {
       controller.signal.addEventListener("abort", onAbort, { once: true });
 
       timerHandle = setTimeoutFn(() => {
-        finishReject(remainingMs() <= 0 ? "deadline" : "phase-cap");
+        // M5: a cap that leaves the pool room is a "phase-cap"; a cap the pool
+        // can no longer afford IS the deadline.
+        const phaseLeft = Math.max(0, cap - (now() - capStart));
+        finishReject(remainingMs() <= NARRATIVE_RUNG_SAFETY_MARGIN_MS ? "deadline" : "phase-cap", phaseLeft);
       }, cap);
 
       // Kick off fn on a microtask so synchronous throws are captured.
@@ -201,7 +224,15 @@ export function createNarrativeDeadline(opts?: {
         .then(() => fn(call.signal))
         .then(
           (value) => {
-            if (settled) return;
+            if (settled) {
+              // M5 (refused-late): the answer existed but the phase was over.
+              try {
+                opts?.onLate?.({ phase, elapsedMs: now() - startedAt });
+              } catch {
+                /* observability never breaks the turn */
+              }
+              return;
+            }
             detach();
             resolve(value);
           },

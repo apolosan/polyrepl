@@ -15,6 +15,7 @@
 //
 //   budget         the narrative window (or a phase lease) was exhausted
 //   reasoning-only the provider answered with the deliberation instead of prose
+//   truncated      the provider answered with a length-cut body (never published)
 //   provider       the provider failed, errored or answered empty
 //   no-model       no sub-LLM was available at all
 //   cache-miss     the cached reading was absent (the situation cache, I4)
@@ -31,6 +32,7 @@ import { NarrativeDeadlineExceededError } from "./narrative-deadline.js";
 export type NarrativeDegradationCause =
   | "budget"
   | "reasoning-only"
+  | "truncated"
   | "provider"
   | "no-model"
   | "cache-miss";
@@ -42,6 +44,7 @@ export type NarrativeQuality = "model" | "stale-model" | "deterministic" | "omit
 export const NARRATIVE_DEGRADATION_CAUSES: readonly NarrativeDegradationCause[] = [
   "budget",
   "reasoning-only",
+  "truncated",
   "provider",
   "no-model",
   "cache-miss",
@@ -91,8 +94,13 @@ export function classifyDegradation(input: {
   reasoningOnly?: boolean;
   /** The failure, when the call failed. */
   error?: unknown;
+  /** RF-NARR-CAUSE-02: the FIRST substantive failure's cause carried on the error. */
+  carriedCause?: string;
 }): NarrativeDegradationCause {
   if (!input.hasModel) return "no-model";
+  if (input.carriedCause !== undefined && isNarrativeDegradationCause(input.carriedCause)) {
+    return input.carriedCause;
+  }
   if (input.reasoningOnly === true) return "reasoning-only";
   if (isBudgetFailure(input.error)) return "budget";
   return "provider";

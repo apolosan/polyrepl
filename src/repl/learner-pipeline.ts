@@ -130,7 +130,10 @@ export interface LearnerPipelineInput {
    *  RF-NARR-ACCT-01: the seam accepts the phase so the journal can name the
    *  phase of every sub-call, exactly as the production path does. RF-NARR-OVERLAP-03:
    *  the opts also carry the caller's abort signal so a seam can honor it. */
-  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal }) => Promise<string>;
+  llmQuery?: (
+    prompt: string,
+    opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal; leaseMs?: number; rejectTruncated?: boolean },
+  ) => Promise<string>;
   /** RF-2015: backend-resolved learner interpreter (py passes its kernel python). */
   learnerPython?: LearnerPythonOptions;
   /** Test seam for the recommendations refresh channel (production resolves one). */
@@ -163,7 +166,10 @@ export interface LearnerPipelineInput {
 export interface PreScriptNarrative {
   deadline: NarrativeDeadline;
   /** The bounded narrative query shared with the post-script phases. */
-  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal }) => Promise<string>;
+  llmQuery?: (
+    prompt: string,
+    opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal; leaseMs?: number; rejectTruncated?: boolean },
+  ) => Promise<string>;
   signal?: AbortSignal;
   uiLocale?: LocaleId;
   learningActive: boolean;
@@ -171,6 +177,12 @@ export interface PreScriptNarrative {
   effectiveBudgetMs: number;
   /** RF-NARR-POOL-04: anchors of the FRESH post-script pool (turn entry, ceiling, configured). */
   turnEntryMs: number;
+  /** D8: when the narrative STARTED (pre-script) — script time is EXCLUDED from the fresh pool. */
+  narrativeStartMs: number;
+  /** D8: the pre-script wall the fresh pool may at most be credited. */
+  preScriptMaxCapMs: number;
+  /** M3: the turn these narrative artifacts belong to. */
+  turnId?: string;
   ceilingMs?: number;
   configuredMs: number;
   journalPath: string;
@@ -208,8 +220,13 @@ export async function startPreScriptNarrative(input: {
   envBody?: string;
   actionKind?: "script" | "tool";
   narrativeTotalMs?: number;
+  /** M3: the turn id for the journal attribution. */
+  turnId?: string;
   signal?: AbortSignal;
-  llmQuery?: (prompt: string, opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal }) => Promise<string>;
+  llmQuery?: (
+    prompt: string,
+    opts?: { maxTokens?: number; phase?: string; signal?: AbortSignal; leaseMs?: number; rejectTruncated?: boolean },
+  ) => Promise<string>;
   now?: () => number;
   setTimeoutFn?: (fn: () => void, ms: number) => unknown;
   clearTimeoutFn?: (handle: unknown) => void;
@@ -222,11 +239,32 @@ export async function startPreScriptNarrative(input: {
   const turnEntryMs = input.turnEntryMs ?? now();
   const configured = input.narrativeTotalMs ?? narrativeTotalMs();
   const effective = narrativeEffectiveBudgetMs(configured, now() - turnEntryMs, input.ceilingMs);
+  // D8: the anchors the fresh post-script pool reads — narrative start (the
+  // script's wall is EXCLUDED) and the pre-script wall credit cap (the largest
+  // pre-script phase lease).
+  const narrativeStartMs = now();
+  const preScriptMaxCapMs = Math.max(STAGE_A_LEASE_MS, SITUATION_LADDER_LEASE_MS);
   const deadline = createNarrativeDeadline({
     totalMs: effective,
     now,
     setTimeoutFn,
     clearTimeoutFn,
+    // M2: a fn that resolves after the cap settled is REFUSED-LATE — the
+    // journal learns the answer existed but was never published.
+    onLate: (info) =>
+      appendEvent(journalPath, {
+        event: "narrative_publish",
+        phase: info.phase,
+        section:
+          info.phase === "reflection.query"
+            ? "reflection"
+            : info.phase === "situation.query"
+              ? "situation"
+              : "context",
+        decision: "refused-late",
+        elapsedMs: info.elapsedMs,
+        ts: now(),
+      }),
     onReject: journalDeadlineRejection(journalPath),
   });
   // RF-NMCP-024/025: the same tool-less + deadline-bounded query as the pipeline.
@@ -247,6 +285,7 @@ export async function startPreScriptNarrative(input: {
               rawBase(prompt, {
                 ...(maxTokens === undefined ? {} : { maxTokens }),
                 phase,
+                ...ladderPolicy(phase, capMs),
                 // RF-NARR-OVERLAP-03: the caller's abort signal rides the
                 // pre-script calls too — a cancelled turn stops paying.
                 // RF-NARR-CAP-01: so does the per-call signal (the phase cap).
@@ -306,6 +345,9 @@ export async function startPreScriptNarrative(input: {
     reflectionActive,
     effectiveBudgetMs: effective,
     turnEntryMs,
+    narrativeStartMs,
+    preScriptMaxCapMs,
+    ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
     ...(input.ceilingMs !== undefined ? { ceilingMs: input.ceilingMs } : {}),
     configuredMs: configured,
     journalPath,
@@ -393,9 +435,31 @@ export function contextChainBudgetMs(windowMs: number): number {
  * script time); the post-script stage B keeps a reserved slice so the context
  * chain can never starve the verdict that feeds the learning tuples.
  */
-export const STAGE_A_LEASE_MS = 25_000;
-export const STAGE_B_LEASE_MS = 15_000;
-export const SITUATION_LADDER_LEASE_MS = 25_000;
+export const STAGE_A_LEASE_MS = 26_000;
+export const STAGE_B_LEASE_MS = 8_000;
+export const SITUATION_LADDER_LEASE_MS = 10_000;
+/**
+ * D8/M-fix: the [CONTEXT] chain phase cap — the chain is the only sequential
+ * part of the narrative and can never take more than this slice of the pool.
+ */
+export const CONTEXT_PHASE_CAP_MS = 12_000;
+/** D8: the render reserve the fresh pool keeps for the envelope render. */
+export const NARRATIVE_RENDER_RESERVE_MS = 2_000;
+
+/**
+ * RF-NARR-LADDER-08 / RF-NARR-TRUNC-05: the ladder policy a bounded narrative
+ * call carries — its phase lease (the rungs derive from it) and, for the
+ * [REFLECTION] only, the rule that a length-truncated body is a failed rung.
+ */
+export function ladderPolicy(
+  phase: string,
+  leaseMs: number | undefined,
+): { leaseMs?: number; rejectTruncated?: boolean } {
+  return {
+    ...(leaseMs !== undefined && Number.isFinite(leaseMs) && leaseMs > 0 ? { leaseMs } : {}),
+    ...(phase === "reflection.query" ? { rejectTruncated: true } : {}),
+  };
+}
 
 /**
  * The post-script chain budget of the OVERLAP layout: the window minus the
@@ -627,9 +691,15 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // grant), never the remainder of a turn-entry pool a long script already drained.
   const pre = input.preNarrative;
   const configured = pre?.configuredMs ?? input.narrativeTotalMs ?? narrativeTotalMs();
+  // D8 (amended): with a pre-script handle the fresh pool counts ONLY the wall
+  // the narrative itself already spent pre-script — the SCRIPT wall is excluded.
+  const preWall =
+    pre !== undefined
+      ? Math.max(0, Math.min(now() - pre.narrativeStartMs, pre.preScriptMaxCapMs))
+      : 0;
   const effective =
     pre !== undefined
-      ? narrativeEffectiveBudgetMs(configured, now() - pre.turnEntryMs, pre.ceilingMs)
+      ? narrativeEffectiveBudgetMs(configured, preWall, pre.ceilingMs)
       : narrativeEffectiveBudgetMs(configured, now() - turnEntryMs);
   const deadline = createNarrativeDeadline({
     totalMs: effective,
@@ -677,6 +747,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
                 // RF-NARR-ACCT-01: name the phase so the journal can attribute
                 // every sub-call to the phase that made it.
                 phase,
+                ...ladderPolicy(phase, capMs),
                 // RF-NARR-OVERLAP-03: the caller's abort signal rides every
                 // call (a seam may honor it; production combines it earlier).
                 // RF-NARR-CAP-01: joined with the per-call signal (the phase cap).
@@ -699,13 +770,17 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     rawBase === undefined
       ? undefined
       : (prompt: string) => {
-          const cap = Math.max(0, chainBudgetMs - (now() - chainStart));
+          const cap = Math.min(
+            CONTEXT_PHASE_CAP_MS,
+            Math.max(0, chainBudgetMs - (now() - chainStart)),
+          );
           return deadline.run(
             "context.query",
             (runSignal) =>
               rawBase(prompt, {
                 maxTokens: CONTEXT_MAX_TOKENS,
                 phase: "context.query",
+                ...ladderPolicy("context.query", cap),
                 // RF-NARR-OVERLAP-03: the caller's abort signal rides the
                 // chain calls too — a cancelled turn stops paying.
                 signal: anySignal([callerSignal, runSignal]),
@@ -745,6 +820,8 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
 
   // D25 branch A — [CONTEXT] chain (specific -> general). Never throws:
   // generateContext degrades internally and the write is expiry-guarded.
+  // M6: the degraded [CONTEXT] section names EXACTLY ONE typed cause.
+  let contextCause: NarrativeDegradationCause | undefined;
   const contextChain = (async () => {
     let prevCtx: PreviousContext | null = null;
     try {
@@ -767,6 +844,11 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       uiLocale,
       deadline,
     );
+    // M6: a degraded [CONTEXT] (no LLM body) names its ONE cause — budget when
+    // the deadline is gone, provider otherwise.
+    if (!contextResult.llmUsed) {
+      contextCause = deadline.expired() ? "budget" : "provider";
+    }
     if (contextResult.state) {
       if (!deadline.expired()) {
         try {
@@ -786,6 +868,16 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       merged: contextResult.merged,
       llmUsed: contextResult.llmUsed,
       ...(contextResult.notice ? { notice: contextResult.notice } : {}),
+      ...(contextCause !== undefined ? { cause: contextCause } : {}),
+    });
+    appendEvent(journalPath, {
+      event: "narrative_publish",
+      phase: "context.query",
+      section: "context",
+      ...(contextCause === undefined
+        ? { decision: "published" }
+        : { decision: "degraded", cause: contextCause }),
+      ts: now(),
     });
     return { contextResult, prevCtx };
   })();
@@ -831,6 +923,17 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // context), then the situation runs CONCURRENTLY with the reflection — the two
   // long poles overlap instead of being summed. The reflection task was already
   // started above, so nothing is serialized.
+  // D7: the stage B verdict is KICKED BEFORE the context chain is awaited — a
+  // pending [CONTEXT] can never delay the [reinforcement] score.
+  const stageBTask =
+    pre?.stageATask !== undefined && reflectionActive
+      ? generateReflectionStageB(
+          reflectionEvidence,
+          boundedQuery("reflection.query", STAGE_B_LEASE_MS, REFLECTION_MAX_TOKENS),
+          input.language,
+          uiLocale,
+        )
+      : undefined;
   const { contextResult, prevCtx } = await contextChain;
   const contextGeneral = contextResult.state?.general ?? prevCtx?.general;
   const contextSection = contextGeneral ?? contextResult.notice;
@@ -844,17 +947,23 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   // ran in parallel with the script.
   let reflectionCause: NarrativeDegradationCause | undefined;
   let preReflection: string | undefined;
-  if (pre?.stageATask !== undefined && reflectionActive) {
-    const stageA = await pre.stageATask;
-    const stageB = await generateReflectionStageB(
-      reflectionEvidence,
-      boundedQuery("reflection.query", STAGE_B_LEASE_MS, REFLECTION_MAX_TOKENS),
-      input.language,
-      uiLocale,
-    );
+  if (stageBTask !== undefined) {
+    // The kick above guarantees `pre` and its stage A task exist here.
+    const stageA = await pre!.stageATask!;
+    const stageB = await stageBTask;
     const merged = mergeReflectionStages(stageA, stageB, reflectionEvidence, uiLocale);
     reflectionCause = merged.cause;
     preReflection = formatReflection(merged);
+    // M2: the publish decision of the reflection section.
+    appendEvent(journalPath, {
+      event: "narrative_publish",
+      phase: "reflection.query",
+      section: "reflection",
+      ...(reflectionCause === undefined
+        ? { decision: "published" }
+        : { decision: "degraded", cause: reflectionCause }),
+      ts: now(),
+    });
   }
 
   // --- [SITUATION] (learner ON only). D44: skip the call ONLY when both
@@ -906,6 +1015,15 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       llmUsed: situationResult.llmUsed,
       ...(situationResult.cause ? { cause: situationResult.cause } : {}),
       ...(situationResult.notice ? { notice: situationResult.notice } : {}),
+    });
+    appendEvent(journalPath, {
+      event: "narrative_publish",
+      phase: "situation.query",
+      section: "situation",
+      ...(situationCause === undefined
+        ? { decision: "published" }
+        : { decision: "degraded", cause: situationCause }),
+      ts: now(),
     });
     situationSection = freshSituation ?? situationResult.notice;
     // RF-NARR-REG-C8: the deterministic fallback reports `state: null` (an absent
@@ -1008,6 +1126,9 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   }
   if (situationCause) {
     degradationCauses.push({ section: "situation", cause: situationCause });
+  }
+  if (contextCause !== undefined) {
+    degradationCauses.push({ section: "context", cause: contextCause });
   }
   const learningSections = learningSectionsFor({
     active: learningActive,

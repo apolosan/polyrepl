@@ -170,7 +170,11 @@ export async function generateReflectionStageA(
     return {
       analysis: `(analysis unavailable — sub-LLM generation failed: ${err instanceof Error ? err.message : String(err)})`,
       llmUsed: false,
-      cause: classifyDegradation({ hasModel: true, error: err }),
+      cause: classifyDegradation({
+        hasModel: true,
+        error: err,
+        carriedCause: (err as { firstCause?: unknown }).firstCause as string | undefined,
+      }),
     };
   }
 }
@@ -255,7 +259,11 @@ export async function generateReflectionStageB(
     return {
       reinforcementLine: undefined,
       llmUsed: false,
-      cause: classifyDegradation({ hasModel: true, error: err }),
+      cause: classifyDegradation({
+        hasModel: true,
+        error: err,
+        carriedCause: (err as { firstCause?: unknown }).firstCause as string | undefined,
+      }),
     };
   }
 }

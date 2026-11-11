@@ -144,7 +144,7 @@ export function recallLearningBodiesEnabled(projectRoot?: string): boolean {
   return st[BODIES_ENABLED_KEY] === true;
 }
 
-/** RF-785: canonical learner ranker mode knob (knn | xmeans, default xmeans). */
+/** RF-785: canonical learner ranker mode knob (knn | xmeans; the TS default is knn, RF-NARR-REG §5.5). */
 export const LEARNING_MODE_KEY = "__polyrepl_learning_mode__";
 export type LearningMode = "knn" | "xmeans";
 
