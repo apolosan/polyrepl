@@ -14,7 +14,7 @@
 //   RF-NARR-LADDER-09  end-to-end: a 17.5 s stall of rung 1 inside the 26 s lease still yields the prose
 //   RF-NARR-LADDER-10  provider errors never escalate; host timeouts do (guard)
 //   RF-NARR-TRUNC-05/06 a `stopReason: "length"` body is a rung failure (F3)
-//   RF-NARR-ENUM-01/02 the 5W2H numbering and the verdict restart (F4)
+//   RF-NARR-ENUM-01/02 the 5W2H numbering; the verdict continues it (F4, amended 2026-11-11)
 //   RF-NARR-CAP-03     a phase cap is journalled and degrades without partial prose
 //   RF-NARR-SYNTH-01   the synthesized reinforcement line is numbered + localized (F5)
 //
@@ -519,7 +519,7 @@ describe("RF-NARR-ENUM-01/02: the [REFLECTION] enumeration contract", () => {
       .filter((m): m is RegExpExecArray => m !== null)
       .map((m) => Number(m[1]));
 
-  it("RF-NARR-ENUM-01: scrambled 5W2H numbers are renumbered 1..N in canonical order and the verdict restarts at 1", async () => {
+  it("RF-NARR-ENUM-01: scrambled 5W2H numbers are renumbered 1..N in canonical order and the verdict continues at N+1", async () => {
     const scrambled =
       "9. [how] How is the greeting produced? Via print?\n" +
       "4. [what] What does the script do? It prints?\n" +
@@ -532,13 +532,13 @@ describe("RF-NARR-ENUM-01/02: the [REFLECTION] enumeration contract", () => {
       "pt-br",
     );
     const body = formatReflection(mergeReflectionStages(stageA, stageB, REFLECTION_INPUT, "pt-br"));
-    expect(numbered(body)).toEqual([1, 2, 3, 1]);
+    expect(numbered(body)).toEqual([1, 2, 3, 4]);
     const lines = body.split("\n").filter((l) => /^\d+\.\s/.test(l));
     expect(lines.map((l) => /\[([^\]]+)\]/.exec(l)?.[1])).toEqual(["what", "why", "how", "reforco"]);
     expect(lines.at(-1)).toMatch(/\[score:\s*\+8\]$/);
   });
 
-  it("RF-NARR-ENUM-01: a verdict the model numbered 7 is still published as item 1", async () => {
+  it("RF-NARR-ENUM-01: a verdict the model numbered 7 is published as the next item (N+1)", async () => {
     const stageA = await generateReflectionStageA(REFLECTION_INPUT, async () => PROSE, "lua");
     const stageB = await generateReflectionStageB(
       REFLECTION_INPUT,
@@ -546,8 +546,8 @@ describe("RF-NARR-ENUM-01/02: the [REFLECTION] enumeration contract", () => {
       "lua",
     );
     const body = formatReflection(mergeReflectionStages(stageA, stageB, REFLECTION_INPUT));
-    expect(numbered(body)).toEqual([1, 2, 1]);
-    expect(body).toMatch(/^1\. \[reinforcement\] Clean probe of the surface\. \[score: \+6\]$/m);
+    expect(numbered(body)).toEqual([1, 2, 3]);
+    expect(body).toMatch(/^3\. \[reinforcement\] Clean probe of the surface\. \[score: \+6\]$/m);
   });
 
   it("RF-NARR-ENUM-02: a degraded stage A yields exactly one numbered line — the localized verdict", async () => {

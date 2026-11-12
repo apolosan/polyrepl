@@ -229,7 +229,7 @@ function extractReinforcementLine(raw: string, uiLocale?: LocaleId): string | un
     .map((l) => l.trim())
     .filter((l) => l !== "");
   const marked = lines.find((l) => markers.some((m) => l.includes(m)));
-  if (marked !== undefined) return marked;
+  if (marked !== undefined) return `1. ${marked.replace(/^\d+\.\s*/, "")}`;
       // The prompt asks for "[score: ±N]" (with a space); the marker is accepted
     // with or without it, or a bare verdict line is dropped (2026-11-11).
     const scored = lines.find((l) => /\[score:\s*[+-]?\d+\]/.test(l));
@@ -269,6 +269,19 @@ export async function generateReflectionStageB(
 }
 
 /**
+ * RF-NARR-ENUM-03: number the verdict as the item after the last numbered prose
+ * axis (`7. [simplificar]` → `8. [reforco]`), whatever number the model gave it.
+ */
+function continueEnumeration(prose: string, verdict: string): string {
+  let last = 0;
+  for (const line of prose.split("\n")) {
+    const m = /^(\d+)\.\s/.exec(line);
+    if (m) last = Number(m[1]);
+  }
+  return `${last + 1}. ${verdict.replace(/^\d+\.\s*/, "")}`;
+}
+
+/**
  * Merge stage A + stage B into the [REFLECTION] result (RF-205/RF-206 hold;
  * the deterministic action line is rendered exactly once by formatReflection).
  */
@@ -283,7 +296,7 @@ export function mergeReflectionStages(
   if (stageA.llmUsed) {
     const tail =
       stageB.reinforcementLine !== undefined
-        ? stageB.reinforcementLine
+        ? continueEnumeration(stageA.analysis, stageB.reinforcementLine)
         : `(${stageBNotice(stageB.cause, uiLocale)})`;
     const analysis = `${stageA.analysis}\n${tail}`;
     return {
