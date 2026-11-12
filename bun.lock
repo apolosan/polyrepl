@@ -11,9 +11,6 @@
         "typescript": "^5.4.0",
         "vitest": "^2.1.9",
       },
-      "optionalDependencies": {
-        "typesafe-sdk": ">=0.6.0,<0.7",
-      },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
         "@sinclair/typebox": "*",

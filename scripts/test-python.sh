@@ -28,7 +28,7 @@ REUSE_VENV="${POLYREPL_TEST_PYTHON_VENV:-}"
 # exercise exit-code propagation through a stdlib-only sentinel. The caller
 # explicitly accepts responsibility for what the filtered test imports, so the
 # runner uses the host interpreter directly to avoid a 60-180s cold-start penalty
-# for venv creation + requirements.txt + keras/typesafe-sdk provisioning.
+# for venv creation + requirements.txt + keras provisioning.
 if [[ -n "${POLYREPL_TEST_PYTHON_FILTER:-}" && -z "$REUSE_VENV" ]]; then
   PYTHON="$SYSTEM_PYTHON"
 else
@@ -41,7 +41,7 @@ else
     if "$PYTHON" -c 'import ipykernel, keras, torch' >/dev/null 2>&1; then
       : # deps already present; skip creation and installation
     else
-      "$UV" pip install --python "$PYTHON" --requirements "$ROOT/src/python/requirements.txt" "keras>=3.8,<4" "numpy>=1.26,<2.5" "typesafe-sdk>=0.6.0,<0.7"
+      "$UV" pip install --python "$PYTHON" --requirements "$ROOT/src/python/requirements.txt" "keras>=3.8,<4" "numpy>=1.26,<2.5"
       if ! "$PYTHON" -c 'import torch' >/dev/null 2>&1;
       then "$UV" pip install --python "$PYTHON" --extra-index-url https://download.pytorch.org/whl/cpu 'torch>=2.8,<3'
       fi
@@ -52,7 +52,7 @@ else
 
     # The learning autoencoder tests exercise real offline training and inference, while explicitly
     # testing the degraded path with mocks. Keep Keras out of runtime requirements, but install it here.
-    "$UV" pip install --python "$PYTHON" --requirements "$ROOT/src/python/requirements.txt" "keras>=3.8,<4" "numpy>=1.26,<2.5" "typesafe-sdk>=0.6.0,<0.7"
+    "$UV" pip install --python "$PYTHON" --requirements "$ROOT/src/python/requirements.txt" "keras>=3.8,<4" "numpy>=1.26,<2.5"
     if ! "$PYTHON" -c 'import torch' >/dev/null 2>&1; then
       # GitHub-hosted runners do not ship Torch. Use the CPU-only wheel rather than the CUDA bundle.
       "$UV" pip install --python "$PYTHON" --extra-index-url https://download.pytorch.org/whl/cpu 'torch>=2.8,<3'

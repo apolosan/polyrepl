@@ -48,9 +48,6 @@
     "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\"",
     "test:all": "bun run test && bun run test:py"
   },
-  "optionalDependencies": {
-    "typesafe-sdk": ">=0.6.0,<0.7"
-  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@sinclair/typebox": "*"
