@@ -1,4 +1,5 @@
 // M4a — RF-27: window telemetry. The REAL signal (ctx.getContextUsage) is primary;
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // the chars/4 heuristic is the documented fallback (plan §1.1-RF20/§5-M4a).
 export interface WindowSample {
   turn: number;

@@ -1,4 +1,5 @@
 // src/repl/backend-sbcl-discovery.ts
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // Resolve SBCL executables on PATH and validate them with a bounded version probe.
 import { spawn } from "node:child_process";
 import { access, stat } from "node:fs/promises";

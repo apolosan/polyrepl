@@ -1,4 +1,5 @@
 // M7 — RF-22: Reflexion lite (Retry-with-rubric, plano §3-M7).
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // Each iteration: attempt -> critique via the sub-LLM (APPROVED ends it).
 export interface ReflectOptions {
   maxIters?: number; // default 3

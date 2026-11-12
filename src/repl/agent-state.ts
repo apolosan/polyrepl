@@ -1,4 +1,5 @@
 // src/repl/agent-state.ts
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // RF-AGENT-STATE-01..08: canonical AGENT_STATE schema + adapter surface
 // (legacy detection, migration, multi-backend round-trip).
 // Plan reference: docs/GENERAL_FIX_PLAN.md §3.1 (Memento + Adapter).

@@ -1,4 +1,5 @@
 // M1: the per-turn routing decision (a simple Strategy).
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // The feature flag LUAREPL_RLM=0 disables the globals injection (plan §5-M1 rollback).
 // The instance is PER TURN => the budget resets naturally (RF-16).
 import type { LLMBackend } from "./backend.js";

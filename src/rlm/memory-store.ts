@@ -1,4 +1,5 @@
 // M3 — RF-19: append-only local memory. A JSONL fact store + a keyword inverted index.
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // Simplified Data Partitioning (plan §3): no external deps (P-5).
 import * as fs from "node:fs";
 import * as path from "node:path";

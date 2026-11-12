@@ -1,4 +1,5 @@
 // src/clm/pressure.ts
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // RF-CLM-028: pressure tracking (simple state machine).
 // Pressure is derived from budget usage and is non-demoting (a high reading
 // stays high even if usage drops, until reset).

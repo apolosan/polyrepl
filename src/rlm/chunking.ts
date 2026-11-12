@@ -1,4 +1,5 @@
 // M2/M5 — RF-17: pure chunking strategies (Strategy pattern, plan §3).
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // Contracts: deterministic (same input => the same boundaries), and the
 // offsets are reconstructible by concatenating the texts.
 //

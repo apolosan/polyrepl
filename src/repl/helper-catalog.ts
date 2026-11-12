@@ -1,4 +1,5 @@
 // src/repl/helper-catalog.ts
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // RF-HELPER-PARITY-01..08: cross-language helper catalog.
 // Plan reference: docs/GENERAL_FIX_PLAN.md §3.2 (Façade + Adapter).
 //

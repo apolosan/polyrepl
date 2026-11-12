@@ -1,4 +1,5 @@
 // src/repl/consume-reflection.ts
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 //
 // Pure function: parse [REFLECTION] prose from polyrepl output and produce a
 // NextActionPlan that maximizes the next [reinforcement] score.

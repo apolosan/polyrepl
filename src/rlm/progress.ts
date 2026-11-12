@@ -1,4 +1,5 @@
 // M9-lite — RF-25: throttle de onUpdate para sub-chamadas longas (>2s), ~1 ev/s.
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // The pi-native Observer; it NEVER touches the output payload.
 import type { Clock } from "./resilience.js";
 

@@ -1,4 +1,5 @@
 // RF-WASM-01 — typed operations over the WASM core.
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 //
 // Each function returns `null` when the core is unavailable, which tells the
 // caller to use the TypeScript implementation. The TypeScript implementation

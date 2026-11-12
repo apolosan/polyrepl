@@ -1,4 +1,5 @@
 // M4b — RF-20: TRANSACTIONAL auto-compaction of working-set eras (NOT the session).
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // A backend failure => the error propagates BEFORE any write (working set intact).
 // RNF-18: target ratio >= 10x measured against the golden fixture.
 import * as fs from "node:fs";

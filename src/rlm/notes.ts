@@ -1,4 +1,5 @@
 // M4b — RF-21: notes persistentes em .agent/notes/*.md (frontmatter ts).
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 import * as fs from "node:fs";
 import * as path from "node:path";
 

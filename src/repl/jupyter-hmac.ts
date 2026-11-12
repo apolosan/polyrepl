@@ -1,4 +1,5 @@
 // RF-92 (plan §4.3/§10): Jupyter wire-message HMAC-SHA256 signing, byte
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // compatible with jupyter_client Session.sign: hmac over the concatenation of
 // the four compactly JSON-serialized parts (header|parent_header|metadata|
 // content) with the connection-file key. The bridge enforces verification on

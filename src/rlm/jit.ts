@@ -1,4 +1,5 @@
 // M2 (=M5) — RF-18: primitivos JIT sobre strings grandes no REPL.
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // Print-gating: peek/grep/partition devolvem FATIAS/metadata, nunca o corpo.
 class CtxVarNotFoundError extends Error {
   constructor(name: string) {

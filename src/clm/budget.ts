@@ -1,4 +1,5 @@
 // src/clm/budget.ts
+// DORMANT: no production importer; reachable from tests only (hygiene audit 2026-11-11).
 // RF-CLM-027: budget tracking (simple counter).
 // Tracks tokens used vs. tokens remaining; the CLM extension reads/writes
 // this via the session_persistence module (Commit 8) to keep the budget
