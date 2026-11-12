@@ -9,6 +9,8 @@ docs/*
 !docs/TIMEOUT_PLAN.md
 !docs/DEBUG_REPORT_2026-11-11.md
 !docs/FIX_PLAN_2026-11-11.md
+!docs/CODEBASE_SANITIZE_REPORT_2026-11-11.md
+!docs/CODEBASE_SANITIZE_APPLIED_2026-11-11.md
 
 # TODOS os diretórios ocultos (.pi/, .agent/, .vector-memory/, ...)
 .*/

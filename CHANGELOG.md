@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+## [0.29.1] - 2026-11-11
+
+### Changed
+- **Codebase hygiene pass** (no behavior change; plan `docs/CODEBASE_SANITIZE_REPORT_2026-11-11.md`, ledger
+  `docs/CODEBASE_SANITIZE_APPLIED_2026-11-11.md`) — removed compiler-verified unused imports/locals in `src/`
+  and tests, dropped `export` from 62 internal-only symbols, deleted never-referenced symbols (the four async
+  WASM ops in `src/wasm/ops.ts`, `isSyncCoreEnabled`, `resetTurnForTests`, four Lua `crypto` locals, five
+  Python defs), marked the 19 test-only modules with a `// DORMANT:` header, and stopped `test:py` from
+  writing bytecode into `src/python`.
+
+### Removed
+- The stale `typesafe-sdk` pin (`optionalDependencies` and `scripts/test-python.sh`): its only consumer, the
+  JEV/TypeSafeAI scoring path, was removed on 2026-11-07.
+
 ## [0.29.0] - 2026-11-11
 
 ### Fixed
