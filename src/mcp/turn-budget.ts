@@ -284,14 +284,3 @@ export function refundMcpTurnCall(explicitTurn?: McpTurnBudget | null): boolean 
     return false;
   }
 }
-
-// ---------------------------------------------------------------------------
-// F-SUBSYS-P3-01 (safe part): generic, family-agnostic aliases so other tool
-// families can opt into the SAME per-turn budget without a new module. The
-// actual call-site integration in src/tools/** is NOT DONE here: those files
-// are owned by other agents and changing them would alter the public tool
-// contract (see deliverable). The marker file / on-disk ledger is already
-// family-agnostic (turns/<id>.used).
-// ---------------------------------------------------------------------------
-// consumeTurnCall is defined above (family-aware).
-export const resetTurnForTests = resetMcpTurnForTests;

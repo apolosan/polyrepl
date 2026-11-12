@@ -31,11 +31,6 @@ export function setSyncCoreEnabled(enabled: boolean): void {
   syncEnabled = enabled;
 }
 
-/** True when the synchronous delegation is enabled. */
-export function isSyncCoreEnabled(): boolean {
-  return syncEnabled;
-}
-
 /** Report a core failure ONCE — a broken core must not spam the journal. */
 let warned = false;
 function reportCoreFailure(reason: unknown): void {
