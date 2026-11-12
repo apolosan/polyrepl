@@ -2,7 +2,7 @@
 // RF-CLM-044: recovery flow + status metric for continuity.
 import { existsSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadSessionState, type LiveContextStateLike } from "./session-persistence.js";
+import type { LiveContextStateLike } from "./session-persistence.js";
 
 export type RecoveryStatus = "ok" | "missing" | "corrupted";
 

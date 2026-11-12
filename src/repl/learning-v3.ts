@@ -17,7 +17,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { t } from "../i18n/index.js";
-import { BODIES_ENABLED_KEY } from "./learning-flag.js";
 import { effectiveStrictFollow } from "./strict-follow-flag.js";
 import { SYNTHESIZED_REINFORCEMENT_MARKER } from "./normalize-reflection.js";
 
@@ -130,9 +129,6 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
   const rec = readRecommendations(projectRoot);
   const lines = rec?.lines ?? [];
   if (!rec || rec.active !== true || lines.length === 0) return undefined;
-  // G3: no preamble; regime flag is preserved for back-compat but ignored in render.
-  const framingEnabled = readBodiesEnabledFlag(projectRoot);
-  const currentSignal = readCurrentSignal(projectRoot);
   // RF-SF-05: the strict-follow switch replaces the advisory notice with the
   // mandatory one (the default stays advisory).
   const notice = effectiveStrictFollow(projectRoot).recommended_actions
@@ -243,30 +239,6 @@ export function decompressBodyField(line: unknown): string | undefined {
     return decoded.toString("utf-8");
   } catch {
     return undefined;
-  }
-}
-
-// ---- Step 8 wire: rollback flag + [SITUATION] signal --------------------------------
-
-function readBodiesEnabledFlag(projectRoot?: string): boolean {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const p = path.join(root, ".agent", "polyrepl-state.json");
-    const st = JSON.parse(fs.readFileSync(p, "utf-8")) as Record<string, unknown>;
-    return st[BODIES_ENABLED_KEY] === true;
-  } catch {
-    return false;
-  }
-}
-
-function readCurrentSignal(projectRoot?: string): string {
-  try {
-    const sit = readSituation(projectRoot);
-    const text = typeof sit?.text === "string" ? sit.text.trim() : "";
-    if (text === "") return "this turn";
-    return text.slice(0, 120);
-  } catch {
-    return "this turn";
   }
 }
 

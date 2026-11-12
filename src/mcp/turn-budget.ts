@@ -60,13 +60,6 @@ interface ActiveTurn extends McpTurnBudget {
 let active: ActiveTurn | null = null;
 let lastPruneAt = 0;
 
-function exhaustedMessage(): string {
-  return (
-    `MCP call budget exhausted: this polyrepl execution allows exactly ${MCP_CALLS_PER_TURN} MCP tool call. ` +
-    "Wait for the next polyrepl execution before calling another MCP tool."
-  );
-}
-
 function unavailableMessage(reason: string): string {
   return (
     `MCP call budget unavailable for this polyrepl execution (${reason}); the tool was not executed. ` +

@@ -10,7 +10,6 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
-import { t } from "./i18n/index.js";
 import {
   applyToolActivationGuard,
   deactivateBuiltins,
@@ -20,7 +19,6 @@ import {
 } from "./tools/builtin-toggle.js";
 import { setToolRegistryApi } from "./repl/builtin-guard.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
-import { liveContextTool } from "./clm/live-context-tool.js";
 import { installClmEarlyHooks, registerClmSurface } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
 import {
@@ -28,8 +26,6 @@ import {
   getClmSnapshotForSession,
   setClmSnapshotForSession,
   clmSessionId,
-  getClmBufferSize,
-  resetClmSessionForTests,
 } from "./clm/live-context-tool.js";
 import { renderContextDocument } from "./clm/context-document.js";
 import { findLatestLiveContextState, initialLiveContextState, LIVE_CONTEXT_STATE } from "./clm/state.js";
@@ -37,7 +33,6 @@ import { digestMessages } from "./clm/projection.js";
 import { isLiveContextMessage } from "./clm/types.js";
 import { rotateDebugLogSync, defaultDebugLogPath } from "./clm/debug.js";
 import { writeMirrorForSession } from "./clm/mirror-store.js";
-import { recallClmActive } from "./clm/clm-flag.js";
 import {
   detectClmProvider,
   detectClmProviderWithRegistry,

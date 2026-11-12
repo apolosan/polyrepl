@@ -44,7 +44,6 @@ import {
   generateReflectionStageB,
   mergeReflectionStages,
   type ReflectionStageA,
-  type ReflectionStageB,
 } from "./reflection-stages.js";
 import {
   NARRATIVE_ANSWER_TOKENS,

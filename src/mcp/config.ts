@@ -123,11 +123,6 @@ function expandRecord(
   return out;
 }
 
-interface RawEntry {
-  raw: Record<string, unknown>;
-  source: string;
-}
-
 function isOverrideOnly(raw: Record<string, unknown>): boolean {
   return raw.command === undefined && raw.url === undefined && raw.type === undefined;
 }

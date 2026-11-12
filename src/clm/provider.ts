@@ -86,16 +86,6 @@ export function matchesPiClmSpec(spec: string): boolean {
   return base === "pi-clm";
 }
 
-/** pi's exclusion syntax: `-<spec>` / `!<path>` disables a package. */
-function isForceExcluded(spec: string): boolean {
-  const s = String(spec ?? "").trim();
-  return s.startsWith("-") || s.startsWith("!");
-}
-
-function forceExcludesPiClm(extensions: readonly string[]): boolean {
-  return extensions.some((e) => isForceExcluded(e) && matchesPiClmSpec(e.replace(/^[-!]/, "")));
-}
-
 /**
  * Is pi-clm PRESENT in this pi installation?
  *

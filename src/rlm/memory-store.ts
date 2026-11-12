@@ -18,8 +18,6 @@ interface IndexFile {
 const tokenize = (text: string): string[] =>
   text.toLowerCase().split(/[^a-zà-ÿ0-9]+/i).filter((w) => w.length > 0);
 
-const EMPTY_INDEX: IndexFile = { nextId: 1, postings: {} };
-
 export interface MemoryStore {
   store(text: string, meta?: Record<string, unknown>): MemoryEntry;
   search(query: string, opts?: { limit?: number }): MemoryEntry[];

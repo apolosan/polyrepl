@@ -1,6 +1,5 @@
 // src/clm/size-trailer.ts
 // RF-CLM-038: size trailer (annotate block when over 50KB / 2000 lines).
-import type { DocumentBlock } from "./types.js";
 
 export const MAX_BLOCK_BYTES = 50000;
 export const MAX_BLOCK_LINES = 2000;

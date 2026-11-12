@@ -22,7 +22,6 @@ import {
   NdjsonDecoder,
   encodeResponse,
   parseRequest,
-  type FrameKind,
   type FrameResponse,
   type FrameTurn,
 } from "./frame-codec.js";

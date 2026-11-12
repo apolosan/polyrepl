@@ -274,13 +274,6 @@ export function acquireNarrativeGate(
   });
 }
 
-/** Real timers, unref'd: a pending rung timer never keeps the process alive. */
-const realSetTimeout = (fn: () => void, ms: number): unknown => {
-  const h = setTimeout(fn, ms) as unknown as { unref?: () => void };
-  h.unref?.();
-  return h;
-};
-const realClearTimeout = (h: unknown): void => clearTimeout(h as ReturnType<typeof setTimeout>);
 
 
 export function narrativeQueryFor(

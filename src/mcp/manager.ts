@@ -107,7 +107,6 @@ interface ServerState {
 }
 
 const DEFAULT_IDLE_MS = 600_000;
-const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const BREAKER_THRESHOLD = 3;
 const BREAKER_COOLDOWN_MS = 60_000;
 const CATALOG_FILE = "catalog.json";

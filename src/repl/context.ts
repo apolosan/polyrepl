@@ -24,7 +24,7 @@ import { NarrativeDeadlineExceededError, type NarrativeDeadline } from "./narrat
 // fence-line + control-char strip the [SITUATION] path uses — a fence line inside
 // the body would close the [CONTEXT] fence early and swallow the following sections.
 import { normalizeSituation } from "./situation.js";
-import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
+import { isReasoningOnlyNarrative } from "./narrative-text.js";
 import { parseContextReadOutputViaCoreSync } from "../wasm/sync-ops.js";
 /** RNF-22: hard cap for any context (specific or general), in chars. */
 export const CONTEXT_CAP = 1500;
