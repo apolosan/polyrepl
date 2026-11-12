@@ -46,7 +46,7 @@ export function readEvents(logPath: string): JournalEvent[] {
 /** Shared journal location, relative to the project root. */
 export const JOURNAL_REL_PATH = ".agent/events.log";
 /** Hard per-line budget: an event is a signal, never a payload. */
-export const LEARNING_EVENT_MAX_BYTES = 300;
+const LEARNING_EVENT_MAX_BYTES = 300;
 
 export type LearningEventName = "proactive_surfaced" | "bundle_sync" | "veto" | "libs_probe" | "libs_ensure";
 

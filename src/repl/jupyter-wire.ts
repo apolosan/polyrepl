@@ -89,7 +89,7 @@ export function parseBridgeLine(line: string): BridgeLine {
 }
 
 /** Host->bridge command frame: ONE physical line with a hex-JSON body. */
-export function buildCmd(op: string, extra?: Record<string, unknown>): string {
+function buildCmd(op: string, extra?: Record<string, unknown>): string {
   const body = JSON.stringify({ op, ...extra });
   return `<<PYREPL:CMD:${hexEncode(body)}>>`;
 }

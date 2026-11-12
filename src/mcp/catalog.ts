@@ -43,7 +43,7 @@ function stateTag(status: McpServerStatus): string {
  * servers stay visible so the agent can explain why a server is unreachable.
  */
 /** RF-NMCP-019: max tool names rendered per server (envelope budget). */
-export const MAX_TOOLS_PER_SERVER = 8;
+const MAX_TOOLS_PER_SERVER = 8;
 
 export function renderMcpSection(
   statuses: readonly McpServerStatus[],

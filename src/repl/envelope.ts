@@ -429,7 +429,7 @@ export function buildCollapsedPreview(
 // RF-308 + audit patch P-03: [INTELLIGENCE] envelope section. Optional,
 // between [STATE] and [INPUT], hard-capped at 600 chars. When the cap is
 // exceeded, a truncation marker is appended on a single line.
-export const INTELLIGENCE_CAP_CHARS = 600;
+const INTELLIGENCE_CAP_CHARS = 600;
 
 interface IntelligenceSection {
   advice: {

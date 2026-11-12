@@ -115,7 +115,7 @@ export type PolyreplLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "she
 /** Persisted "last-used" language so a session's next call picks up where it left off. */
 const LAST_USED_KEY = "__polyrepl_last_used_language__";
 /** RF-SH-005/RF-SH-023: explicit shell opt-in flag (default OFF per plan + audit). */
-export const SHELL_ACTIVE_KEY = "__polyrepl_shell_active__";
+const SHELL_ACTIVE_KEY = "__polyrepl_shell_active__";
 
 // RF-CACHE: in-memory cache layer, keyed by project root.
 // The cache mirrors file semantics: each projectRoot has its own cached

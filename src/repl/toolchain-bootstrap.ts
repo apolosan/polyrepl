@@ -115,15 +115,15 @@ export interface ProvisionDeps {
   which: (bin: string) => string | null;
 }
 
-export const JULIA_VERSION = "1.10.10";
-export const SBCL_VERSION = "2.4.0";
+const JULIA_VERSION = "1.10.10";
+const SBCL_VERSION = "2.4.0";
 
 /** Failed attempts are not retried for this long unless forced. */
 export const RETRY_WINDOW_MS = 6 * 60 * 60 * 1000;
 /** A provisioning lock older than this is considered stale and reclaimed. */
-export const LOCK_STALE_MS = 30 * 60 * 1000;
-export const STATE_FILE_NAME = "state.json";
-export const LOCK_FILE_NAME = ".lock";
+const LOCK_STALE_MS = 30 * 60 * 1000;
+const STATE_FILE_NAME = "state.json";
+const LOCK_FILE_NAME = ".lock";
 
 // ---------------------------------------------------------------------------
 // Pure resolvers
@@ -198,11 +198,11 @@ export function stateFilePath(root: string): string {
   return join(root, STATE_FILE_NAME);
 }
 
-export function toolDir(root: string, target: ToolchainTarget): string {
+function toolDir(root: string, target: ToolchainTarget): string {
   return join(root, target.dirName);
 }
 
-export function toolBinPath(root: string, target: ToolchainTarget): string {
+function toolBinPath(root: string, target: ToolchainTarget): string {
   return join(toolDir(root, target), target.binRelPath);
 }
 
@@ -686,7 +686,7 @@ export function autoProvisionToolchains(opts: { onNotice?: (message: string) => 
 
 /** Test isolation: forget the in-flight promise. */
 /** State-file key written by scripts/postinstall.mjs (TOOLSURF-F07). */
-export const POSTINSTALL_MARKER_KEY = "__polyrepl_binaries_postinstall__";
+const POSTINSTALL_MARKER_KEY = "__polyrepl_binaries_postinstall__";
 
 /** Best-effort read of the postinstall outcome marker (never throws). */
 function readPostinstallMarker(projectRoot: string, deps: ProvisionDeps): string | undefined {

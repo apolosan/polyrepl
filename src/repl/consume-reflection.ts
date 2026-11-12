@@ -48,7 +48,7 @@ export type RiskLevel = "minimal" | "low" | "moderate" | "high";
  * this order; any new key MUST be added here in its canonical slot, not at
  * the end.
  */
-export const CANONICAL_SUBSECTIONS = [
+const CANONICAL_SUBSECTIONS = [
   "what",
   "who",
   "when",

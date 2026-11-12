@@ -20,8 +20,8 @@ import { t } from "../i18n/index.js";
 import { effectiveStrictFollow } from "./strict-follow-flag.js";
 import { SYNTHESIZED_REINFORCEMENT_MARKER } from "./normalize-reflection.js";
 
-export const V3_STATUS_REL = path.join(".agent", "learning", "v3_status.json");
-export const RECOMMENDATIONS_REL = path.join(".agent", "learning", "recommendations.json");
+const V3_STATUS_REL = path.join(".agent", "learning", "v3_status.json");
+const RECOMMENDATIONS_REL = path.join(".agent", "learning", "recommendations.json");
 export const SITUATION_REL = path.join(".agent", "learning", "situation.json");
 /** RNF-2003: the [SITUATION] body mirrors the [CONTEXT] cap. */
 export const SITUATION_BODY_MAX = 1500;
@@ -29,7 +29,7 @@ export const SITUATION_BODY_MAX = 1500;
 export const RECOMMENDED_BODY_MAX = 4000;
 
 /** RNF-2016: per-item narrative floor kept when the body budget has to be shared by k items. */
-export const RECOMMENDED_ITEM_MIN = 160;
+const RECOMMENDED_ITEM_MIN = 160;
 
 export interface V3Status {
   action_universe_size?: number;
@@ -98,7 +98,7 @@ export function v3SectionLabels(): { situation: string; recommended: string } {
   return { situation: t("env.section.SITUATION"), recommended: t("env.section.RECOMMENDED_ACTIONS") };
 }
 
-export function readV3Status(projectRoot?: string): V3Status | undefined {
+function readV3Status(projectRoot?: string): V3Status | undefined {
   return readJson<V3Status>(V3_STATUS_REL, projectRoot);
 }
 
@@ -186,7 +186,7 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
  * RNF-2016: hard clamp for a single narrative inside the [RECOMMENDED_ACTIONS] body budget.
  * Truncation is marked with an ellipsis so the agent can tell a clamped narrative from a short one.
  */
-export function clampNarrative(text: string, cap: number): string {
+function clampNarrative(text: string, cap: number): string {
   if (cap <= 0) return "";
   if (text.length <= cap) return text;
   return text.slice(0, Math.max(1, cap - 1)) + "\u2026";

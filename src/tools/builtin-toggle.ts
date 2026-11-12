@@ -138,7 +138,7 @@ export function deactivateBuiltins(api: BuiltinToggleApi): ToggleResult {
 }
 
 /** RF-111: re-add built-ins to the active set, preserving the current selection. */
-export function activateBuiltins(api: BuiltinToggleApi): ToggleResult {
+function activateBuiltins(api: BuiltinToggleApi): ToggleResult {
   const builtins = builtinNames(api);
   const active = new Set(api.getActiveTools());
   const missing = [...builtins].filter((n) => !active.has(n));
@@ -281,7 +281,7 @@ export function polyreplToolCallGate(
 
 // RF-322: bare `language` (no id) — list every available locale, mark the active one,
 // localized. Performs NO state write.
-export function handleLanguageList(): ToggleResult {
+function handleLanguageList(): ToggleResult {
   const active = recallLocale();
   const locales = listLocales();
   const lines: string[] = [t("language.listHeader"), ""];
@@ -296,7 +296,7 @@ export function handleLanguageList(): ToggleResult {
 
 // RF-323/RF-327: handle `language <id>` — switch + persist + confirm in the NEW locale.
 // Errors come back as ToggleResult with changed=false so the caller can warn.
-export function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
+function handleLanguageSwitch(rawId: string | undefined): ToggleResult {
   const norm = normalizeLocaleId(rawId);
   if (!norm) {
     const ids = listLocales().map((l) => l.id).join(", ");
@@ -351,7 +351,7 @@ const MENU_BACKENDS = ['lua', 'python', 'js', 'julia', 'lisp', 'shell'] as const
 const TOOLS_USAGE =
   "usage: /polyrepl tools on|off (activates or deactivates BOTH tool families — builtin and extension — in one command; equivalent to /polyrepl builtin on|off followed by /polyrepl extension on|off)";
 
-export function handleToolsSubcommand(
+function handleToolsSubcommand(
   parts: string[],
   api: BuiltinToggleApi,
   projectRoot?: string,

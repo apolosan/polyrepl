@@ -275,7 +275,7 @@ export interface SubLlmToolCall {
 }
 
 /** Extract ToolCall blocks from an AssistantMessage (RF-220-aware). */
-export function extractToolCalls(message: AssistantMessage): SubLlmToolCall[] {
+function extractToolCalls(message: AssistantMessage): SubLlmToolCall[] {
   const out: SubLlmToolCall[] = [];
   const content = Array.isArray(message?.content) ? message.content : [];
   for (const block of content) {
@@ -981,7 +981,7 @@ export function buildProviderOptions(
 }
 
 /** RF-NARR-AGNOSTIC-05: the per-model key of the learned reasoning reserve. */
-export function reasoningModelKey(model: unknown): string | undefined {
+function reasoningModelKey(model: unknown): string | undefined {
   if (!model || typeof model !== "object") return undefined;
   const m = model as { provider?: unknown; id?: unknown };
   return typeof m.id === "string" && m.id.length > 0

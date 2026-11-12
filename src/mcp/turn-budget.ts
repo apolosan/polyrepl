@@ -35,7 +35,7 @@ export const MCP_CALLS_PER_TURN = 1;
 /** Env-var prefix for per-family allowances (F-SUBSYS-P3-01 safe part). */
 export const TURN_FAMILY_ALLOWANCE_ENV_PREFIX = "POLYREPL_TURN_ALLOWANCE_";
 /** Marker suffix; the turn id is the base name. */
-export const TURN_MARKER_SUFFIX = ".used";
+const TURN_MARKER_SUFFIX = ".used";
 /** Orphan markers (crashed hosts) are swept after this TTL. */
 export const TURN_MARKER_TTL_MS = 6 * 60 * 60 * 1000;
 /** Env vars carried to the out-of-process CLI shim. */

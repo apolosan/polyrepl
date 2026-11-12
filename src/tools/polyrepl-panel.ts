@@ -467,7 +467,7 @@ export function shouldOpenPolyreplPanel(ctx: unknown): boolean {
 }
 
 /** RNF-330-PANEL-7: identical overlay geometry to the `/clm` panel. */
-export function polyreplPanelOverlayOptions(): {
+function polyreplPanelOverlayOptions(): {
   overlay: boolean;
   overlayOptions: { anchor: string; width: string; minWidth: number; maxHeight: string; margin: number };
 } {

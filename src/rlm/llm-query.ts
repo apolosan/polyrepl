@@ -62,14 +62,14 @@ export interface BudgetState {
 /** Deterministic chars/4 estimate (precision is not the goal; documented in plan M2). */
 const estimateTokens = (s: string): number => Math.ceil(s.length / 4);
 
-export class BudgetExceededError extends Error {
+class BudgetExceededError extends Error {
   constructor(limit: number) {
     super(`BUDGET_EXCEEDED: limite de ${limit} sub-chamadas por turno atingido`);
     this.name = "BudgetExceededError";
   }
 }
 
-export class DepthExceededError extends Error {
+class DepthExceededError extends Error {
   constructor(depth: number, limit: number) {
     super(`RLM_DEPTH_EXCEEDED: depth=${depth} excede max_depth=${limit}`);
     this.name = "DepthExceededError";

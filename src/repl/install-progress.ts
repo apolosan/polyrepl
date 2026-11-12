@@ -37,7 +37,7 @@ export interface ProgressState {
 
 const BLOCKS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-export const MIN_REDRAW_MS = 120;
+const MIN_REDRAW_MS = 120;
 
 export function createProgress(startedAt: number): ProgressState {
   return { phase: "idle", total: 0, done: 0, failed: 0, deferred: 0, startedAt, lastEventAt: startedAt,

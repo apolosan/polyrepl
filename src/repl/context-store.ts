@@ -133,7 +133,7 @@ export function suggestMnemonicKey(
 }
 
 /** SHA-256 hex digest (16+ chars) of a UTF-8 string. */
-export function hashBody(body: string): string {
+function hashBody(body: string): string {
   return crypto.createHash("sha256").update(body, "utf8").digest("hex").slice(0, 32);
 }
 

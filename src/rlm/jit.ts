@@ -1,6 +1,6 @@
 // M2 (=M5) — RF-18: primitivos JIT sobre strings grandes no REPL.
 // Print-gating: peek/grep/partition devolvem FATIAS/metadata, nunca o corpo.
-export class CtxVarNotFoundError extends Error {
+class CtxVarNotFoundError extends Error {
   constructor(name: string) {
     super(`CTX_VAR_NOT_FOUND: ${name}`);
     this.name = "CtxVarNotFoundError";

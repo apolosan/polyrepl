@@ -36,15 +36,15 @@ import {
 export const NARRATIVE_PROBE_DIR = ".agent/probe";
 
 /** The provider ceiling every cell asks for (pi-ai's MIN_ANSWER_TOKENS floor). */
-export const NARRATIVE_PROBE_MAX_TOKENS = 1024;
+const NARRATIVE_PROBE_MAX_TOKENS = 1024;
 /** The thinking budget today's request sends. */
-export const NARRATIVE_PROBE_THINKING_TOKENS = 256;
+const NARRATIVE_PROBE_THINKING_TOKENS = 256;
 /** The reasoning effort today's request sends. */
-export const NARRATIVE_PROBE_REASONING_EFFORT = "minimal";
+const NARRATIVE_PROBE_REASONING_EFFORT = "minimal";
 /** How many consecutive runs the p95 cells (P7, P8) perform. */
-export const NARRATIVE_PROBE_REPEATS = 20;
+const NARRATIVE_PROBE_REPEATS = 20;
 /** How many DISTINCT prompts the p95 cells rotate over. */
-export const NARRATIVE_PROBE_PROMPTS = 5;
+const NARRATIVE_PROBE_PROMPTS = 5;
 
 /** The provider request shape of one probe cell. */
 export interface ProbeRequestShape {

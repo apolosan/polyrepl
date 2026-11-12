@@ -35,7 +35,7 @@ import type {
  * startup (~6-10 ms measured) beats the bun CLI one-shot (~343 ms) by two orders of
  * magnitude. The program contains no single quote so it can be embedded with shellSingleQuote.
  */
-export const MCP_SOCKET_CLIENT_PY = [
+const MCP_SOCKET_CLIENT_PY = [
   "import json,os,socket,sys",
   "sock,tok,tid,tdir,op=sys.argv[1:6]",
   "rest=sys.argv[6:]",
@@ -56,7 +56,7 @@ export const MCP_SOCKET_CLIENT_PY = [
 ].join("\n");
 
 /** Quote arbitrary text as ONE bash word (single quotes, embedded quotes escaped). */
-export function shellSingleQuote(value: string): string {
+function shellSingleQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 

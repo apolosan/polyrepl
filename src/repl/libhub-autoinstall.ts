@@ -23,7 +23,7 @@ import { t } from "../i18n/index.js";
 export const LIBHUB_DIR_REL = path.join(".agent", "libhub");
 export const LIBHUB_OVERLAY_REL = path.join(LIBHUB_DIR_REL, "autoinstall.requirements.txt");
 export const LIBHUB_READY_REL = path.join(LIBHUB_DIR_REL, "autoinstall.ready");
-export const LIBHUB_STATE_REL = path.join(LIBHUB_DIR_REL, "autoinstall.json");
+const LIBHUB_STATE_REL = path.join(LIBHUB_DIR_REL, "autoinstall.json");
 /** RF-1010: env var the command writes into the child it spawns — the only installation entry point. */
 export const INSTALL_TOKEN_ENV = "PYREPL_LIBHUB_INSTALL_TOKEN";
 /** Bounded excerpt kept from a failed child, so a message stays one line and token-cheap. */

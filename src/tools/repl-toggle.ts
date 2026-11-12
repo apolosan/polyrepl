@@ -95,7 +95,7 @@ export function activateRepl(
  * with the consolidated tool, that would deactivate BOTH backends at once and
  * lock out the agent's only action surface.
  */
-export function deactivateRepl(
+function deactivateRepl(
   api: BuiltinToggleApi,
   lang: ReplLanguage,
   projectRoot?: string,

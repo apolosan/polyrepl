@@ -20,7 +20,7 @@ export const CATALOGS: Record<LocaleId, Record<string, string>> = {
 };
 
 /** RF-322: locale registry (Registry pattern) — id + native label. */
-export const LIST_LOCALES: ReadonlyArray<{ id: LocaleId; label: string }> = EN_LOCALES;
+const LIST_LOCALES: ReadonlyArray<{ id: LocaleId; label: string }> = EN_LOCALES;
 
 /**
  * Mirror rememberLanguage: per-root in-memory cache, write-through to disk.

@@ -941,11 +941,11 @@ export function getHelpersPreamble(language: "lua" | "python" | "js" | "julia" |
 /** D39: idle bound for an unconsumed pre-warmed session (no leak when turns stop). */
 export const ROLLOVER_IDLE_MS = 120_000;
 /** Graceful-exit window before SIGKILL. Matches the historical kill() 3 s. */
-export const ROLLOVER_GRACE_MS = 3_000;
+const ROLLOVER_GRACE_MS = 3_000;
 /** Bound for confirmed tree termination. Rollover/shutdown never hang past this per session. */
-export const ROLLOVER_CONFIRM_MS = 10_000;
+const ROLLOVER_CONFIRM_MS = 10_000;
 /** Confirmation poll interval. */
-export const ROLLOVER_CONFIRM_POLL_MS = 50;
+const ROLLOVER_CONFIRM_POLL_MS = 50;
 /** Bound for awaiting in-flight pre-warm boots during shutdown (late arrivals self-terminate). */
 export const ROLLOVER_SHUTDOWN_SETTLE_MS = 5_000;
 

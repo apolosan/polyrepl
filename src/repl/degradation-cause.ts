@@ -54,7 +54,7 @@ export const NARRATIVE_DEGRADATION_CAUSES: readonly NarrativeDegradationCause[] 
  * its refusal (`firstCause`). `truncated` is a provider failure the base
  * taxonomy files under `provider`; it is named only when the ladder proved it.
  */
-export const NARRATIVE_CARRIED_CAUSES: readonly NarrativeDegradationCause[] = ["truncated"];
+const NARRATIVE_CARRIED_CAUSES: readonly NarrativeDegradationCause[] = ["truncated"];
 
 /** Every rung of the quality ladder. */
 export const NARRATIVE_QUALITY_LADDER: readonly NarrativeQuality[] = [

@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 /** Project-relative location of the persisted general context. */
-export const LAST_CONTEXT_REL = path.join(".agent", "learning", "last-context.json");
+const LAST_CONTEXT_REL = path.join(".agent", "learning", "last-context.json");
 
 /** Persist the new general for the NEXT turn's pre-script situation (atomic). */
 export function writeLastGeneral(projectRoot: string, general: string, turn: number): void {

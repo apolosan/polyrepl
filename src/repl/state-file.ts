@@ -23,7 +23,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 /** Reserved file name inside `.agent/` shared by every state writer. */
-export const SHARED_STATE_FILE = "polyrepl-state.json";
+const SHARED_STATE_FILE = "polyrepl-state.json";
 
 export type StateFileStatus = "ok" | "missing" | "corrupt";
 

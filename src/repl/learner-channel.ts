@@ -66,7 +66,7 @@ export interface LearnerChannelOptions extends Partial<LearnerWorkerOptions> {
 }
 
 /** Same ceiling the sync invoker used (`LEARNER_CLI_TIMEOUT_MS`). */
-export const DEFAULT_LEARNER_CHANNEL_TIMEOUT_MS = 25_000;
+const DEFAULT_LEARNER_CHANNEL_TIMEOUT_MS = 25_000;
 
 /** Protocol line separator, built without a source escape. */
 const LF = String.fromCharCode(10);
@@ -98,7 +98,7 @@ function resolveOptions(opts: LearnerChannelOptions): ResolvedChannelOptions {
 }
 
 /** Serialize only the fields the worker knows; `undefined` stays off the wire. */
-export function encodeLearnerRequest(request: LearnerRequest): string {
+function encodeLearnerRequest(request: LearnerRequest): string {
   const payload: Record<string, unknown> = { op: request.op, projectRoot: request.projectRoot };
   if (request.envText !== undefined) payload.envText = request.envText;
   if (request.actionText !== undefined) payload.actionText = request.actionText;
@@ -109,7 +109,7 @@ export function encodeLearnerRequest(request: LearnerRequest): string {
 }
 
 /** Translate one protocol line; never throws. */
-export function decodeLearnerResponse(line: string): LearnerChannelResult {
+function decodeLearnerResponse(line: string): LearnerChannelResult {
   let payload: unknown;
   try {
     payload = JSON.parse(line);
@@ -134,7 +134,7 @@ function pythonPathFor(runtimeDir: string, env: NodeJS.ProcessEnv): string {
 }
 
 /** Real worker: `python -u -m learning.worker` with the caller's argv prefix (uv-aware). */
-export function spawnLearnerWorker(options: LearnerWorkerOptions): LearnerWorkerHandle {
+function spawnLearnerWorker(options: LearnerWorkerOptions): LearnerWorkerHandle {
   const argv = [...(options.argvPrefix ?? []), "-u", "-m", "learning.worker"];
   const env: NodeJS.ProcessEnv = {
     ...(options.env ?? process.env),

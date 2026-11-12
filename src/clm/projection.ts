@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
  * F-15 / P-14: filter out messages that should not invalidate a checkpoint.
  * bashExecution commands are noise for projection digest; exclude them.
  */
-export function selectVisibleMessages(messages: LiveContextMessage[]): LiveContextMessage[] {
+function selectVisibleMessages(messages: LiveContextMessage[]): LiveContextMessage[] {
   return messages.filter((m) => !(m.role === 'bashExecution' && m.excludeFromContext === true));
 }
 

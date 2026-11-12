@@ -11,7 +11,7 @@
 import type { McpManager } from "./manager.js";
 import type { McpErrorClass } from "./transport.js";
 
-export const MCP_HOST_KINDS = ["mcp_servers", "mcp_tools", "mcp_call"] as const;
+const MCP_HOST_KINDS = ["mcp_servers", "mcp_tools", "mcp_call"] as const;
 export type McpHostKind = (typeof MCP_HOST_KINDS)[number];
 
 export function isMcpHostKind(kind: string): kind is McpHostKind {

@@ -10,7 +10,7 @@
 export const MAX_FRAME_BYTES = 1024 * 1024;
 
 export type FrameKind = "mcp_servers" | "mcp_tools" | "mcp_call";
-export const FRAME_KINDS: readonly FrameKind[] = ["mcp_servers", "mcp_tools", "mcp_call"];
+const FRAME_KINDS: readonly FrameKind[] = ["mcp_servers", "mcp_tools", "mcp_call"];
 
 /** RF-CONF-10: the turn budget travels with the request so the broker can enforce it. */
 export interface FrameTurn {

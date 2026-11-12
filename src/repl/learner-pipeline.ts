@@ -394,7 +394,7 @@ export const RECOMMEND_CAP_MS = 1_000;
  * the narrative budget: the crossing turn legitimately runs ~10 s of local
  * AE + clustering work, so the shared 1 s narrative cap must never apply.
  */
-export const RECOMMEND_BACKGROUND_BUDGET_MS = 30_000;
+const RECOMMEND_BACKGROUND_BUDGET_MS = 30_000;
 /**
  * RNF-SF-01: the [REFLECTION] phase has its OWN cap. The sub-LLM call is bounded
  * by it (and by the shared deadline), so the agent never waits longer than this

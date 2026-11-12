@@ -20,9 +20,9 @@ export const REASONING_RESERVE_MAX_TOKENS = 6144;
  */
 export const REASONING_RESERVE_SEED_TOKENS = 1024;
 /** Headroom over the reasoning a complete answer showed. */
-export const REASONING_RESERVE_HEADROOM = 1.25;
+const REASONING_RESERVE_HEADROOM = 1.25;
 /** Release factor per complete answer that needed less room. */
-export const REASONING_RESERVE_RELEASE = 0.9;
+const REASONING_RESERVE_RELEASE = 0.9;
 
 export interface ReasoningObservation {
   /** The ceiling the request actually carried. */

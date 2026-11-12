@@ -33,7 +33,7 @@ export type ClmProviderSource =
  * domain — the detection is CAPABILITY-based, not identity-based, so a fork of
  * pi-clm under any name is recognized too.
  */
-export const CLM_TOOL_NAMES = ["live_context", "live_context_annotate", "live_context_recall"] as const;
+const CLM_TOOL_NAMES = ["live_context", "live_context_annotate", "live_context_recall"] as const;
 
 export interface ClmProviderResolution {
   /** Which implementation owns the CLM domain. */
@@ -76,7 +76,7 @@ export interface ClmProviderInput {
  * `@lolipopshock/pi-clm`) or a path whose last segment is `pi-clm`.
  * It MUST never match polyrepl.
  */
-export function matchesPiClmSpec(spec: string): boolean {
+function matchesPiClmSpec(spec: string): boolean {
   const raw = String(spec ?? "").trim().toLowerCase();
   if (raw === "") return false;
   if (raw.includes("polyrepl")) return false;

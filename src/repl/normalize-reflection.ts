@@ -111,7 +111,7 @@ function buildMarkerResolver(locale?: LocaleId): (marker: string) => ReflectionA
 // O(axes × locales) ≈ 20 ops, negligible, but caching keeps the hot path
 // allocation-free.
 const _resolverCache = new Map<string, (marker: string) => ReflectionAxis | null>();
-export function getResolver(locale?: LocaleId): (marker: string) => ReflectionAxis | null {
+function getResolver(locale?: LocaleId): (marker: string) => ReflectionAxis | null {
   const key = locale ?? "__any__";
   let r = _resolverCache.get(key);
   if (r === undefined) {

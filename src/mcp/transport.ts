@@ -45,7 +45,7 @@ export interface McpTransport {
   close(): void;
 }
 
-export const MCP_PROTOCOL_VERSION = "2025-06-18";
+const MCP_PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_INFO = { name: "polyrepl-native-mcp", version: "1.0.0" };
 
 // ---------------------------------------------------------------------------
