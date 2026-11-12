@@ -82,6 +82,8 @@ if [[ -n "${POLYREPL_TEST_PYTHON_FILTER:-}" ]]; then
 fi
 export POLYREPL_TEST_PYTHON="$PYTHON"
 export KERAS_BACKEND=torch
+# Keep bytecode out of the source tree (parity with vitest.config.ts env).
+export PYTHONDONTWRITEBYTECODE=1
 # Make direct imports of modules under src/python work in every standalone test process.
 export PYTHONPATH="$ROOT/src/python${PYTHONPATH:+:$PYTHONPATH}"
 # RNF-2011 (runner): parallel jobs are configurable because some batteries spawn
