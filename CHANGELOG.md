@@ -13,6 +13,8 @@
 ### Removed
 - The stale `typesafe-sdk` pin (`optionalDependencies` and `scripts/test-python.sh`): its only consumer, the
   JEV/TypeSafeAI scoring path, was removed on 2026-11-07.
+- `tests/unit/python/advisor_prompt_recommendations.test.py` and the inert credential-store block in
+  `src/python/preamble.py`: both depended on modules deleted by the 2026-11-07 JEV removal (`test:py` was red).
 
 ## [0.29.0] - 2026-11-11
 
