@@ -4,7 +4,6 @@ Synthesis is template-first and deterministic (audit P-11: generated code that h
 worse than none), and the proactive surface is rate-limited to ONE line per session and never
 twice for the same cluster (plan B10).
 """
-import hashlib
 
 
 def _stage_verbs(cluster: dict) -> list:
@@ -101,6 +100,3 @@ class SurfaceState:
         return True
 
 
-def cluster_fingerprint(cluster: dict) -> str:
-    payload = "|".join(_stage_verbs(cluster)) + f"|{cluster.get('id', 0)}"
-    return hashlib.blake2b(payload.encode("utf-8"), digest_size=6).hexdigest()

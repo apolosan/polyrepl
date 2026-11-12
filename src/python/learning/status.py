@@ -246,6 +246,3 @@ def _same_card(left, right) -> bool:
     return strip(left) == strip(right)
 
 
-def refresh_card(project_root: str, reason: str = "refresh", duration_ms: int = 0) -> str:
-    """S4: rebuild the card from the store while PRESERVING pending proposals; write only on change."""
-    return write_card(project_root, {"status": reason}, duration_ms)

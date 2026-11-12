@@ -49,12 +49,3 @@ def backend_name():
         return os.environ.get("KERAS_BACKEND") or DEFAULT_BACKEND
 
 
-def degraded_reason():
-    """None when healthy, else a short machine-readable reason (RNF-2006)."""
-    if available():
-        return None
-    return _cache["error"] or "keras_unavailable"
-
-
-def reset_cache_for_tests() -> None:
-    _cache.update({"tried": False, "module": None, "error": None})

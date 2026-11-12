@@ -10,9 +10,6 @@ local M32 = 4294967296
 local MASK32 = 0xFFFFFFFF
 local MASK64 = 0xFFFFFFFFFFFFFFFF
 local function m32(x) return x % M32 end
-local function srl(x, n) return math.floor(x / 2 ^ n) % M32 end
-local function ror(x, n) return m32((m32(x) / 2 ^ n) % 1 * 1) + 0 end -- placeholder replaced below
--- (proper implementations below)
 
 -- ------------------------------------------------------------------ entropy
 helpers.def("crypto", "random_bytes", "Read n bytes from the OS entropy source (/dev/urandom). Fails loudly when unavailable — never silently weak.", {
@@ -62,9 +59,6 @@ local K256_HEX = { "428a2f98","71374491","b5c0fbcf","e9b5dba5","3956c25b","59f11
 for i, h in ipairs(K256_HEX) do K256[i] = tonumber(h, 16) end
 
 local H256 = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
-
--- Lua 5.3+ native bitwise (exact 64-bit integers); x is already masked to 32 bits.
-local function ror32(x, n) return ((x >> n) | (x << (32 - n))) & MASK32 end
 
 -- Scratch schedule reused across blocks: the previous version allocated a fresh 64-entry
 -- table AND a 64-byte substring per block (15,625 allocations for the 1 MB RFC vector),
@@ -128,12 +122,6 @@ local function sha256_bytes(msg)
   end
   local out = {}
   for i = 1, 8 do out[i] = string.char(math.floor(st[i] / 16777216) % 256, math.floor(st[i] / 65536) % 256, math.floor(st[i] / 256) % 256, st[i] % 256) end
-  return table.concat(out)
-end
-
-local function hex2bin(s)
-  local out = {}
-  for i = 1, #s, 2 do out[#out + 1] = string.char(tonumber(s:sub(i, i + 1), 16)) end
   return table.concat(out)
 end
 

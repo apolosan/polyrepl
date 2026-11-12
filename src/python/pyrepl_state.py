@@ -222,38 +222,3 @@ if __name__ == "__main__":
 # When a `scope` is provided, the function writes only the mutable subset to
 # the native repr file and writes the frozen subset to a sidecar
 # `.agent/snapshots/agent_state.frozen.zst` (zstd compression, RF-200).
-def dump_state_with_scope(path, state, scope, json_path=None):
-    """Dump `state` to `path` honoring the given Scope (mutable vs frozen).
-
-    The native repr file receives `AGENT_STATE = <repr(scope.mutable)>` so
-    existing code that reads `.agent/snapshots/agent_state.py` continues to
-    work (only the mutable subset is restored automatically). The frozen
-    subset is written to the sidecar and must be restored explicitly via
-    `restore_state` with the `json_path` argument pointing to a manifest
-    that records the frozen key names.
-
-    Idempotent: re-running overwrites both files.
-    """
-    import zstandard as zstd
-    import os
-    _chmod_600 = lambda p: (os.chmod(p, 0o600) if os.path.exists(p) else None)
-    cleaned_mutable = scope.mutable
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("AGENT_STATE = " + repr(cleaned_mutable) + "\n")
-    _chmod_600(path)
-    # Write the sidecar
-    sidecar_path = os.path.join(os.path.dirname(path), "agent_state.frozen.zst")
-    if scope.frozen:
-        payload = {
-            "keys": sorted(scope.frozen_meta),
-            "values": {k: scope.frozen[k] for k in scope.frozen_meta},
-        }
-        raw = repr(payload).encode("utf-8")
-        compressed = zstd.ZstdCompressor(level=22).compress(raw)
-        with open(sidecar_path, "wb") as handle:
-            handle.write(compressed)
-        _chmod_600(sidecar_path)
-    elif os.path.exists(sidecar_path):
-        # No frozen keys but sidecar exists from a previous dump -> clean up
-        os.remove(sidecar_path)
-    return len(scope.mutable), len(scope.frozen)
