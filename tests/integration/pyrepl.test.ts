@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PythonBackend } from "../../src/repl/backend-python.js";
 import { ReplSession } from "../../src/repl/session.js";
 
-const __here = path.dirname(new URL(import.meta.url).pathname);
 // RNF-26 hermetic CI: refuse python downloads during discovery (installed
 // uv pythons 3.13/3.12/3.11 satisfy the pinned requirements — see plan §3.2).
 process.env.PYREPL_UV_NO_DOWNLOAD ||= "1";

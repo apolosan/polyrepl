@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import { NarrativeTruncatedError, narrativeQueryFor } from "../../../src/repl/rlm-wiring.js";
 import { NarrativeDeadlineExceededError } from "../../../src/repl/narrative-deadline.js";
 import { generateReflectionStageA } from "../../../src/repl/reflection-stages.js";
-import { makeClock, makeTimers, tmpRoot, flush } from "../narrative-harness.js";
+import { makeClock, makeTimers, flush } from "../narrative-harness.js";
 import { resetLearnerPipelineForTests } from "../../../src/repl/learner-pipeline.js";
 
 const REASONING_ONLY = "[non-text-fallback]\nWe need answer only. Need produce final analysis.";

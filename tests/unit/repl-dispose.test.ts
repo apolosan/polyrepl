@@ -16,21 +16,6 @@ function tmpRoot(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-async function pidVia(tool: { execute: Function }, code: string, cwd: string): Promise<string> {
-  // tool prints pid via os.getpid() or Lua? Use appropriate snippet
-  const snippet = code.includes("os.getpid") ? code : code;
-  const res: any = await (tool as any).execute("t1", { code: snippet }, undefined, undefined, { cwd });
-  const text: string = res.content?.[0]?.text ?? "";
-  // extract last number from OUTPUT section
-  const m = text.match(/\b(\d{2,10})\b/g);
-  // pick the pid printed by the user code (not the envelope numbers). Our snippet prints only pid.
-  // Fallback: search for digit lines after [OUTPUT]
-  const outIdx = text.indexOf("[OUTPUT]");
-  const after = outIdx >= 0 ? text.slice(outIdx) : text;
-  const nums = [...after.matchAll(/(\d{3,7})/g)].map(x=>x[1]);
-  return nums[0] ?? "";
-}
-
 describe("RF-DISPOSE: per-turn dispose — python3 PID must not leak", () => {
   let dir: string;
   beforeEach(() => {

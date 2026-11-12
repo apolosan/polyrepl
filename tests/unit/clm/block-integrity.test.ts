@@ -5,7 +5,6 @@ import {
   parseBlockHeader,
   verifyBlockIntegrity,
   detectBlockMismatches,
-  type IntegrityCheckResult,
 } from "../../../src/clm/block-integrity.js";
 import type { DocumentBlock } from "../../../src/clm/types.js";
 

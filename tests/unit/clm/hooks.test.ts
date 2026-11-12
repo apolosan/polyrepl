@@ -7,7 +7,6 @@ import {
   dispatchHook,
   clearHooks,
   getHookCount,
-  type HookEvent,
 } from "../../../src/clm/hooks.js";
 
 describe("hooks (RF-CLM-029)", () => {

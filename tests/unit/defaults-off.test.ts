@@ -39,19 +39,9 @@ import {
   triggerConsolidationIfLearning,
 } from "../../src/repl/learning-telemetry.js";
 import { registerPolyreplCommand } from "../../src/tools/builtin-toggle.js";
-import {
-  generateReflection,
-  type ReflectionInput,
-} from "../../src/repl/reflection.js";
-import { CATALOGS } from "../../src/i18n/index.js";
-import {
-  rememberLanguage,
-  resetLiveLanguageForTests,
-} from "../../src/tools/polyrepl.js";
 
 /** Captured before any test chdirs, so project-root assertions stay stable. */
 const PROJECT_ROOT = process.cwd();
-const ENV_ENABLE = "POLYREPL_JEV_ALL";
 
 function tmpRoot(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -65,24 +55,6 @@ function seedState(root: string, value: unknown): void {
 }
 function readState(root: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(statePath(root), "utf8")) as Record<string, unknown>;
-}
-function catalogKey(locale: "en-us" | "pt-br", key: string): string {
-  const v = CATALOGS[locale][key];
-  if (typeof v !== "string") throw new Error(`catalog key missing: ${locale}/${key}`);
-  return v;
-}
-/** The single menu line that carries `label`, or "" when the line is absent. */
-function statusLine(menu: string, label: string): string {
-  return menu.split(/\r?\n/).find((l) => l.includes(label)) ?? "";
-}
-/** Isolate the kill-switch env var per test so no leakage can decide the default. */
-function isolateEnv(): () => void {
-  const saved = process.env[ENV_ENABLE];
-  delete process.env[ENV_ENABLE];
-  return () => {
-    if (saved === undefined) delete process.env[ENV_ENABLE];
-    else process.env[ENV_ENABLE] = saved;
-  };
 }
 
 // =============================================================================

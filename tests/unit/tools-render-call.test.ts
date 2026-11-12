@@ -3,9 +3,6 @@
 // byte length of the user code argument. The trailing newline keeps the call
 // preview visually separated from the body in the TUI.
 import { describe, it, expect } from "vitest";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import { Text } from "@earendil-works/pi-tui";
 
 describe("RF-98: luarepl.renderCall emits standardized `lua script (N bytes)\\n`", () => {

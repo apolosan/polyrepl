@@ -18,7 +18,6 @@ import * as path from "node:path";
 import {
   activateRepl,
   handleReplSubcommand,
-  type ReplLanguage,
 } from "../../src/tools/repl-toggle.js";
 import {
   recallLanguage,

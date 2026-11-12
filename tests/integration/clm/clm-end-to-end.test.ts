@@ -25,10 +25,10 @@ import {
   shouldCompactTurn, compactTurn,
 } from "../../../src/clm/per-turn-compact.js";
 import {
-  shouldCancelNativeCompaction, getCompactOverride,
+  getCompactOverride,
 } from "../../../src/clm/native-override.js";
 import {
-  isUserMessageProtected, protectUserMessages, canEditBlock,
+  protectUserMessages, canEditBlock,
 } from "../../../src/clm/user-message-guard.js";
 import {
   isStrictSteering, enforceStrictSteering, DEFAULT_STRICT_CONFIG,

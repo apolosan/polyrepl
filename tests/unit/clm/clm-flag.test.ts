@@ -10,7 +10,6 @@ import {
   parseClmToggle,
   recallClmActive,
   rememberClmActive,
-  type ClmMode,
 } from '../../../src/clm/clm-flag.js';
 
 describe('clm/clm-flag (RF-CLM-MENU, D5)', () => {

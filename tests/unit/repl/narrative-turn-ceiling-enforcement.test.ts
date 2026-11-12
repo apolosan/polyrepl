@@ -23,7 +23,6 @@ import {
   makeClock,
   makeTimers,
   tmpRoot,
-  flush,
   kindOf,
   SPECIFIC,
   MERGE,

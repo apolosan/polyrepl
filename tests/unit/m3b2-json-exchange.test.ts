@@ -2,14 +2,7 @@
 // The dumpSnippet (M3b) calls PYREPL_JSON_DUMP when jsonPath is provided; restoreSnippet
 // merges the JSON keys (with jsonWins controlling same-key resolution) into AGENT_STATE.
 import { describe, expect, it } from "vitest";
-import { PythonBackend, type PythonProbeResult } from "../../src/repl/backend-python.js";
-
-const probeOk = (mode: PythonProbeResult["mode"]): PythonProbeResult => ({
-  bin: "/usr/bin/python3",
-  version: "3.13.2",
-  args: ["-i"],
-  mode,
-});
+import { PythonBackend } from "../../src/repl/backend-python.js";
 
 describe("PythonBackend JSON exchange (RF-93/RF-94)", () => {
   it("RF-93: dumpSnippet emits the PYREPL_JSON_DUMP call when opts.jsonPath is given", () => {

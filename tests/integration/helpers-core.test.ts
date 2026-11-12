@@ -21,7 +21,6 @@ afterEach(() => {
 });
 
 const run = (code: string) => session!.execute(code, { timeoutMs: 5000 });
-const q = (s: string) => JSON.stringify(s);
 
 describe("sh pack (RF-36)", () => {
   it("RF-36: sh.run captures stdout and the real exit code", async () => {

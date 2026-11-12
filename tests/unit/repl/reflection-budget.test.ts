@@ -34,7 +34,6 @@ import {
   makeClock,
   makeFakeQuery,
   makeTimers,
-  REFLECTION_SCORED,
   SPECIFIC,
   tmpRoot,
 } from "../narrative-harness.js";

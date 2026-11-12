@@ -293,7 +293,7 @@ describe("RF-W9: src/clm/debug.ts log rotation", () => {
   });
 
   it("RNF-W9.2: rotateDebugLog is a no-op when the file is under the cap", async () => {
-    const { rotateDebugLog, MAX_DEBUG_LOG_BYTES } = await import("../../../src/clm/debug.js");
+    const { rotateDebugLog } = await import("../../../src/clm/debug.js");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clm-debug-"));
     const logPath = path.join(dir, "clm-debug.log");
     fs.writeFileSync(logPath, "small");

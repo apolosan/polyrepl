@@ -7,7 +7,6 @@ import { join } from "node:path";
 import {
   recoverSessionState,
   getContinuityMetric,
-  type RecoveryReport,
 } from "../../../src/clm/recovery.js";
 import { saveSessionState, type LiveContextStateLike } from "../../../src/clm/session-persistence.js";
 

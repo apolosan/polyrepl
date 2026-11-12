@@ -7,7 +7,6 @@ import {
   canEditMirror,
   beginTurnGuard,
   endTurnGuard,
-  resetMirrorGuard,
   _resetForTests,
 } from "../../../src/clm/mirror-guard.js";
 

@@ -19,8 +19,6 @@ import {
 import { generateReflectionStageA } from "../../../src/repl/reflection-stages.js";
 import { makeClock, makeTimers, flush } from "../narrative-harness.js";
 
-const PROSE =
-  "1. [what] What was done? The agent printed a greeting.\n2. [reinforcement] Steady progress. [score:+7]";
 const REASONING_ONLY = "[non-text-fallback]\nWe need answer only. Need produce final analysis.";
 const TRUNCATED = "1. [wh";
 

@@ -21,7 +21,6 @@ import {
   CATALOGS,
   resetLiveLocaleForTests,
   setLiveLocaleForTests,
-  t,
 } from "../../src/i18n/index.js";
 
 let tmpDir: string;

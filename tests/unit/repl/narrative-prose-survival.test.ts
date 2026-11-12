@@ -14,7 +14,7 @@ import { createNarrativeDeadline } from "../../../src/repl/narrative-deadline.js
 import { generateReflectionStageA } from "../../../src/repl/reflection-stages.js";
 import { STAGE_A_LEASE_MS } from "../../../src/repl/learner-pipeline.js";
 import { NARRATIVE_RUNG_MS } from "../../../src/repl/narrative-budget.js";
-import { makeClock, makeTimers, tmpRoot, flush } from "../narrative-harness.js";
+import { makeClock, makeTimers, flush } from "../narrative-harness.js";
 import { resetLearnerPipelineForTests } from "../../../src/repl/learner-pipeline.js";
 
 const PROSE =
