@@ -443,7 +443,8 @@ export function contextChainBudgetMs(windowMs: number): number {
  * had (RF-NARR-PROSE-01). 25 s is the pre-regression value that paid it.
  */
 export const STAGE_A_LEASE_MS = 26_000;
-export const STAGE_B_LEASE_MS = 8_000;
+// RF-3114 (owner decision D1, 2026-11-16): 8 s aborted real verdicts (3 on 2026-11-16).
+export const STAGE_B_LEASE_MS = 20_000;
 export const SITUATION_LADDER_LEASE_MS = 25_000;
 /**
  * D8/M-fix: the [CONTEXT] chain phase cap — the chain is the only sequential
@@ -958,7 +959,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     // The kick above guarantees `pre` and its stage A task exist here.
     const stageA = await pre!.stageATask!;
     const stageB = await stageBTask;
-    const merged = mergeReflectionStages(stageA, stageB, reflectionEvidence, uiLocale);
+    const merged = mergeReflectionStages(stageA, stageB, reflectionEvidence, uiLocale, input.language);
     reflectionCause = merged.cause;
     preReflection = formatReflection(merged);
     // M2: the publish decision of the reflection section.

@@ -292,7 +292,7 @@ describe("RF-NARR-LADDER-08 (amended): the rung budgets are NOMINAL; the shares 
     expect(narrativeRungMs(9, 26_000)).toBe(25_000);
     // the amended phase leases
     expect(STAGE_A_LEASE_MS).toBe(26_000);
-    expect(STAGE_B_LEASE_MS).toBe(8_000);
+    expect(STAGE_B_LEASE_MS).toBe(20_000); // RF-3114 (2026-11-16, exception d: owner approved D1 "stage B lease 8 s -> 20 s")
     expect(SITUATION_LADDER_LEASE_MS).toBe(25_000); // RF-NARR-SIT-01: pays the measured answer window
   });
 

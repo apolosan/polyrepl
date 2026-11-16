@@ -114,7 +114,10 @@ export function buildStageAPrompt(
     '- Format: one finding per line, numbered and axis-tagged: "N. [axis] text".',
     "- RF-205 (question format): write every finding as a QUESTION ending in \"?\", oriented toward problem-solving (root cause, evidence evaluation, gaps, regressions), citing concrete artifacts from the script.",
     "- Do NOT emit a [reinforcement] line and do NOT emit any score: the verdict is a separate stage that runs after the output is captured.",
-    "- At most 8 findings. American English only. No preamble, no closing remarks.",
+    // RF-3113: the prose follows the active UI locale (Restriction 13 carve-out).
+    uiLocale === undefined || uiLocale === "en-us"
+      ? "- At most 8 findings. American English only. No preamble, no closing remarks."
+      : "- At most 8 findings. Write in the language of the active UI locale. No preamble, no closing remarks.",
     ...(uiLocale !== undefined
       ? (() => {
           const localized = (CATALOGS[uiLocale] ?? {}) as Record<string, string | undefined>;
@@ -290,8 +293,10 @@ export function mergeReflectionStages(
   stageB: ReflectionStageB,
   inp: ReflectionInput,
   uiLocale?: LocaleId,
+  /** RF-3112: the backend that ran the script (the action line names it). */
+  language: StageLanguage = "lua",
 ): ReflectionResult {
-  const scriptLabel = reflectionScriptLabel(languageOf(inp), inp.actionKind);
+  const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
   if (stageA.llmUsed) {
     const tail =
@@ -325,7 +330,7 @@ export function mergeReflectionStages(
     outputBytes: inp.outputBytes,
     stateDiff: "none",
     actionLine: actionSummary,
-    language: languageOf(inp),
+    language,
   });
   const analysis =
     stageB.reinforcementLine !== undefined ? `${base}\n${stageB.reinforcementLine}` : base;
@@ -352,6 +357,4 @@ function stageBNotice(cause: NarrativeDegradationCause | undefined, uiLocale?: L
   return t("notice.reflection.verdict.failed", undefined, uiLocale);
 }
 
-function languageOf(inp: ReflectionInput): "lua" | "python" | "js" | "julia" | "lisp" | "shell" {
-  return "lua";
-}
+type StageLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
