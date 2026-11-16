@@ -971,6 +971,17 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
         : { decision: "degraded", cause: reflectionCause }),
       ts: now(),
     });
+    // RF-3111: ONE record per turn for BOTH halves — `narrative_publish` carries one cause for the
+    // whole section and cannot tell a lost verdict from a lost prose.
+    appendEvent(journalPath, {
+      event: "reflection_outcome",
+      ...(pre?.turnId !== undefined ? { turnId: pre.turnId } : {}),
+      prose: stageA.llmUsed ? "model" : "deterministic",
+      ...(stageA.llmUsed || stageA.cause === undefined ? {} : { proseCause: stageA.cause }),
+      verdict: stageB.reinforcementLine !== undefined ? "model" : "missing",
+      ...(stageB.reinforcementLine !== undefined || stageB.cause === undefined ? {} : { verdictCause: stageB.cause }),
+      ts: now(),
+    });
   }
 
   // --- [SITUATION] (learner ON only). D44: skip the call ONLY when both
