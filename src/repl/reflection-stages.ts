@@ -224,20 +224,57 @@ export interface ReflectionStageB {
   cause?: NarrativeDegradationCause;
 }
 
-/** Extract the model's [reinforcement] line; re-mark a bare score (never fabricate one). */
+/**
+ * RF-3115: the model's score, from the canonical `[score: ±N]` or a `score: N` / `Score = N` /
+ * `score: N/10` phrasing. A number WITHOUT the score keyword is never read as a score
+ * (RF-NARR-SCORE-01: nothing is invented).
+ */
+const SCORE_FORMS: readonly RegExp[] = [
+  /\[\s*score\s*:\s*([+-]?\d+)\s*(?:\/\s*10)?\s*\]/i,
+  /\bscore\s*[*_]{0,2}\s*[:=]\s*[*_]{0,2}\s*([+-]?\d+)(?:\s*\/\s*10)?/i,
+];
+
+const CANONICAL_SCORE_RE = /\[score:\s*[+-]?\d+\]/;
+
+function scoreOf(line: string): { score: number; rest: string } | undefined {
+  for (const form of SCORE_FORMS) {
+    const m = form.exec(line);
+    if (m) return { score: Number.parseInt(m[1]!, 10), rest: line.replace(m[0], " ") };
+  }
+  return undefined;
+}
+
+/** Extract the model's [reinforcement] verdict in canonical form; a line without a score is no verdict. */
 function extractReinforcementLine(raw: string, uiLocale?: LocaleId): string | undefined {
   const markers = reinforcementMarkers(uiLocale);
   const lines = raw
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l !== "");
-  const marked = lines.find((l) => markers.some((m) => l.includes(m)));
-  if (marked !== undefined) return `1. ${marked.replace(/^\d+\.\s*/, "")}`;
-      // The prompt asks for "[score: ±N]" (with a space); the marker is accepted
-    // with or without it, or a bare verdict line is dropped (2026-11-11).
-    const scored = lines.find((l) => /\[score:\s*[+-]?\d+\]/.test(l));
-  if (scored === undefined) return undefined;
-  return `1. ${reinforcementMarker(uiLocale)} ${scored.replace(/^\d+\.\s*/, "")}`;
+    .filter((l) => l !== "" && !l.startsWith("```"));
+  const isMarked = (l: string): boolean =>
+    markers.some((m) => l.replace(/[*_]/g, "").includes(m)) || /^[\W\d]*reinforcement\s*[*_]{0,2}\s*:/i.test(l);
+  // The marked line wins; otherwise the first scored line (the marker is re-added, never the score).
+  const candidates = [...lines.filter(isMarked), ...lines.filter((l) => !isMarked(l))];
+  for (const line of candidates) {
+    const found = scoreOf(line);
+    if (found === undefined) continue;
+    // The canonical `[score: ±N]` form is published VERBATIM (the model's own text and spacing);
+    // only the other phrasings are rebuilt into it.
+    if (CANONICAL_SCORE_RE.test(line)) {
+      const body = line.replace(/^\d+\.\s*/, "");
+      return isMarked(line) ? `1. ${body}` : `1. ${reinforcementMarker(uiLocale)} ${body}`;
+    }
+    const statement = found.rest
+      .replace(/^\s*(?:\d+[.)]|[-*•])\s+/, "")
+      .replace(/[*_]{2,}/g, "")
+      .replace(/\[[^\]]*\]/g, (tag) => (markers.some((m) => tag.replace(/[*_]/g, "") === m) ? " " : tag))
+      .replace(/^\s*reinforcement\s*:/i, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const sign = found.score >= 0 ? "+" : "";
+    return `1. ${reinforcementMarker(uiLocale)} ${statement} [score:${sign}${found.score}]`.replace(/\s+\[score/, " [score");
+  }
+  return undefined;
 }
 
 /** Stage B: ONLY the [reinforcement] verdict from [INPUT] + [OUTPUT] (post-script). */

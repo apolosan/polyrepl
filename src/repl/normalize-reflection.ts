@@ -59,7 +59,35 @@ export const SYNTHESIZED_REINFORCEMENT =
  * "o que" — the same canonical lookup key.
  */
 function normalizeMarker(s: string): string {
-  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  // RF-3115: "how_much" / "how much" / "how-much" are one marker.
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
+}
+
+/**
+ * RF-3115: one answer line as `{ marker, body }` when it opens a finding, whatever list or emphasis
+ * dressing the model used: `1. [what]`, `1) **[what]**`, `- [**what**]`, `### [what]`, `What:`,
+ * `**What:**`. A `Word:` heading counts only when the word resolves to an axis (`Note:` does not).
+ */
+const LINE_PREFIX_RE = /^\s*(?:#{1,6}\s+)?(?:(?:\d+[.)]|[-*•])\s+)?/;
+const BRACKET_RE = /^[*_]{0,3}\[\s*[*_]{0,3}([^\]]+?)[*_]{0,3}\s*\][*_]{0,3}\s*[:\u2013\u2014-]?\s*(.*)$/;
+const HEADING_RE = /^[*_]{0,3}([A-Za-z\u00C0-\u00FF][A-Za-z\u00C0-\u00FF _-]{0,24}?)[*_]{0,3}\s*:\s*[*_]{0,3}\s*(.+)$/;
+export function parseFindingLine(
+  line: string,
+  resolve: (marker: string) => ReflectionAxis | null,
+): { axis: ReflectionAxis; marker: string; body: string } | null {
+  const rest = line.replace(LINE_PREFIX_RE, "");
+  const bracket = BRACKET_RE.exec(rest);
+  if (bracket) {
+    const marker = bracket[1]!.trim();
+    const axis = resolve(marker);
+    return axis === null ? null : { axis, marker, body: bracket[2]!.trim() };
+  }
+  const heading = HEADING_RE.exec(rest);
+  if (heading) {
+    const axis = resolve(heading[1]!);
+    if (axis !== null) return { axis, marker: heading[1]!.trim().toLowerCase(), body: heading[2]!.trim() };
+  }
+  return null;
 }
 
 /**
@@ -140,28 +168,20 @@ export function normalizeReflectionAnalysis(raw: string, locale?: LocaleId): str
   const resolver = getResolver(locale);
   const findings = new Map<ReflectionAxis, { marker: string; body: string }>();
   let lastAxis: ReflectionAxis | null = null;
-  // Match `N. [marker] body...` lines. The marker is everything up to the
-  // closing `]` (no character class restriction) so localized forms with
-  // spaces or diacritics match.
-  const FINDING_RE = /^\s*(?:\d+\.\s*)?\[([^\]]+)\]\s*(.*)$/;
   for (const line of raw.split("\n")) {
-    const m = FINDING_RE.exec(line);
-    if (m) {
-      const markerText = m[1]!.trim();
-      const axis = resolver(markerText);
-      if (axis !== null) {
-        const body = m[2]!;
-        if (!findings.has(axis)) {
-          findings.set(axis, { marker: markerText, body: body.trim() });
-          lastAxis = axis;
-        } else {
-          // RF-173: duplicate finding dropped; its continuation lines must
-          // not join the kept occurrence.
-          lastAxis = null;
-        }
-        continue;
+    // RF-3115: a code fence is dressing, never content.
+    if (/^\s*```/.test(line)) continue;
+    const finding = parseFindingLine(line, resolver);
+    if (finding !== null) {
+      if (!findings.has(finding.axis)) {
+        findings.set(finding.axis, { marker: finding.marker, body: finding.body });
+        lastAxis = finding.axis;
+      } else {
+        // RF-173: duplicate finding dropped; its continuation lines must
+        // not join the kept occurrence.
+        lastAxis = null;
       }
-      // Unknown marker — fall through to continuation handling.
+      continue;
     }
     const trimmed = line.trim();
     if (trimmed && lastAxis !== null) {
