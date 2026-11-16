@@ -212,10 +212,17 @@ export const ptBr: Record<string, string> = {
   "degradation.cause.provider": "o sub-LLM falhou",
   "degradation.cause.no-model": "nenhum sub-LLM estava disponível",
   "degradation.cause.cache-miss": "a leitura em cache estava ausente",
-  "notice.reflection.analysis_unavailable": "(análise indisponível — falha na geração do sub-LLM: {cause})",
-  "notice.reflection.verdict.reasoning_only": "veredito de reforço indisponível — o sub-LLM retornou apenas raciocínio",
-  "notice.reflection.verdict.budget": "veredito de reforço indisponível — prazo narrativo esgotado",
-  "notice.reflection.verdict.failed": "veredito de reforço indisponível — o sub-LLM falhou",
+  // RF-3116 (D6): um corpo determinístico é uma leitura, não um erro — a causa continua visível.
+  "notice.reflection.analysis_unavailable": "(leitura 5W2H determinística — motivo do modelo: {cause})",
+  "notice.reflection.verdict.reasoning_only": "veredito de reforço sem nota neste turno — o sub-LLM retornou apenas raciocínio",
+  "notice.reflection.verdict.budget": "veredito de reforço sem nota neste turno — prazo narrativo esgotado",
+  "notice.reflection.verdict.failed": "veredito de reforço sem nota neste turno — o sub-LLM falhou",
+  // RF-3116: as perguntas 5W2H determinísticas (fundamentadas no script e no resultado).
+  "reflection.det.what": "O que `{statement}` produz neste turno {status} ({durationMs} ms)?",
+  "reflection.det.where": "De quais caminhos {paths} o resultado depende?",
+  "reflection.det.why": "Por que o turno falhou com \"{error}\"?",
+  "reflection.det.how": "Como as chamadas {calls} se combinam para chegar ao resultado?",
+  "reflection.det.how_much": "{inputBytes} B de script e {outputBytes} B de saída são proporcionais à tarefa?",
 "notice.context.unavailable": "(contexto indisponível",
 
 // Sub-LLM prompt directives

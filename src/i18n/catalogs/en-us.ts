@@ -212,10 +212,17 @@ export const enUs: Record<string, string> = {
   "degradation.cause.provider": "the sub-LLM failed",
   "degradation.cause.no-model": "no sub-LLM was available",
   "degradation.cause.cache-miss": "the cached reading was absent",
-  "notice.reflection.analysis_unavailable": "(analysis unavailable — sub-LLM generation failed: {cause})",
-  "notice.reflection.verdict.reasoning_only": "reinforcement verdict unavailable — the sub-LLM returned reasoning only",
-  "notice.reflection.verdict.budget": "reinforcement verdict unavailable — narrative deadline exceeded",
-  "notice.reflection.verdict.failed": "reinforcement verdict unavailable — the sub-LLM failed",
+  // RF-3116 (D6): a deterministic body is a reading, not an error — the cause stays visible.
+  "notice.reflection.analysis_unavailable": "(deterministic 5W2H reading — model reason: {cause})",
+  "notice.reflection.verdict.reasoning_only": "reinforcement verdict not scored this turn — the sub-LLM returned reasoning only",
+  "notice.reflection.verdict.budget": "reinforcement verdict not scored this turn — narrative deadline exceeded",
+  "notice.reflection.verdict.failed": "reinforcement verdict not scored this turn — the sub-LLM failed",
+  // RF-3116: the deterministic 5W2H questions (grounded in the script and its result).
+  "reflection.det.what": "What does `{statement}` produce in this {status} turn ({durationMs} ms)?",
+  "reflection.det.where": "Which of the paths {paths} does the result depend on?",
+  "reflection.det.why": "Why did the turn fail with \"{error}\"?",
+  "reflection.det.how": "How do the calls {calls} combine to reach the result?",
+  "reflection.det.how_much": "Are {inputBytes} B of script and {outputBytes} B of output proportionate to the task?",
 "notice.context.unavailable": "(context unavailable",
 
 // Sub-LLM prompt directives (RF-IO-07/08)

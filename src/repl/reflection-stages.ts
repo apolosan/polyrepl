@@ -369,8 +369,11 @@ export function mergeReflectionStages(
     actionLine: actionSummary,
     language,
   });
+  // RF-3116: the 5W2H content survives as deterministic questions (bullets: RF-NARR-ENUM-02 keeps
+  // the verdict as the only numbered line).
+  const withAxes = `${base}\n${renderDeterministicAxes(inp, language, uiLocale)}`;
   const analysis =
-    stageB.reinforcementLine !== undefined ? `${base}\n${stageB.reinforcementLine}` : base;
+    stageB.reinforcementLine !== undefined ? `${withAxes}\n${stageB.reinforcementLine}` : withAxes;
   return {
     ok: inp.ok,
     actionSummary,
@@ -379,6 +382,38 @@ export function mergeReflectionStages(
     ...(stageA.cause !== undefined ? { cause: stageA.cause } : {}),
     quality: narrativeQuality({ present: true, llmUsed: false }),
   };
+}
+
+/**
+ * RF-3116: deterministic 5W2H questions derived ONLY from the turn evidence (script text, status,
+ * error, sizes) — nothing is inferred beyond what the script shows. Canonical 5W2H order.
+ */
+const DET_CALL_SKIP = new Set(["if", "for", "while", "switch", "catch", "function", "return", "elseif", "foreach"]);
+export function deterministicReflectionAxes(
+  inp: ReflectionInput,
+  _language: StageLanguage = "lua",
+): Array<{ axis: "what" | "where" | "why" | "how" | "how_much"; vars: Record<string, string | number> }> {
+  const lines = inp.input.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const statement = Array.from(lines[0] ?? "").slice(0, 80).join("");
+  const paths = [...new Set([...inp.input.matchAll(/['"`]([^'"`\s]*\/[^'"`\s]+|[^'"`\s/]+\.[A-Za-z0-9]{1,8})['"`]/g)].map((m) => m[1]!))].slice(0, 3);
+  const calls = [...new Set([...inp.input.matchAll(/\b([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]!).filter((c) => !DET_CALL_SKIP.has(c)))].slice(0, 4);
+  const out: ReturnType<typeof deterministicReflectionAxes> = [
+    { axis: "what", vars: { statement, status: inp.ok ? "ok" : "error", durationMs: Math.trunc(inp.durationMs) } },
+  ];
+  if (paths.length > 0) out.push({ axis: "where", vars: { paths: paths.join(", ") } });
+  if (!inp.ok) out.push({ axis: "why", vars: { error: Array.from(inp.error ?? "unknown").slice(0, 120).join("") } });
+  if (calls.length > 1) out.push({ axis: "how", vars: { calls: calls.join(", ") } });
+  out.push({ axis: "how_much", vars: { inputBytes: Math.trunc(inp.scriptBytes), outputBytes: Math.trunc(inp.outputBytes) } });
+  return out;
+}
+
+function renderDeterministicAxes(inp: ReflectionInput, language: StageLanguage, uiLocale?: LocaleId): string {
+  return deterministicReflectionAxes(inp, language)
+    .map(({ axis, vars }) => {
+      const marker = t(`subsection.marker.${axis}`, axis, uiLocale);
+      return `- [${marker}] ${t(`reflection.det.${axis}`, vars, uiLocale)}`;
+    })
+    .join("\n");
 }
 
 /** RF-IO-15: the localized name of one typed degradation cause. */

@@ -113,8 +113,10 @@ describe("RF-IO-15: the degradation notice speaks the UI locale", () => {
       reflInput(),
       PT,
     );
-    expect(merged.analysis).toContain("análise indisponível");
-    expect(merged.analysis).not.toContain("analysis unavailable");
+    // RF-3116 (2026-11-16, exception d: owner-approved D6 — the deterministic body reads as a 5W2H reading, not an error)
+    expect(merged.analysis).toContain("leitura 5W2H determinística");
+    expect(merged.analysis).toContain("prazo narrativo esgotado");
+    expect(merged.analysis).not.toContain("deterministic 5W2H reading");
   });
 
   it("RF-IO-15: the reasoning-only verdict notice is localized", () => {
@@ -134,7 +136,8 @@ describe("RF-IO-15: the degradation notice speaks the UI locale", () => {
       reflInput(),
       EN,
     );
-    expect(merged.analysis).toContain("analysis unavailable");
+    // RF-3116 (2026-11-16, exception d: owner-approved D6 — the deterministic body reads as a 5W2H reading, not an error)
+    expect(merged.analysis).toContain("deterministic 5W2H reading");
     expect(merged.analysis).toContain("narrative deadline exceeded");
   });
 
