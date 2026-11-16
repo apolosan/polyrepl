@@ -877,7 +877,8 @@ export function createHostRegistryBackend(
         // RF-NARR-AGNOSTIC-03/05: learn from every capped round whose reasoning
         // the control could not shrink further (a `bounded` cut is the off
         // rung's job, RF-NARR-POOL-02).
-        if (capped && control !== "bounded" && typeof options?.maxTokens === "number") {
+        // RF-3110: an `off` call asked for NO reasoning — its observations never grow the reserve.
+        if (capped && control !== "bounded" && control !== "off" && typeof options?.maxTokens === "number") {
           recordReasoningObservation(modelKey, {
             sentMaxTokens: options.maxTokens,
             ...(roundMeta.stopReason !== undefined ? { stopReason: roundMeta.stopReason } : {}),

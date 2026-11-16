@@ -107,15 +107,16 @@ describe("RF-NARR-BUDGET-05: the escalation asks for no reasoning", () => {
       thinkingBudgetTokens: 512,
     });
     const out = await query?.("a reflection prompt");
-    expect(seen.length).toBe(2);
+    // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): the FIRST call already
+    // asks for no reasoning, so the answer fits and no escalation is needed.
+    expect(seen.length).toBe(1);
     // The PROVIDER request is what matters: the retry disables the reasoning.
     // RF-NARR-PROVIDER-02 (2026-11-11, exception b): "no reasoning" is
     // expressed the way pi-ai does it — by OMITTING the level, so the provider
     // applies the model's own off level. The legacy `thinkingEnabled: false`
     // flag was asserted here; no provider reads it.
-    expect(registry.calls[1]?.options?.reasoningEffort).toBeUndefined();
-    expect(registry.calls[1]?.options?.thinkingBudgets).toBeUndefined();
-    expect(registry.calls[0]?.options?.reasoningEffort).toBe("minimal");
+    expect(registry.calls[0]?.options?.reasoningEffort).toBeUndefined();
+    expect(registry.calls[0]?.options?.thinkingBudgets).toBeUndefined();
     expect(out ?? "").not.toContain("[non-text-fallback]");
   });
 });

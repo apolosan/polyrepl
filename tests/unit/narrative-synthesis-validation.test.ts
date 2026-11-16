@@ -93,7 +93,8 @@ describe("RF-NARR-VAL-01..06: the narrative sections publish the model's synthes
       // provider reads it.
       expect(registry.calls.length).toBeGreaterThan(0);
       for (const call of registry.calls) {
-        expect(thinkingBudgetOf(call.options) ?? 0).toBeGreaterThan(0);
+        // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): no call asks for reasoning.
+        expect(thinkingBudgetOf(call.options) ?? 0).toBe(0);
         expect(call.truncated).toBe(false);
       }
     } finally {

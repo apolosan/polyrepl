@@ -91,9 +91,11 @@ describe("RF-NARR-LAT-03: the narrative query forwards the token budget", () => 
         return "ok";
       },
     };
-    const query = narrativeQueryFor(rlm as never, undefined, undefined, { maxTokens: 768 });
+    // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): every rung is reasoning-off and floors
+    // the ceiling at MIN_ANSWER_TOKENS (1024); a budget above the floor is forwarded verbatim.
+    const query = narrativeQueryFor(rlm as never, undefined, undefined, { maxTokens: 1280 });
     await query?.("prompt");
-    expect(captured.maxTokens).toBe(768);
+    expect(captured.maxTokens).toBe(1280);
   });
 });
 

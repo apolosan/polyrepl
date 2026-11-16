@@ -58,9 +58,8 @@ export const NARRATIVE_POOL_TOKEN_CAPACITY = 10_800;
  * NOMINAL 10 s -> 15 s -> 25 s table, ALWAYS. The rung budget is a provider
  * HINT (providers ignore it — 10 000 ms requested, up to 39 276 ms observed):
  * the only real deadline for a rung is its PHASE lease, enforced by the
- * narrative deadline's per-call cap. Rung 1 runs with the reasoning budget on,
- * rungs 2-3 with the reasoning OFF (noThinking): the whole ceiling becomes
- * answer room.
+ * narrative deadline's per-call cap. Every rung runs with the reasoning OFF
+ * (noThinking, RF-3110): the whole ceiling is answer room.
  *
  * `NARRATIVE_RUNG_SHARES` survives as the documented ADMISSION split (the
  * proportion of the lease each rung was designed to consume) — it is never a
@@ -69,7 +68,9 @@ export const NARRATIVE_POOL_TOKEN_CAPACITY = 10_800;
  */
 export const NARRATIVE_RUNG_MS: readonly number[] = [10_000, 15_000, 25_000];
 export const NARRATIVE_RUNG_SHARES: readonly number[] = [0.4, 0.35, 0.25];
-export const NARRATIVE_RUNG_NO_THINKING: readonly boolean[] = [false, true, true];
+// RF-3110 (owner decision 2026-11-16): the reasoning is OFF from the FIRST rung on every
+// narrative phase — the sections reformat evidence; deliberation only cost latency and length cuts.
+export const NARRATIVE_RUNG_NO_THINKING: readonly boolean[] = [true, true, true];
 
 /**
  * RF-NARR-LADDER-07: the lease left before an escalation must cover the next

@@ -104,11 +104,12 @@ describe("RF-NARR-POOL-02: the escalation retry fits the phase", () => {
     });
     await query?.("a reflection prompt");
 
-    expect(registry.calls.length).toBe(2);
-    // The retry disables the reasoning, so the whole ceiling is answer room:
-    // doubling it would ask for 3 072 tokens - a body the section truncates and
-    // a duration the 20 s window cannot pay for.
-    expect(registry.calls[1]?.ceiling).toBe(registry.calls[0]?.ceiling);
+    // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): rung 1 is already reasoning-off,
+    // so this provider answers on the first call and the ceiling is the phase ceiling.
+    expect(registry.calls.length).toBe(1);
+    expect(registry.calls[0]?.truncated).toBe(false);
+    // The reasoning is off, so the whole ceiling is answer room: never twice the phase ceiling.
+    expect(registry.calls[0]?.ceiling).toBe(1536);
   });
 });
 

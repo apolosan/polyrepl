@@ -71,11 +71,10 @@ describe("RF-NARR-ACCT-01: the journal shows the provider's own accounting", () 
     // legacy `thinkingEnabled` / `thinkingBudgetTokens` keys are gone: no
     // provider reads them (0 hits across the installed @earendil-works/pi-ai),
     // so recording them described a control the provider never received.
-    expect(end.options).toMatchObject({
-      maxTokens: 1024,
-      reasoningEffort: "minimal",
-      thinkingBudgets: { minimal: 256 },
-    });
+    // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): the journalled request carries no reasoning level.
+    expect(end.options).toMatchObject({ maxTokens: 1024 });
+    expect(Object.keys(end.options ?? {})).not.toContain("reasoningEffort");
+    expect(Object.keys(end.options ?? {})).not.toContain("thinkingBudgets");
     expect(Object.keys(end.options ?? {})).not.toContain("thinkingEnabled");
     expect(Object.keys(end.options ?? {})).not.toContain("thinkingBudgetTokens");
   });
@@ -129,18 +128,18 @@ describe("RF-NARR-ACCT-01: the journal shows the provider's own accounting", () 
     await query("hello", { maxTokens: 1024, phase: "reflection.query" });
 
     const starts = events.filter((e) => e.type === "sub_llm_start");
-    expect(starts.length).toBe(2);
+    // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): rung 1 already asks for NO
+    // reasoning, so the provider that truncated inside its reasoning now answers on rung 1.
+    expect(starts.length).toBe(1);
     expect(starts[0]!.rung).toBe(1);
-    expect(starts[1]!.rung).toBe(2);
-    const secondEnd = events.filter((e) => e.type === "sub_llm_end")[1]!;
+    const secondEnd = events.filter((e) => e.type === "sub_llm_end")[0]!;
     // RF-NARR-PROVIDER-02/03 (2026-11-11, exception b): the reasoning-off
     // escalation omits the level (pi-ai then applies the model's own off
     // level) and the journal records the keys pi-ai reads. The legacy
     // `thinkingEnabled: false` flag was asserted here; no provider reads it.
     expect(secondEnd.options?.reasoningEffort).toBeUndefined();
     expect(secondEnd.options?.thinkingBudgets).toBeUndefined();
-    // The first attempt was the reasoning-only answer the escalation exists for.
-    expect(events.filter((e) => e.type === "sub_llm_end")[0]!.stopReason).toBe("length");
+    expect(secondEnd.stopReason).toBe("stop");
   });
 });
 

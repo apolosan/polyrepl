@@ -61,7 +61,8 @@ type Query = NonNullable<ReturnType<typeof narrativeQueryFor>>;
 describe("RF-NARR-LADDER-02: the rung table", () => {
   it("rungs are 10 s, 15 s, 25 s with reasoning off on rungs 2 and 3", () => {
     expect([...NARRATIVE_RUNG_MS]).toEqual([10_000, 15_000, 25_000]);
-    expect([...NARRATIVE_RUNG_NO_THINKING]).toEqual([false, true, true]);
+    // RF-3110 (2026-11-16, exception d: owner instruction "Remova reasoning/thinking desde a primeira chamada"): rung 1 is reasoning-off too.
+    expect([...NARRATIVE_RUNG_NO_THINKING]).toEqual([true, true, true]);
   });
 
   it("the rung helpers clamp out-of-range rungs to the table", () => {
@@ -70,7 +71,7 @@ describe("RF-NARR-LADDER-02: the rung table", () => {
     expect(narrativeRungMs(3)).toBe(25_000);
     expect(narrativeRungMs(0)).toBe(10_000);
     expect(narrativeRungMs(9)).toBe(25_000);
-    expect(narrativeRungNoThinking(1)).toBe(false);
+    expect(narrativeRungNoThinking(1)).toBe(true); // RF-3110 (exception d)
     expect(narrativeRungNoThinking(2)).toBe(true);
     expect(narrativeRungNoThinking(3)).toBe(true);
   });
