@@ -218,6 +218,11 @@ export interface CompleteOptions {
    */
   noThinking?: boolean;
   /**
+   * RF-3122: the largest ceiling (maxTokens + reasoning reserve) this call may carry — what its
+   * remaining lease can pay. The reserve is clipped to it, never the phase's own answer room.
+   */
+  maxCeilingTokens?: number;
+  /**
    * RF-220: when true (default), extractAssistantText falls back to
    * ThinkingContent blocks when TextContent is absent. When false, the
    * strict pre-RF-220 behavior is preserved (throw EmptyResponseError on
@@ -846,11 +851,16 @@ export function createHostRegistryBackend(
           !hasReasoningReserve(modelKey) &&
           (control === "floor" || control === "none") &&
           (model as { reasoning?: unknown }).reasoning === true;
-        const reserved = capped
+        const learned = capped
           ? seeded
             ? REASONING_RESERVE_SEED_TOKENS
             : reasoningReserveFor(modelKey)
           : 0;
+        const bound = opts?.maxCeilingTokens;
+        const reserved =
+          capped && typeof bound === "number" && Number.isFinite(bound)
+            ? Math.min(learned, Math.max(0, Math.floor(bound) - (opts!.maxTokens as number)))
+            : learned;
         const options = buildProviderOptions(
           joinSignals(opts?.signal, opts?.rungSignal),
           sessionId,

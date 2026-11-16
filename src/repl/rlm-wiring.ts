@@ -363,7 +363,13 @@ export function narrativeQueryFor(
         ? Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS)
         : budget;
       const rungMs = rungBudget(rung);
+      // RF-3122: the ceiling the remaining lease can pay at the measured throughput.
+      const leftMs = leaseLeftMs();
+      const maxCeilingTokens = Number.isFinite(leftMs)
+        ? Math.floor((Math.max(0, leftMs) / 1_000) * NARRATIVE_TOKENS_PER_SECOND)
+        : undefined;
       return callLlm(prompt, {
+        ...(maxCeilingTokens !== undefined ? { maxCeilingTokens } : {}),
         // RF-NMCP-024.7: the caller's signal reaches the provider by identity.
         ...(signal !== undefined ? { signal } : {}),
         useTools: false,
@@ -596,6 +602,8 @@ export function narrativeQueryFor(
   };
 }
 
+/** RF-3122: the measured narrative output throughput (NARRATIVE_POOL_TOKEN_CAPACITY / 60 s). */
+export const NARRATIVE_TOKENS_PER_SECOND = 180;
 /** RF-3121: a fast model never hedges sooner than this (no duplicate-call storms). */
 export const NARRATIVE_HEDGE_MIN_DELAY_MS = 1_000;
 /** RF-3121: the hedge delay when neither a profile nor a lease is known. */
