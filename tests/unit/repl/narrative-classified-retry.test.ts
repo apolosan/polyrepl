@@ -20,6 +20,13 @@ import {
   createHostRegistryBackend,
   resetReasoningMandatoryForTests,
 } from "../../../src/rlm/backend.js";
+import { resetNarrativeProfileForTests } from "../../../src/repl/narrative-profile.js";
+import { resetNarrativeHedgeForTests } from "../../../src/repl/rlm-wiring.js";
+
+afterEach(() => {
+  resetNarrativeProfileForTests();
+  resetNarrativeHedgeForTests();
+});
 
 const PROSE = "1. [what] Which file is read?";
 type Script = (n: number) => string | Error;

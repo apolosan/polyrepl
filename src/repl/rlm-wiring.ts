@@ -27,6 +27,7 @@ import {
 } from "./narrative-budget.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { appendEvent } from "./journal.js";
+import { narrativeLatencyPercentile, recordNarrativeAttempt } from "./narrative-profile.js";
 import { buildSubLlmToolHooks } from "../mcp/runtime.js";
 
 /** Minimal ctx shape the helper reads. Loosely typed to keep the seam stable. */
@@ -347,18 +348,13 @@ export function narrativeQueryFor(
           : Number.POSITIVE_INFINITY,
         deadline !== undefined ? deadline.remainingMs() : Number.POSITIVE_INFINITY,
       );
-    // Per-attempt response meta: a late callback of a timed-out rung can never
-    // mark the NEXT rung's answer as truncated.
-    let rungMeta: { stopReason?: string } = {};
-    // D6: the FIRST substantive failure's cause, carried onto the refusal so
-    // the envelope never says "budget" when the truth is reasoning-only or a
-    // length-cut body.
-    let firstSubstantiveCause: string | undefined;
     const attempt = (
       rung: number,
       entryModel: string | undefined,
       callLlm: (p: string, o: Record<string, unknown>) => Promise<string>,
       gateWaitMs: number,
+      meta: { stopReason?: string },
+      signal: AbortSignal | undefined,
     ): Promise<string> => {
       const noThinking = narrativeRungNoThinking(rung);
       // RF-NARR-POOL-02: a no-thinking rung keeps the PHASE answer-room ceiling
@@ -367,11 +363,9 @@ export function narrativeQueryFor(
         ? Math.max(budget ?? MIN_ANSWER_TOKENS, MIN_ANSWER_TOKENS)
         : budget;
       const rungMs = rungBudget(rung);
-      const meta: { stopReason?: string } = {};
-      rungMeta = meta;
       return callLlm(prompt, {
         // RF-NMCP-024.7: the caller's signal reaches the provider by identity.
-        ...(callSignal !== undefined ? { signal: callSignal } : {}),
+        ...(signal !== undefined ? { signal } : {}),
         useTools: false,
         timeoutMs: rungMs,
         ...(maxTokens !== undefined ? { maxTokens } : {}),
@@ -391,117 +385,230 @@ export function narrativeQueryFor(
         phase,
       });
     };
+    // RF-3120: the primary's profile key (the journal model when the caller named it).
+    const primaryKey = callOptions?.model ?? options?.model ?? "primary";
     // D4: the model chain — the primary rlm first, then the labeled backups.
-    const chain: Array<{ model?: string; call: (p: string, o: Record<string, unknown>) => Promise<string> }> = [
-      { call: (p, o) => rlm.llmQuery(p, o as never) },
+    type Entry = { model?: string; key: string; call: (p: string, o: Record<string, unknown>) => Promise<string> };
+    const profiled = (key: string, call: Entry["call"]): Entry["call"] => async (p, o) => {
+      const t0 = now();
+      try {
+        const out = await call(p, o);
+        recordNarrativeAttempt(key, { ms: now() - t0, ok: !isReasoningOnlyNarrative(out) });
+        return out;
+      } catch (err) {
+        recordNarrativeAttempt(key, { ms: now() - t0, ok: false });
+        throw err;
+      }
+    };
+    const chain: Entry[] = [
+      { key: primaryKey, call: profiled(primaryKey, (p, o) => rlm.llmQuery(p, o as never)) },
       ...((callOptions?.modelChain ?? options?.modelChain ?? []).map((e) => ({
         model: e.model,
-        call: e.llmQuery,
+        key: e.model,
+        call: profiled(e.model, e.llmQuery),
       }))),
     ];
     const providerKey = callOptions?.providerKey ?? options?.providerKey;
-    // RF-3117: ONE classified retry per model entry.
-    let retriedEntry = false;
     const sleep = (ms: number): Promise<void> =>
       new Promise((resolve) => {
         (timers?.setTimeoutFn ?? setTimeout)(resolve, ms);
       });
     // D5: reflection is served before the older, less urgent phases.
     const gatePriority = phase === "reflection.query" ? 0 : 1;
-    let chainIndex = 0;
-    let rung = 1;
-    for (;;) {
-      const entry = chain[chainIndex]!;
-      // D5: the gate is acquired BEFORE the attempt and held until it settles.
-      const gate =
-        providerKey !== undefined
-          ? await acquireNarrativeGate(providerKey, gatePriority, timers)
-          : { waitedMs: 0, release: (): void => {} };
-      let answer: string | undefined;
-      let caught: unknown;
-      try {
-        answer = await attempt(rung, entry.model, entry.call, gate.waitedMs);
-      } catch (err) {
-        caught = err;
-      } finally {
-        gate.release();
-      }
-      const lastRung = rung >= NARRATIVE_RUNG_MS.length;
-      const stampTrace = (): void => {
-        if (callOptions !== undefined && entry.model !== undefined) {
-          callOptions.modelTrace = { model: entry.model, rung };
+    // ONE ladder over a slice of the chain. Its state is local, so two ladders (primary + hedge)
+    // can run concurrently without sharing rung metadata.
+    const runLadder = async (entries: Entry[], signal: AbortSignal | undefined): Promise<string> => {
+      const aborted = (): boolean => callerAborted() || signal?.aborted === true;
+      // Per-attempt response meta: a late callback of a timed-out rung can never
+      // mark the NEXT rung's answer as truncated.
+      let rungMeta: { stopReason?: string } = {};
+      // D6: the FIRST substantive failure's cause, carried onto the refusal so
+      // the envelope never says "budget" when the truth is reasoning-only or a
+      // length-cut body.
+      let firstSubstantiveCause: string | undefined;
+      // RF-3117: ONE classified retry per model entry.
+      let retriedEntry = false;
+      let chainIndex = 0;
+      let rung = 1;
+      for (;;) {
+        const entry = entries[chainIndex]!;
+        // D5: the gate is acquired BEFORE the attempt and held until it settles.
+        const gate =
+          providerKey !== undefined
+            ? await acquireNarrativeGate(providerKey, gatePriority, timers)
+            : { waitedMs: 0, release: (): void => {} };
+        let answer: string | undefined;
+        let caught: unknown;
+        try {
+          rungMeta = {};
+          answer = await attempt(rung, entry.model, entry.call, gate.waitedMs, rungMeta, signal);
+        } catch (err) {
+          caught = err;
+        } finally {
+          gate.release();
         }
-      };
-      const restart = (): boolean => {
-        if (chainIndex + 1 < chain.length) {
-          chainIndex += 1;
-          retriedEntry = false;
-          rung = 1; // D4: FRESH rungs on the next model
-          return true;
-        }
-        return false;
-      };
-      if (answer !== undefined) {
-        const truncated = rejectTruncated && rungMeta.stopReason === "length";
-        if (!truncated && !isReasoningOnlyNarrative(answer)) {
-          stampTrace();
-          return answer;
-        }
-        firstSubstantiveCause = truncated ? "truncated" : "reasoning-only";
-        if (lastRung) {
-          if (truncated) {
-            if (restart()) continue;
-            const err = new NarrativeTruncatedError(phase);
-            err.firstCause = firstSubstantiveCause;
-            throw err;
+        const lastRung = rung >= NARRATIVE_RUNG_MS.length;
+        const stampTrace = (): void => {
+          if (callOptions !== undefined && entry.model !== undefined) {
+            callOptions.modelTrace = { model: entry.model, rung };
           }
-          // RF-NARR-BUDGET-05: a reasoning-only answer on the LAST (already
-          // reasoning-off) rung is returned verbatim — the caller's
-          // normalization owns the verdict.
-          stampTrace();
-          return answer;
-        }
-      } else {
-        const isDeadlineError =
-          caught instanceof NarrativeDeadlineExceededError ||
-          (caught instanceof Error && caught.message.startsWith("NARRATIVE_DEADLINE_EXCEEDED"));
-        const deadlineDead = deadline !== undefined && deadline.expired();
-        const callerGone = callerAborted();
-        const isAbortLike =
-          caught instanceof Error &&
-          (caught.name === "ProviderAbortedError" ||
-            caught.message.startsWith("PROVIDER_ABORTED") ||
-            /operation was aborted/i.test(caught.message));
-        // RF-NARR-LADDER-03: a deadline/aborted-signal rejection is terminal.
-        if (isDeadlineError || deadlineDead || callerGone) throw caught;
-        if (!isAbortLike) {
-          // RF-3117: classify instead of giving up — transient / empty answers get ONE jittered retry
-          // on the same model and rung, a permanent failure goes straight to the next model.
-          const failure = classifyProviderFailure(caught);
-          if (failure !== "permanent" && !retriedEntry) {
-            const wait = retryWaitMs(caught);
-            if (leaseLeftMs() - wait >= NARRATIVE_RETRY_MIN_LEASE_MS) {
-              retriedEntry = true;
-              await sleep(wait);
-              if (callerAborted() || (deadline !== undefined && deadline.expired())) throw caught;
-              continue;
+        };
+        const restart = (): boolean => {
+          if (chainIndex + 1 < entries.length) {
+            chainIndex += 1;
+            retriedEntry = false;
+            rung = 1; // D4: FRESH rungs on the next model
+            return true;
+          }
+          return false;
+        };
+        if (answer !== undefined) {
+          const truncated = rejectTruncated && rungMeta.stopReason === "length";
+          if (!truncated && !isReasoningOnlyNarrative(answer)) {
+            stampTrace();
+            return answer;
+          }
+          firstSubstantiveCause = truncated ? "truncated" : "reasoning-only";
+          if (lastRung) {
+            if (truncated) {
+              if (restart()) continue;
+              const err = new NarrativeTruncatedError(phase);
+              err.firstCause = firstSubstantiveCause;
+              throw err;
             }
+            // RF-NARR-BUDGET-05: a reasoning-only answer on the LAST (already
+            // reasoning-off) rung is returned verbatim — the caller's
+            // normalization owns the verdict.
+            stampTrace();
+            return answer;
           }
-          if (restart()) continue;
-          throw caught;
+        } else {
+          const isDeadlineError =
+            caught instanceof NarrativeDeadlineExceededError ||
+            (caught instanceof Error && caught.message.startsWith("NARRATIVE_DEADLINE_EXCEEDED"));
+          const deadlineDead = deadline !== undefined && deadline.expired();
+          const isAbortLike =
+            caught instanceof Error &&
+            (caught.name === "ProviderAbortedError" ||
+              caught.message.startsWith("PROVIDER_ABORTED") ||
+              /operation was aborted/i.test(caught.message));
+          // RF-NARR-LADDER-03: a deadline/aborted-signal rejection is terminal.
+          if (isDeadlineError || deadlineDead || aborted()) throw caught;
+          if (!isAbortLike) {
+            // RF-3117: classify instead of giving up — transient / empty answers get ONE jittered retry
+            // on the same model and rung, a permanent failure goes straight to the next model.
+            const failure = classifyProviderFailure(caught);
+            if (failure !== "permanent" && !retriedEntry) {
+              const wait = retryWaitMs(caught);
+              if (leaseLeftMs() - wait >= NARRATIVE_RETRY_MIN_LEASE_MS) {
+                retriedEntry = true;
+                await sleep(wait);
+                if (aborted() || (deadline !== undefined && deadline.expired())) throw caught;
+                continue;
+              }
+            }
+            if (restart()) continue;
+            throw caught;
+          }
+          if (lastRung) {
+            if (restart()) continue;
+            throw caught;
+          }
         }
-        if (lastRung) {
+        // RF-NARR-LADDER-07: a rung the lease cannot pay for is REFUSED before any
+        // provider call — the section degrades instead of being cut mid-flight.
+        if (leaseLeftMs() < rungBudget(rung + 1) + NARRATIVE_RUNG_SAFETY_MARGIN_MS) {
           if (restart()) continue;
-          throw caught;
+          throw new NarrativeDeadlineExceededError(phase, "pre-start", firstSubstantiveCause);
         }
+        rung += 1;
       }
-      // RF-NARR-LADDER-07: a rung the lease cannot pay for is REFUSED before any
-      // provider call — the section degrades instead of being cut mid-flight.
-      if (leaseLeftMs() < rungBudget(rung + 1) + NARRATIVE_RUNG_SAFETY_MARGIN_MS) {
-        if (restart()) continue;
-        throw new NarrativeDeadlineExceededError(phase, "pre-start", firstSubstantiveCause);
-      }
-      rung += 1;
-    }
+    };
+    // RF-3121 (I6): hedge the primary with the first fallback when it is still running at its
+    // measured p75 (or half the lease). The first VALID answer wins; the loser is aborted.
+    const hedgeDelay = Math.max(
+      NARRATIVE_HEDGE_MIN_DELAY_MS,
+      narrativeLatencyPercentile(primaryKey, 0.75) ??
+        (leaseMs !== undefined && Number.isFinite(leaseMs) && leaseMs > 0 ? leaseMs / 2 : NARRATIVE_HEDGE_DEFAULT_DELAY_MS),
+    );
+    narrativeCalls += 1;
+    if (chain.length < 2) return runLadder(chain, callSignal);
+    const primaryCtl = new AbortController();
+    const backupCtl = new AbortController();
+    const primaryRun = runLadder(chain.slice(0, 1), anySignal([callSignal, primaryCtl.signal]));
+    let backupRun: Promise<string> | undefined;
+    const startBackup = (): Promise<string> => {
+      backupRun ??= runLadder(chain.slice(1), anySignal([callSignal, backupCtl.signal]));
+      return backupRun;
+    };
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let primaryError: unknown;
+      let primaryFailed = false;
+      let backupFailed = false;
+      const win = (value: string, loser: AbortController): void => {
+        if (settled) return;
+        settled = true;
+        (timers?.clearTimeoutFn ?? clearTimeout)(hedgeTimer as never);
+        loser.abort();
+        resolve(value);
+      };
+      const lose = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        (timers?.clearTimeoutFn ?? clearTimeout)(hedgeTimer as never);
+        reject(err);
+      };
+      const watchBackup = (): void => {
+        startBackup().then(
+          (v) => win(v, primaryCtl),
+          () => {
+            // The primary's error is the one reported (it is the first substantive cause).
+            backupFailed = true;
+            if (primaryFailed) lose(primaryError);
+          },
+        );
+      };
+      const hedgeArmedAt = now();
+      const hedgeTimer = (timers?.setTimeoutFn ?? setTimeout)(() => {
+        if (settled || backupRun !== undefined) return;
+        // A timer that fires before the delay really elapsed (drift) never hedges.
+        if (now() - hedgeArmedAt < hedgeDelay) return;
+        if (leaseLeftMs() < NARRATIVE_RETRY_MIN_LEASE_MS || !hedgeAllowed()) return;
+        hedgesStarted += 1;
+        watchBackup();
+      }, hedgeDelay);
+      primaryRun.then(
+        (v) => win(v, backupCtl),
+        (err) => {
+          primaryFailed = true;
+          primaryError = err;
+          const terminal =
+            callerAborted() ||
+            (deadline !== undefined && deadline.expired()) ||
+            err instanceof NarrativeDeadlineExceededError;
+          if (terminal) return lose(err);
+          if (backupRun === undefined) watchBackup(); // D4: the primary is exhausted — the chain goes on
+          else if (backupFailed) lose(err);
+        },
+      );
+    });
   };
+}
+
+/** RF-3121: a fast model never hedges sooner than this (no duplicate-call storms). */
+export const NARRATIVE_HEDGE_MIN_DELAY_MS = 1_000;
+/** RF-3121: the hedge delay when neither a profile nor a lease is known. */
+export const NARRATIVE_HEDGE_DEFAULT_DELAY_MS = 8_000;
+/** RF-3121 / D4: hedges may be at most this share of narrative calls. */
+export const NARRATIVE_HEDGE_MAX_SHARE = 0.15;
+let narrativeCalls = 0;
+let hedgesStarted = 0;
+function hedgeAllowed(): boolean {
+  return hedgesStarted < Math.max(1, Math.floor(NARRATIVE_HEDGE_MAX_SHARE * narrativeCalls));
+}
+/** RF-3121 (tests): reset the hedge budget counters. */
+export function resetNarrativeHedgeForTests(): void {
+  narrativeCalls = 0;
+  hedgesStarted = 0;
 }

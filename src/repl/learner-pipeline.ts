@@ -79,6 +79,7 @@ import {
   triggerConsolidationIfLearning,
   triggerSurfaceMark,
 } from "./learning-telemetry.js";
+import { buildNarrativeModelChain, type NarrativeChainEntry } from "./narrative-chain.js";
 import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
 import { recallLocale, t, type LocaleId } from "../i18n/index.js";
@@ -270,7 +271,10 @@ export async function startPreScriptNarrative(input: {
   const rlm = input.llmQuery ? null : buildSessionRlm(input.ctx ?? {}, input.projectRoot);
   const rawBase =
     input.llmQuery ??
-    narrativeQueryFor(rlm, input.signal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS });
+    narrativeQueryFor(rlm, input.signal, deadline, {
+      thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS,
+      ...narrativeChainOptions(input.ctx, input.projectRoot),
+    });
   const boundedQuery = (
     phase: string,
     capMs?: number,
@@ -459,6 +463,22 @@ export const NARRATIVE_RENDER_RESERVE_MS = 2_000;
  * call carries — its phase lease (the rungs derive from it) and, for the
  * [REFLECTION] only, the rule that a length-truncated body is a failed rung.
  */
+/**
+ * RF-3119 / RF-3120: the automatic fallback chain (cheapest first, from the pi registry) and the
+ * profile key of the session model. Empty when the host exposes no registry list.
+ */
+function narrativeChainOptions(
+  ctx: LearnerPipelineContext | undefined,
+  projectRoot: string,
+): { modelChain?: NarrativeChainEntry[]; model?: string } {
+  const c = (ctx ?? {}) as { model?: { provider?: unknown; id?: unknown } };
+  const chain = buildNarrativeModelChain(ctx ?? {}, projectRoot);
+  return {
+    ...(chain.length > 0 ? { modelChain: chain } : {}),
+    ...(typeof c.model?.id === "string" ? { model: `${String(c.model.provider)}/${c.model.id}` } : {}),
+  };
+}
+
 export function ladderPolicy(
   phase: string,
   leaseMs: number | undefined,
@@ -727,7 +747,10 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
   const rawBase =
     input.llmQuery ??
     (rlm
-      ? narrativeQueryFor(rlm, callerSignal, deadline, { thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS })
+      ? narrativeQueryFor(rlm, callerSignal, deadline, {
+          thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS,
+          ...narrativeChainOptions(input.ctx, input.projectRoot),
+        })
       : pre?.llmQuery);
   // Per-phase bound: every narrative sub-call runs under the shared deadline,
   // which rejects before the call starts once expired (production queries are
