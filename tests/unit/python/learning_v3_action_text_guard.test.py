@@ -53,25 +53,12 @@ class ActionTextGuard(unittest.TestCase):
         self.assertEqual(self._counts(), {"action": 1, "environment": 1, "pairs": 1})
 
     def test_RF_2020_collapse_happens_in_the_sql_regime_only(self):
-        # JSONL regime (default): append-only, one line per write — no collapse.
+        # RF-3109: SQLite is the only regime. Identical texts share ONE content-addressed row, and the
+        # repeated (env, action) pair is one row too — which is why a blank narrative must be rejected.
         for _ in range(3):
             rc.learn_turn(self.root, "env narrative", "same action", score=5.0,
                           env_latent=LAT, action_latent=LAT)
-        self.assertEqual(self._counts(), {"action": 3, "environment": 3, "pairs": 3})
-
-        # SQL regime (bodies authoritative): identical texts share ONE content-addressed row,
-        # which is exactly how the reported divergence appears (actions < environments).
-        root = tempfile.mkdtemp(prefix="action-guard-sql-")
-        os.makedirs(os.path.join(root, ".agent"), exist_ok=True)
-        with open(os.path.join(root, ".agent", "polyrepl-state.json"), "w", encoding="utf-8") as fh:
-            fh.write('{"__polyrepl_bodies_enabled__": true}')
-        for _ in range(3):
-            rc.learn_turn(root, "env narrative", "same action", score=5.0,
-                          env_latent=LAT, action_latent=LAT)
-        counts = uni.counts(root)
-        self.assertEqual(counts["environment"], 1, "identical env texts collapse to one row")
-        self.assertEqual(counts["action"], 1, "identical action texts collapse to one row")
-        self.assertEqual(counts["pairs"], 3, "pairs stay per turn — hence actions < environments")
+        self.assertEqual(self._counts(), {"action": 1, "environment": 1, "pairs": 1})
 
     def test_RF_2019_distinct_action_texts_keep_the_universes_in_step(self):
         for i in range(3):

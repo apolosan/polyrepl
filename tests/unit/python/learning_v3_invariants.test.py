@@ -4,6 +4,8 @@ if _PY not in sys.path: sys.path.insert(0, _PY)
 _ROOT = os.path.abspath(os.path.join(_PY, "..", ".."))
 
 from learning import config as lc, pairs as pv, universes as uni, recommend as rc  # RF-2001..RF-2013
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from learning_fixtures import seed_action, seed_env, seed_pair  # noqa: E402  RF-3109
 
 
 class TestLegacyAutoExecutionIsUnreachable(unittest.TestCase):
@@ -68,14 +70,14 @@ class TestUniverseInvariants(unittest.TestCase):
     def test_RF_2001_unicode_narratives_round_trip_intact(self):
         samples = ["تعديل وحدة التعلم", "运行完整的测试套件", "café com acentuação", "emoji ok 🚀"]
         for i, text in enumerate(samples):
-            self.assertTrue(uni.record_action(self.root, text, latent=[float(i)] * 48)["ok"])
+            self.assertTrue(seed_action(self.root, text, latent=[float(i)] * 48)["ok"])
         stored = [row["text"] for row in uni.load_action_universe(self.root)]
-        self.assertEqual(stored, samples, "unicode narratives must survive the JSONL round-trip")
+        self.assertEqual(sorted(stored), sorted(samples), "unicode narratives must survive the zstd round-trip")
 
     def test_RF_2001_universe_grows_monotonically_with_unique_ids(self):
         ids = set()
         for i in range(6):
-            r = uni.record_action(self.root, f"action {i}", latent=[float(i)] * 48)
+            r = seed_action(self.root, f"action {i}", latent=[float(i)] * 48)
             self.assertTrue(r["ok"])
             ids.add(r["id"])
             self.assertEqual(len(uni.load_action_universe(self.root)), i + 1,
@@ -83,14 +85,15 @@ class TestUniverseInvariants(unittest.TestCase):
         self.assertEqual(len(ids), 6, "every record must carry a distinct id")
 
     def test_RNF_2006_corrupt_pairs_file_degrades_instead_of_raising(self):
-        e = uni.record_env(self.root, "env", latent=[0.0] * 48)
-        a = uni.record_action(self.root, "act", latent=[1.0] * 48)
-        pv.record_pair(self.root, env_id=e["id"], action_id=a["id"], score=4, turn="t1")
-        with open(pv.pairs_path(self.root), "a", encoding="utf-8") as fh:
-            fh.write("{ this is not json }\n")
-        self.assertEqual(pv.pair_count(self.root), 1, "the valid record survives the corrupt line")
+        # RF-3109: the pair index lives in SQLite; a corrupt store must degrade, never raise.
+        d = uni.learning_dir(self.root)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "learning.sqlite"), "wb") as fh:
+            fh.write(b"this is not a sqlite database" * 64)
+        self.assertEqual(pv.pair_count(self.root), 0)
+        self.assertEqual(uni.counts(self.root), {"action": 0, "environment": 0, "pairs": 0})
         out = rc.recommend(self.root, env_latent=[0.0] * 48)
-        self.assertIn("active", out, "a corrupt line must degrade, never raise")
+        self.assertIn("active", out, "a corrupt store must degrade, never raise")
 
 
 class TestFloorDynamics(unittest.TestCase):
@@ -104,10 +107,9 @@ class TestFloorDynamics(unittest.TestCase):
 
     def _seed(self, n):
         for i in range(n):
-            e = uni.record_env(self.root, f"env {i}", latent=[0.0 if i % 2 == 0 else 10.0] * 48)
-            a = uni.record_action(self.root, f"action {i}", latent=[float(i)] * 48)
-            pv.record_pair(self.root, env_id=e["id"], action_id=a["id"],
-                           score=8.0 - i * 0.1, turn=f"t{i}")
+            e = seed_env(self.root, f"env {i}", latent=[0.0 if i % 2 == 0 else 10.0] * 48)
+            a = seed_action(self.root, f"action {i}", latent=[float(i)] * 48)
+            seed_pair(self.root, env_id=e["id"], action_id=a["id"], score=8.0 - i * 0.1)
 
     def test_RF_2005_lowering_the_floor_activates_without_dropping_pairs(self):
         self._seed(6)

@@ -96,7 +96,6 @@ export function recallLearningActive(projectRoot?: string): boolean {
 /** Reserved key inside `.agent/polyrepl-state.json` (read by the Python recommender too). */
 export const TOP_K_KEY = "__polyrepl_learning_top_k__";
 export const MIN_SAMPLES_KEY = "__polyrepl_learning_min_samples__";
-export const BODIES_ENABLED_KEY = "__polyrepl_bodies_enabled__";
 export const TOP_K_DEFAULT = 3;
 export const TOP_K_MIN = 1;
 export const TOP_K_MAX = 7;
@@ -133,15 +132,6 @@ export function recallLearningTopK(projectRoot?: string): number {
 export function recallLearningMinSamples(projectRoot?: string): number {
   const root = projectRoot ?? process.cwd();
   return clampMinSamples(readState(root)[MIN_SAMPLES_KEY]);
-}
-
-/** MIN-7 of REDESIGN_NEW_UNSUPERVISED_LEARNING.md: feature flag for the v3 L1 storage layer (bodies).
- * Default false; when true, the TS renderer applies framing templates to RECOMMENDED_ACTIONS.
- */
-export function recallLearningBodiesEnabled(projectRoot?: string): boolean {
-  const root = projectRoot ?? process.cwd();
-  const st = readState(root);
-  return st[BODIES_ENABLED_KEY] === true;
 }
 
 /** RF-785: canonical learner ranker mode knob (knn | xmeans; the TS default is knn, RF-NARR-REG §5.5). */

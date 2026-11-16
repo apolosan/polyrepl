@@ -22,6 +22,8 @@ if _PY not in sys.path:
     sys.path.insert(0, _PY)
 
 from learning import pairs as pv, universes as uni, recommend as rc  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from learning_fixtures import seed_action, seed_env, seed_pair  # noqa: E402  RF-3109
 
 MODE_KEY = "__polyrepl_learning_mode__"
 Q = [1.0] + [0.0] * 47                 # query environment latent
@@ -52,9 +54,9 @@ def write_mode(root, value=None, corrupt=False):
 
 
 def add_pair(root, env_lat, score, tag):
-    env = uni.record_env(root, "environment %s" % tag, latent=env_lat)
-    act = uni.record_action(root, "%s artifact" % tag, latent=[float(score)] * 48)
-    pv.record_pair(root, env_id=env["id"], action_id=act["id"], score=score, turn="t-%s" % tag)
+    env = seed_env(root, "environment %s" % tag, latent=env_lat)
+    act = seed_action(root, "%s artifact" % tag, latent=[float(score)] * 48)
+    seed_pair(root, env_id=env["id"], action_id=act["id"], score=score)
     return env, act
 
 

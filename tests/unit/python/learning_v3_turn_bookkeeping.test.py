@@ -37,19 +37,16 @@ LAT_ACT = [0.2] * 48
 
 
 def _set_bodies_enabled(root, enabled):
-    """Write the regime flag read by universes._bodies_enabled (default is False)."""
+    """Write the retired regime flag; RF-3109 makes it inert (SQLite is the only store)."""
     path = os.path.join(root, ".agent", "polyrepl-state.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump({"__polyrepl_bodies_enabled__": enabled}, fh)
 
 
-def _jsonl_rows(root, name):
-    path = os.path.join(root, ".agent", "learning", name)
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+def _rows(root, name):
+    """RF-3109: the persisted universe rows (SQLite is the only store)."""
+    return uni.load_env_universe(root) if name == "env" else uni.load_action_universe(root)
 
 
 def _register_turns(root, count, offset=0, env_text=None, action_text=None):
@@ -57,7 +54,7 @@ def _register_turns(root, count, offset=0, env_text=None, action_text=None):
 
     `offset` keeps the narratives unique across successive calls: the universe identity is
     content-addressed (`blake2b(kind + text)`), so a repeated narrative maps to the same turn_id and
-    is de-duplicated by the SQL mirror (while the append-only JSONL log keeps one line per write).
+    is de-duplicated by the store.
     """
     ids = []
     for i in range(offset, offset + count):
@@ -79,7 +76,7 @@ class _Rooted(unittest.TestCase):
 
 
 class TestTurnBookkeepingJsonlFallback(_Rooted):
-    """RF-2019/RF-2020: the JSONL cold fallback counts one row per turn, keyed by the pair id."""
+    """RF-2019/RF-2020/RF-3109: the store keeps one row per turn, keyed by the pair id."""
 
     def setUp(self):
         super().setUp()
@@ -87,9 +84,9 @@ class TestTurnBookkeepingJsonlFallback(_Rooted):
 
     def test_RF_2019_records_exactly_one_row_per_universe_per_turn(self):
         _register_turns(self.root, 4)
-        self.assertEqual(len(_jsonl_rows(self.root, "env_universe.jsonl")), 4,
+        self.assertEqual(len(_rows(self.root, "env")), 4,
                          "4 turns must leave 4 environment rows, not 8 (duplicate bookkeeping)")
-        self.assertEqual(len(_jsonl_rows(self.root, "action_universe.jsonl")), 4,
+        self.assertEqual(len(_rows(self.root, "action")), 4,
                          "4 turns must leave 4 action rows, not 8 (duplicate bookkeeping)")
 
     def test_RF_2019_counts_equal_the_turn_stream(self):
@@ -106,14 +103,14 @@ class TestTurnBookkeepingJsonlFallback(_Rooted):
                              "turn %d must grow the environment universe by exactly 1" % i)
             self.assertEqual(counts["action"], i,
                              "turn %d must grow the action universe by exactly 1" % i)
-        ids = [row["id"] for row in _jsonl_rows(self.root, "env_universe.jsonl")]
+        ids = [row["id"] for row in _rows(self.root, "env")]
         self.assertEqual(len(set(ids)), len(ids), "every persisted env row must carry a distinct id")
 
     def test_RF_2020_jsonl_fallback_row_ids_are_the_pair_index_ids(self):
         turn_ids = _register_turns(self.root, 3)
         pairs = pv.load_pairs(self.root)
-        env_ids = {row["id"] for row in _jsonl_rows(self.root, "env_universe.jsonl")}
-        act_ids = {row["id"] for row in _jsonl_rows(self.root, "action_universe.jsonl")}
+        env_ids = {row["id"] for row in _rows(self.root, "env")}
+        act_ids = {row["id"] for row in _rows(self.root, "action")}
         self.assertEqual(env_ids, {env_id for env_id, _ in turn_ids},
                          "persisted env ids must equal the pair-index env_id values")
         self.assertEqual(act_ids, {action_id for _, action_id in turn_ids},
@@ -132,8 +129,8 @@ class TestTurnBookkeepingJsonlFallback(_Rooted):
     def test_RF_2019_identical_env_and_action_texts_never_share_a_row(self):
         _register_turns(self.root, 1, env_text=lambda i: "same narrative",
                         action_text=lambda i: "same narrative")
-        env_rows = _jsonl_rows(self.root, "env_universe.jsonl")
-        act_rows = _jsonl_rows(self.root, "action_universe.jsonl")
+        env_rows = _rows(self.root, "env")
+        act_rows = _rows(self.root, "action")
         self.assertEqual((len(env_rows), len(act_rows)), (1, 1),
                          "one turn records one env row and one action row, even for identical texts")
         self.assertNotEqual(env_rows[0]["id"], act_rows[0]["id"],

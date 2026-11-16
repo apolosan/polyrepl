@@ -303,15 +303,10 @@ def _finish(project_root, out, started) -> dict:
 def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent=None, action_latent=None) -> dict:
     """One-call turn registration: env + action + pair (RF-2001/RF-2002/RF-2004).
 
-    RF-2019/RF-2020: `<uni>.write` is the ONLY writer of this turn's universe rows. It persists the
-    latent (+ zstd body) in SQL and, while `__polyrepl_bodies_enabled__` is false, ALSO the JSONL
-    cold-fallback line - carrying the SAME content-addressed turn_id the pair index references
-    (T-univ-04 / MED-4). The retired legacy `record_env`/`record_action` calls wrote a SECOND JSONL
-    line per universe under an unrelated UUID id, so `counts()` doubled (4 turns reported 8
-    environments) and that row could never join `pairs.env_id` / `pairs.action_id`.
+    RF-2019/RF-2020/RF-3109: `<uni>.write` is the ONLY writer of this turn's universe rows; it persists
+    the latent (+ zstd body) in SQLite under the content-addressed turn_id the pair index references.
 
-    Returns the integer turn_ids (from uni.write) as the canonical env/action IDs; the `jsonl_id`
-    sibling mirrors them for backward compat (it used to carry the legacy UUID).
+    Returns the integer turn_ids (from uni.write) as the canonical env/action IDs.
     """
     # RF-2001/RF-2004/RF-2020: an EMPTY action narrative would collapse every such turn into
     # ONE content-addressed action row (blake2b(kind + NUL + text) + INSERT OR REPLACE) — the
@@ -329,8 +324,8 @@ def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent
         if not ok:
             reason = score_reason
     if reason:
-        return {"env": {"ok": False, "id": None, "jsonl_id": None},
-                "action": {"ok": False, "id": None, "jsonl_id": None},
+        return {"env": {"ok": False, "id": None},
+                "action": {"ok": False, "id": None},
                 "pair": {"ok": False, "error": reason},
                 "degraded": None}
     if env_latent is None:
@@ -341,8 +336,8 @@ def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent
         action_latent, act_info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(action_text))
     else:
         act_info = {"degraded": None}
-    env = {"ok": False, "id": None, "jsonl_id": None}
-    act = {"ok": False, "id": None, "jsonl_id": None}
+    env = {"ok": False, "id": None}
+    act = {"ok": False, "id": None}
     # Dimension guard kept from the retired legacy writer (universes._record): a wrong-dim latent is
     # rejected before anything is persisted, so a turn can never half-write the store.
     for latent in (env_latent, action_latent):
@@ -358,8 +353,8 @@ def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent
         act_turn_id = uni.write(store, kind="action", text=action_text, latent=action_latent)
         pv.append_pair(store, env_id=env_turn_id, action_id=act_turn_id,
                        score=float(score), freq=1)
-        env = {"ok": True, "id": int(env_turn_id), "jsonl_id": int(env_turn_id)}
-        act = {"ok": True, "id": int(act_turn_id), "jsonl_id": int(act_turn_id)}
+        env = {"ok": True, "id": int(env_turn_id)}
+        act = {"ok": True, "id": int(act_turn_id)}
         pair = {"ok": True, "env_id": env_turn_id, "action_id": act_turn_id,
                 "score": float(score), "freq": 1}
     except Exception as exc:                                  # RNF-2006: report, never raise

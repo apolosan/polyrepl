@@ -253,7 +253,7 @@ class Store:
                          ("gate", "TEXT")],
             # L1 / Passo 1: vectors.body_status column for bodies-table backfill (T-backfill-01..03).
             # RF-2001/RF-2002 (2026-09-27): `kind` keeps the two universes apart in SQL, the
-            # authoritative store while __polyrepl_bodies_enabled__ is true. Without it the SQL read
+            # only store (RF-3109). Without it the SQL read
             # projection cannot tell an ENVIRONMENT row from an ACTION row.
             "vectors": [("body_status", "TEXT DEFAULT 'present'"), ("kind", "TEXT")],
         }

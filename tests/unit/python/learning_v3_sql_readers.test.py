@@ -119,15 +119,6 @@ class TestPairReadSymmetry(SqlProjectionCase):
         row = PV.load_pairs(self.root)
         self.assertEqual(len(row), 1, "the same (env_id, action_id) must not be counted twice")
 
-    def test_rf_2004_the_append_only_log_counts_every_recorded_pair(self):
-        """RF-2004: `record_pair` appends; repeated pairs of the same key keep counting (K17/K18)."""
-        env = "env-hash"
-        act = "action-hash"
-        for _ in range(6):
-            out = PV.record_pair(self.root, env_id=env, action_id=act, score=9.0)
-            self.assertTrue(out["ok"], out)
-        self.assertEqual(len(PV.load_pairs(self.root)), 6)
-
 
 class TestRecommendUsesTheSqlUniverse(SqlProjectionCase):
     def test_rf_2006_at_the_floor_the_engine_recommends_the_stored_action_text(self):

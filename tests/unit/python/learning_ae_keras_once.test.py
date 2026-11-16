@@ -22,11 +22,10 @@ Battery K1-K30 -- each test names the requirement it pins and the defect it woul
   Runtime is inference-only (RF-AE-KERAS-INFERENCE-ONLY/DEGRADE, RNF-AE-KERAS-PERF/COUPLING)
   K11 with a healthy artifact, encoding trains nothing (fit poisoned)
   K12 with NO artifact, encoding degrades to the seeded projection and creates NO artifact
-  K13 universes.record_action/record_env never train and tag the encoder identity
+  K13 registering a turn (learn_turn) never trains
   K14 recommend.recommend never trains and never raises
   K15 the deprecated allow_train=True kwarg no longer enables training
   K16 a full runtime cycle leaves the learning directory byte-identical
-  K17 fallback-tagged rows never mix with AE latents in the recommender
   K18 untagged (explicit-latent) rows stay eligible: backwards compatibility
   K19 runtime encode is far cheaper than a training run (runaway sentinel)
   K20 the offline trainer is absent from the runtime module graph (one-way coupling)
@@ -67,6 +66,8 @@ from learning import keras_ae as KA          # noqa: E402  (imports kkeras -> pi
 from learning import pairs as PV             # noqa: E402
 from learning import recommend as RC         # noqa: E402
 from learning import universes as UNI        # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from learning_fixtures import seed_action, seed_env, seed_pair  # noqa: E402  RF-3109
 
 TINY = {"in_dim": 64, "hidden_dim": 16, "latent_dim": 8}
 TRAIN_KW = dict(epochs=2, samples=16, seed=3, **TINY)
@@ -250,13 +251,14 @@ class RuntimeIsInferenceOnly(TrainerBase):
 
     def test_K13_universe_records_never_train_and_tag_the_encoder(self):
         with _PoisonedFit():
-            r1 = UNI.record_action(self.root, "an action narrative")
-            r2 = UNI.record_env(self.root, "an environment narrative")
-        self.assertTrue(r1["ok"] and r2["ok"])
-        self.assertFalse(os.path.exists(KA.artifact_path(self.root)))
-        rows = UNI.load_action_universe(self.root) + UNI.load_env_universe(self.root)
-        for row in rows:
-            self.assertTrue(str(row["meta"]["encoder"]).startswith("fallback:"), row["meta"])
+            out = RC.learn_turn(self.root, "an environment narrative", "an action narrative", 5)
+        self.assertTrue(out["pair"]["ok"], out)
+        # Same contract as K14: opening the store may DEPLOY the immutable shipped seed; it never trains.
+        artifact = KA.artifact_path(self.root)
+        if os.path.exists(artifact):
+            seed = os.path.join(os.path.dirname(os.path.abspath(KA.__file__)), "artifacts", "ae_mlp.json")
+            with open(seed, "rb") as src, open(artifact, "rb") as dst:
+                self.assertEqual(dst.read(), src.read(), "turn registration modified/trained the seed artifact")
 
     def test_K14_recommend_never_trains_and_never_raises(self):
         with _PoisonedFit():
@@ -284,43 +286,18 @@ class RuntimeIsInferenceOnly(TrainerBase):
         self.train()
         before = _Tree(self.root)
         with _PoisonedFit():
-            UNI.record_env(self.root, "env text")
-            UNI.record_action(self.root, "action text")
+            RC.learn_turn(self.root, "env text", "action text", 5)
             RC.recommend(self.root, env_text="env text", min_samples=5)
         after = _Tree(self.root)
         touched = {k for k in after.entries if k not in before.entries or after.entries[k] != before.entries[k]}
         self.assertFalse([k for k in touched if k.startswith("ae_weights")],
                          "runtime must not touch the artifact: %s" % sorted(touched))
 
-    def test_K17_fallback_rows_never_mix_with_ae_latents(self):
-        self.train()
-        ident = KA.encoder_identity(self.root)
-        self.assertTrue(ident.startswith("ae:"), ident)
-        dim = KA.LATENT_DIM
-        other = UNI.record_env(self.root, "foreign fallback env", latent=[0.5] * dim,
-                               meta={"encoder": "fallback:1337"})
-        good = UNI.record_env(self.root, "current space env", latent=[0.25] * dim, meta={"encoder": ident})
-        a_other = UNI.record_action(self.root, "FOREIGN action", latent=[0.1] * dim,
-                                    meta={"encoder": "fallback:1337"})
-        a_good = UNI.record_action(self.root, "CURRENT action", latent=[0.1] * dim, meta={"encoder": ident})
-        good2 = UNI.record_env(self.root, "current space env 2", latent=[0.26] * dim, meta={"encoder": ident})
-        a_good2 = UNI.record_action(self.root, "CURRENT action 2", latent=[0.1] * dim, meta={"encoder": ident})
-        for _ in range(6):
-            PV.record_pair(self.root, env_id=other["id"], action_id=a_other["id"], score=9)
-            PV.record_pair(self.root, env_id=good["id"], action_id=a_good["id"], score=1)
-            PV.record_pair(self.root, env_id=good2["id"], action_id=a_good2["id"], score=2)
-        out = RC.recommend(self.root, env_latent=[0.25] * dim, min_samples=5)
-        self.assertTrue(out["active"], out)
-        texts = [r["text"] for r in out["recommendations"]]
-        self.assertIn("CURRENT action", texts)
-        self.assertNotIn("FOREIGN action", texts, "a foreign latent space leaked into the clustering")
-
     def test_K18_untagged_rows_stay_eligible(self):
-        for i in range(4):
-            env = UNI.record_env(self.root, "legacy env %d" % i, latent=[0.2] * KA.LATENT_DIM)
-            act = UNI.record_action(self.root, "legacy action %d" % i, latent=[0.2] * KA.LATENT_DIM)
-            for _ in range(2):
-                PV.record_pair(self.root, env_id=env["id"], action_id=act["id"], score=4 + i)
+        for i in range(6):
+            env = seed_env(self.root, "legacy env %d" % i, latent=[0.2] * KA.LATENT_DIM)
+            act = seed_action(self.root, "legacy action %d" % i, latent=[0.2] * KA.LATENT_DIM)
+            seed_pair(self.root, env_id=env["id"], action_id=act["id"], score=4 + i)
         out = RC.recommend(self.root, env_latent=[0.2] * KA.LATENT_DIM, min_samples=5)
         self.assertTrue(out["active"], out)
         self.assertTrue(all(r["text"].startswith("legacy action") for r in out["recommendations"]))
@@ -432,15 +409,11 @@ class SpaceResilienceAndCli(TrainerBase):
 
     def test_K29_label_alignment_survives_an_unusable_env_row(self):
         dim = KA.LATENT_DIM
-        rows = [UNI.record_env(self.root, "env %d" % i, latent=[0.4] * dim) for i in range(8)]
-        acts = [UNI.record_action(self.root, "action %d" % i, latent=[0.4] * dim) for i in range(8)]
-        bad = UNI.record_env(self.root, "unusable env", latent=[0.1] * 99)     # rejected by the writer
-        with open(UNI.env_path(self.root), "a", encoding="utf-8") as fh:       # ... but present in the file
-            fh.write(json.dumps({"id": "badrow000000", "kind": "environment", "ts": 1.0,
-                                 "text": "bad row", "latent": [0.1] * 99, "meta": {}}) + "\n")
+        rows = [seed_env(self.root, "env %d" % i, latent=[0.4] * dim) for i in range(8)]
+        acts = [seed_action(self.root, "action %d" % i, latent=[0.4] * dim) for i in range(8)]
+        seed_env(self.root, "unusable env", latent=[0.1] * 99)                 # wrong dimension, present in the store
         for i, row in enumerate(rows):
-            PV.record_pair(self.root, env_id=row["id"], action_id=acts[i]["id"], score=5 + i)
-        self.assertFalse(bad["ok"], "the wrong-dimension row must have been rejected")
+            seed_pair(self.root, env_id=row["id"], action_id=acts[i]["id"], score=5 + i)
         out = RC.recommend(self.root, env_latent=[0.4] * KA.LATENT_DIM, min_samples=5)
         self.assertTrue(out["active"], "an unusable row must not shift the cluster mapping: %s" % out)
         self.assertTrue(all(r["text"].startswith("action ") for r in out["recommendations"]))

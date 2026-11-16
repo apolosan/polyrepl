@@ -7,6 +7,8 @@ if _PY not in sys.path: sys.path.insert(0, _PY)
 import zstandard as zstd_test
 from learning.store import Store
 from learning import pairs as pv, universes as uni, recommend as rc  # RF-2005..RF-2009 / RNF-2003 / RNF-2006 / RNF-2007
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from learning_fixtures import seed_action, seed_env, seed_pair  # noqa: E402  RF-3109
 
 
 def seed_world(root, n_pairs=25, cluster_a=0.0, cluster_b=10.0):
@@ -15,10 +17,10 @@ def seed_world(root, n_pairs=25, cluster_a=0.0, cluster_b=10.0):
         in_a = i % 2 == 0
         env_lat = [cluster_a if in_a else cluster_b] * 48
         act_lat = [float(i)] * 48
-        e = uni.record_env(root, f"environment {i} ({'build' if in_a else 'docs'})", latent=env_lat)
-        a = uni.record_action(root, f"action {i} ({'run tests' if in_a else 'write docs'})", latent=act_lat)
+        e = seed_env(root, f"environment {i} ({'build' if in_a else 'docs'})", latent=env_lat)
+        a = seed_action(root, f"action {i} ({'run tests' if in_a else 'write docs'})", latent=act_lat)
         score = (9.0 - i * 0.1) if in_a else (2.0 + i * 0.05)
-        pv.record_pair(root, env_id=e["id"], action_id=a["id"], score=score, turn=f"t{i}")
+        seed_pair(root, env_id=e["id"], action_id=a["id"], score=score)
 
 
 class TestRecommend(unittest.TestCase):
@@ -30,9 +32,9 @@ class TestRecommend(unittest.TestCase):
 
     def test_RF_2005_below_floor_only_registers_and_never_recommends(self):
         for i in range(5):
-            e = uni.record_env(self.root, f"env {i}", latent=[0.1] * 48)
-            a = uni.record_action(self.root, f"act {i}", latent=[0.2] * 48)
-            pv.record_pair(self.root, env_id=e["id"], action_id=a["id"], score=1, turn=f"t{i}")
+            e = seed_env(self.root, f"env {i}", latent=[0.1] * 48)
+            a = seed_action(self.root, f"act {i}", latent=[0.2] * 48)
+            seed_pair(self.root, env_id=e["id"], action_id=a["id"], score=1)
         out = rc.recommend(self.root, env_latent=[0.1] * 48)
         self.assertFalse(out["active"])
         self.assertEqual(out["recommendations"], [])
@@ -98,19 +100,19 @@ class TestRecommend(unittest.TestCase):
 
     def test_RNF_2003_recommendation_text_is_capped(self):
         for i in range(22):
-            e = uni.record_env(self.root, f"env {i}", latent=[0.0] * 48)
-            a = uni.record_action(self.root, "A" * 3000, latent=[float(i)] * 48)
-            pv.record_pair(self.root, env_id=e["id"], action_id=a["id"], score=5, turn=f"t{i}")
+            e = seed_env(self.root, f"env {i}", latent=[0.0] * 48)
+            a = seed_action(self.root, "A" * 3000, latent=[float(i)] * 48)
+            seed_pair(self.root, env_id=e["id"], action_id=a["id"], score=5)
         out = rc.recommend(self.root, env_latent=[0.0] * 48, top_k=3)
         self.assertTrue(out["active"])
         for r in out["recommendations"]:
             self.assertLessEqual(len(r["text"]), rc.RECOMMENDATION_TEXT_CAP)
 
     def test_RNF_2006_corrupt_universe_file_degrades_without_raising(self):
-        uni.record_env(self.root, "ok", latent=[0.0] * 48)
-        path = uni.env_path(self.root)
-        with open(path, "a") as f:
-            f.write("{ this is not json }\n")
+        # RF-3109: the universes live in SQLite; a corrupt store must degrade, never raise.
+        os.makedirs(uni.learning_dir(self.root), exist_ok=True)
+        with open(os.path.join(uni.learning_dir(self.root), "learning.sqlite"), "wb") as f:
+            f.write(b"this is not a sqlite database" * 64)
         out = rc.recommend(self.root, env_latent=[0.0] * 48)
         self.assertIn("active", out)   # must return, not raise
 
