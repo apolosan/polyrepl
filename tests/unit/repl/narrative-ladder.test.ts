@@ -126,7 +126,9 @@ describe("RF-NARR-LADDER-03: escalation", () => {
     const { attempts, rlm } = makeRlm(() => boom);
     const query = narrativeQueryFor(rlm as never, undefined, undefined, {}) as Query;
     await expect(query("p", {})).rejects.toBe(boom);
-    expect(attempts.length).toBe(1);
+    // RF-3117 (2026-11-16, exception d: owner-approved I4 — transient provider errors get ONE classified retry): the 500 is retried once,
+    // but it never ESCALATES the rung — both attempts are rung 1.
+    expect(attempts.map((a) => a.opts.rung)).toEqual([1, 1]);
   });
 
   it("an expired deadline rejects before any attempt", async () => {

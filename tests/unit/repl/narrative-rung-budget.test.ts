@@ -382,7 +382,9 @@ describe("RF-NARR-LADDER-09 (amended): the reported symptom, end to end", () => 
 describe("RF-NARR-LADDER-10: what escalates and what does not (regression guard for RF-NARR-LADDER-03)", () => {
   it("RF-NARR-LADDER-10: a provider (non-abort) error under a lease is terminal — one attempt", async () => {
     const h = harness();
-    const boom = new Error("PROVIDER_ERROR: sub-LLM provider request failed (stopReason=error): HTTP 500");
+    // RF-3117 (2026-11-16, exception d: owner-approved I4 — transient provider errors get ONE classified retry): a 500 is now transient;
+    // the PERMANENT class (bad request) keeps the terminal one-attempt contract this guard pins.
+    const boom = new Error("PROVIDER_ERROR: sub-LLM provider request failed (stopReason=error): HTTP 400 bad request");
     const { attempts, rlm } = makeStallingRlm(() => boom);
     const query = narrativeQueryFor(rlm as never, undefined, undefined, {}, h.ladderTimers) as Query;
     await expect(query("p", { phase: "reflection.query", leaseMs: 25_000 })).rejects.toBe(boom);

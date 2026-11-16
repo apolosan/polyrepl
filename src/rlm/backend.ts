@@ -797,6 +797,20 @@ function joinSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined 
  * resolves credentials/OAuth/retries. Provider failures propagate as typed
  * errors — the REPL session stays alive (RNF-16).
  */
+/** RF-3118: models that rejected a reasoning-off request (per provider/id, process lifetime). */
+const reasoningMandatory = new Set<string>();
+/** RF-3118: the reasoning budget used when a model refuses to run without reasoning. */
+const MANDATORY_REASONING_BUDGET_TOKENS = 256;
+const REASONING_MANDATORY_RE = /reasoning is mandatory|cannot be disabled|thinking (?:is )?(?:required|mandatory)/i;
+function isReasoningMandatoryRejection(msg: unknown): boolean {
+  const m = msg as { stopReason?: unknown; errorMessage?: unknown } | null;
+  return m?.stopReason === "error" && typeof m.errorMessage === "string" && REASONING_MANDATORY_RE.test(m.errorMessage);
+}
+/** RF-3118 (tests): forget every remembered reasoning-mandatory model. */
+export function resetReasoningMandatoryForTests(): void {
+  reasoningMandatory.clear();
+}
+
 export function createHostRegistryBackend(
   registry: HostRegistryLike,
   model: Model<string>,
@@ -814,39 +828,47 @@ export function createHostRegistryBackend(
       const capped =
         typeof opts?.maxTokens === "number" && Number.isFinite(opts.maxTokens) && opts.maxTokens > 0;
       const narrative = opts?.thinkingBudgetTokens !== undefined || opts?.noThinking === true;
-      const control = narrative
-        ? reasoningControlFor(model, {
-            noThinking: opts?.noThinking === true,
-            ...(opts?.thinkingBudgetTokens !== undefined ? { budgetTokens: opts.thinkingBudgetTokens } : {}),
-          }).kind
-        : "none";
-      // RF-NARR-AGNOSTIC-08: a reasoning model whose control cannot bound the
-      // reasoning starts with the seed — one lease cannot pay a failed rung
-      // plus its escalation.
-      const seeded =
-        capped &&
-        !hasReasoningReserve(modelKey) &&
-        (control === "floor" || control === "none") &&
-        (model as { reasoning?: unknown }).reasoning === true;
-      const reserved = capped
-        ? seeded
-          ? REASONING_RESERVE_SEED_TOKENS
-          : reasoningReserveFor(modelKey)
-        : 0;
-      const options = buildProviderOptions(
-        joinSignals(opts?.signal, opts?.rungSignal),
-        sessionId,
-        resolveProviderSessionHeaders(model, sessionId),
-        opts?.timeoutMs,
-        capped ? (opts!.maxTokens as number) + reserved : opts?.maxTokens,
-        // RF-NARR-AGNOSTIC-01: the budget is translated into the model's own API
-        // vocabulary (reasoning-control.ts).
-        opts?.thinkingBudgetTokens,
-        opts?.noThinking,
-        // RF-NARR-REASON-01: the model gates its OWN reasoning options — an
-        // unboundable model gets nothing on the wire.
-        model,
-      );
+      // RF-3118: a model that rejected the reasoning-off request is asked at its lowest level.
+      const buildFor = (wantOff: boolean) => {
+        const budgetTokens =
+          opts?.thinkingBudgetTokens ?? (opts?.noThinking === true && !wantOff ? MANDATORY_REASONING_BUDGET_TOKENS : undefined);
+        const control: ReasoningControlKind = narrative
+          ? reasoningControlFor(model, {
+              noThinking: wantOff,
+              ...(budgetTokens !== undefined ? { budgetTokens } : {}),
+            }).kind
+          : "none";
+        // RF-NARR-AGNOSTIC-08: a reasoning model whose control cannot bound the
+        // reasoning starts with the seed — one lease cannot pay a failed rung
+        // plus its escalation.
+        const seeded =
+          capped &&
+          !hasReasoningReserve(modelKey) &&
+          (control === "floor" || control === "none") &&
+          (model as { reasoning?: unknown }).reasoning === true;
+        const reserved = capped
+          ? seeded
+            ? REASONING_RESERVE_SEED_TOKENS
+            : reasoningReserveFor(modelKey)
+          : 0;
+        const options = buildProviderOptions(
+          joinSignals(opts?.signal, opts?.rungSignal),
+          sessionId,
+          resolveProviderSessionHeaders(model, sessionId),
+          opts?.timeoutMs,
+          capped ? (opts!.maxTokens as number) + reserved : opts?.maxTokens,
+          // RF-NARR-AGNOSTIC-01: the budget is translated into the model's own API
+          // vocabulary (reasoning-control.ts).
+          budgetTokens,
+          wantOff,
+          // RF-NARR-REASON-01: the model gates its OWN reasoning options — an
+          // unboundable model gets nothing on the wire.
+          model,
+        );
+        return { control, reserved, options };
+      };
+      const wantOff = opts?.noThinking === true && !(modelKey !== undefined && reasoningMandatory.has(modelKey));
+      let { control, reserved, options } = buildFor(wantOff);
       const messages: Context["messages"] = [{ role: "user", content: prompt, timestamp: Date.now() }];
       // RF-NMCP-024: skipping specs() keeps the 25 KB tool schema AND the
       // declaredTools() I/O (RF-NMCP-021/022) off every narrative call.
@@ -869,6 +891,13 @@ export function createHostRegistryBackend(
       for (let round = 0; ; round += 1) {
         // Registry errors are NOT swallowed: they propagate to caller/budget/journal.
         last = await registry.complete(model, context, options);
+        // RF-3118: "reasoning is mandatory ... cannot be disabled" — re-send once with reasoning on
+        // and remember the model, so its next calls go straight to the reasoning request.
+        if (round === 0 && wantOff && isReasoningMandatoryRejection(last)) {
+          if (modelKey !== undefined) reasoningMandatory.add(modelKey);
+          ({ control, reserved, options } = buildFor(false));
+          last = await registry.complete(model, context, options);
+        }
         const roundMeta = providerCallMeta(
           last,
           options,

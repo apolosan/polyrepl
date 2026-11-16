@@ -201,6 +201,31 @@ export interface NarrativeLadderTimers {
   clearTimeoutFn?: (handle: unknown) => void;
 }
 
+/**
+ * RF-3117: the class of a non-abort provider failure. The journal holds every class:
+ * EmptyResponseError (438), timeouts (50), overloaded (27), connection errors (14), rate limits (3),
+ * unsupported model / bad request (permanent).
+ */
+export type ProviderFailureClass = "transient" | "empty" | "permanent";
+const TRANSIENT_FAILURE_RE =
+  /overloaded|rate[_ -]?limit|\b429\b|\b5\d\d\b|timed? ?out|timeout|connection (?:error|reset|refused)|econnreset|etimedout|eai_again|socket hang up|fetch failed|network error|server_error|status code \(no body\)/i;
+export function classifyProviderFailure(err: unknown): ProviderFailureClass {
+  if (err instanceof Error && (err.name === "EmptyResponseError" || err.message.startsWith("EMPTY_RESPONSE"))) {
+    return "empty";
+  }
+  return TRANSIENT_FAILURE_RE.test(err instanceof Error ? err.message : String(err)) ? "transient" : "permanent";
+}
+/** RF-3117: a retry is attempted only when this much lease is left after the wait. */
+export const NARRATIVE_RETRY_MIN_LEASE_MS = 3_000;
+/** RF-3117: the longest wait a retry may cost (Retry-After included). */
+export const NARRATIVE_RETRY_MAX_WAIT_MS = 5_000;
+/** RF-3117: Retry-After (seconds) when the provider sent one, else a 250-750 ms jitter. */
+function retryWaitMs(err: unknown): number {
+  const m = /retry[-_ ]?after["']?\s*[:=]?\s*(\d+(?:\.\d+)?)/i.exec(err instanceof Error ? err.message : String(err));
+  const wanted = m ? Number(m[1]) * 1_000 : 250 + Math.floor(Math.random() * 500);
+  return Math.min(Math.max(wanted, 1), NARRATIVE_RETRY_MAX_WAIT_MS);
+}
+
 /** RF-NARR-TRUNC-06: every affordable rung answered with a length-truncated body. */
 export class NarrativeTruncatedError extends Error {
   readonly phase: string;
@@ -375,6 +400,12 @@ export function narrativeQueryFor(
       }))),
     ];
     const providerKey = callOptions?.providerKey ?? options?.providerKey;
+    // RF-3117: ONE classified retry per model entry.
+    let retriedEntry = false;
+    const sleep = (ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        (timers?.setTimeoutFn ?? setTimeout)(resolve, ms);
+      });
     // D5: reflection is served before the older, less urgent phases.
     const gatePriority = phase === "reflection.query" ? 0 : 1;
     let chainIndex = 0;
@@ -404,6 +435,7 @@ export function narrativeQueryFor(
       const restart = (): boolean => {
         if (chainIndex + 1 < chain.length) {
           chainIndex += 1;
+          retriedEntry = false;
           rung = 1; // D4: FRESH rungs on the next model
           return true;
         }
@@ -437,10 +469,27 @@ export function narrativeQueryFor(
         const callerGone = callerAborted();
         const isAbortLike =
           caught instanceof Error &&
-          (caught.name === "ProviderAbortedError" || caught.message.startsWith("PROVIDER_ABORTED"));
-        // RF-NARR-LADDER-03: a deadline/aborted-signal rejection or a provider
-        // (non-abort) error is terminal — no further rung is paid for it.
-        if (isDeadlineError || deadlineDead || callerGone || !isAbortLike) throw caught;
+          (caught.name === "ProviderAbortedError" ||
+            caught.message.startsWith("PROVIDER_ABORTED") ||
+            /operation was aborted/i.test(caught.message));
+        // RF-NARR-LADDER-03: a deadline/aborted-signal rejection is terminal.
+        if (isDeadlineError || deadlineDead || callerGone) throw caught;
+        if (!isAbortLike) {
+          // RF-3117: classify instead of giving up — transient / empty answers get ONE jittered retry
+          // on the same model and rung, a permanent failure goes straight to the next model.
+          const failure = classifyProviderFailure(caught);
+          if (failure !== "permanent" && !retriedEntry) {
+            const wait = retryWaitMs(caught);
+            if (leaseLeftMs() - wait >= NARRATIVE_RETRY_MIN_LEASE_MS) {
+              retriedEntry = true;
+              await sleep(wait);
+              if (callerAborted() || (deadline !== undefined && deadline.expired())) throw caught;
+              continue;
+            }
+          }
+          if (restart()) continue;
+          throw caught;
+        }
         if (lastRung) {
           if (restart()) continue;
           throw caught;

@@ -85,7 +85,9 @@ describe("RF-NARR-CAUSE-02: the first substantive cause survives the refusal", (
 
   it("a provider error on rung 1 is never relabelled `budget` (guard)", async () => {
     const h = harnessTimers();
-    const boom = new Error("PROVIDER_ERROR: HTTP 500");
+    // RF-3117 (2026-11-16, exception d: owner-approved I4 — transient provider errors get ONE classified retry): a 500 is now transient;
+    // a PERMANENT error (400) keeps the single-attempt path this cause guard exercises.
+    const boom = new Error("PROVIDER_ERROR: HTTP 400 bad request");
     let calls = 0;
     const rlm = {
       llmQuery: async () => {
