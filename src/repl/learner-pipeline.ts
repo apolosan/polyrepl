@@ -79,6 +79,7 @@ import {
   triggerConsolidationIfLearning,
   triggerSurfaceMark,
 } from "./learning-telemetry.js";
+import { createHash } from "node:crypto";
 import { buildNarrativeModelChain, type NarrativeChainEntry } from "./narrative-chain.js";
 import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
@@ -319,7 +320,16 @@ export async function startPreScriptNarrative(input: {
     );
   }
   let stageATask: Promise<ReflectionStageA> | undefined;
-  if (reflectionActive && boundedQuery !== undefined) {
+  // RF-3123: stage A reads the script only — an identical script reuses its model prose.
+  const cacheKey = createHash("sha256")
+    .update([input.projectRoot, input.language, uiLocale, input.actionKind ?? "script", input.code].join("\u0000"))
+    .digest("hex");
+  const cachedStageA = reflectionActive ? stageACache.get(cacheKey) : undefined;
+  if (cachedStageA !== undefined) {
+    stageACache.delete(cacheKey); // LRU refresh
+    stageACache.set(cacheKey, cachedStageA);
+    stageATask = Promise.resolve({ ...cachedStageA, cached: true });
+  } else if (reflectionActive && boundedQuery !== undefined) {
     // Stage A reads [INPUT] ONLY — the post-execution evidence fields are
     // placeholders the prompt never reads.
     stageATask = generateReflectionStageA(
@@ -337,7 +347,13 @@ export async function startPreScriptNarrative(input: {
       boundedQuery("reflection.query", STAGE_A_LEASE_MS, REFLECTION_MAX_TOKENS),
       input.language,
       uiLocale,
-    );
+    ).then((stageA) => {
+      if (stageA.llmUsed) {
+        stageACache.set(cacheKey, stageA);
+        while (stageACache.size > STAGE_A_CACHE_MAX) stageACache.delete(stageACache.keys().next().value!);
+      }
+      return stageA;
+    });
   }
   return {
     deadline,
@@ -551,7 +567,12 @@ export interface LearnerPythonOptions {
 }
 
 /** Test isolation helper — forget the per-session turn counters and background recommend tracking. */
+/** RF-3123: the bounded stage A prose cache (process lifetime, keyed by project+backend+locale+script). */
+export const STAGE_A_CACHE_MAX = 64;
+const stageACache = new Map<string, ReflectionStageA>();
+
 export function resetLearnerPipelineForTests(): void {
+  stageACache.clear();
   learningTurnCounters.clear();
   for (const job of backgroundJobs.values()) {
     try {
@@ -1001,6 +1022,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
       event: "reflection_outcome",
       ...(pre?.turnId !== undefined ? { turnId: pre.turnId } : {}),
       prose: stageA.llmUsed ? "model" : "deterministic",
+      ...(stageA.cached === true ? { proseCached: true } : {}),
       ...(stageA.llmUsed || stageA.cause === undefined ? {} : { proseCause: stageA.cause }),
       verdict: stageB.reinforcementLine !== undefined ? "model" : "missing",
       ...(stageB.reinforcementLine !== undefined || stageB.cause === undefined ? {} : { verdictCause: stageB.cause }),

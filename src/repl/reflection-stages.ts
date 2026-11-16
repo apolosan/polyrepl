@@ -138,6 +138,8 @@ export interface ReflectionStageA {
   llmUsed: boolean;
   /** The ONE typed cause when the stage degraded. */
   cause?: NarrativeDegradationCause;
+  /** RF-3123: the prose was reused from an identical earlier script (no sub-LLM call). */
+  cached?: boolean;
 }
 
 /** Stage A: the prose axes from [INPUT] only (pre-script). */
