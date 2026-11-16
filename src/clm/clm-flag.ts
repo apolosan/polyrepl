@@ -14,6 +14,7 @@
 // ENABLE the CLM (D5).
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { writeStatePatch } from "../repl/state-file.js";
 
 /** Reserved key inside `.agent/polyrepl-state.json`. */
 export const CLM_ACTIVE_KEY = "__polyrepl_clm_active__";
@@ -64,26 +65,7 @@ export function parseClmToggle(raw: string | undefined): ClmToggle {
  * Uses atomic write (tmp + rename) to avoid corrupting the state file on crash.
  */
 export function rememberClmActive(state: ClmMode, projectRoot?: string): void {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, CLM_STATE_FILE);
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(statePath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      } catch (parseErr) {
-        console.warn("polyrepl: polyrepl-state.json is corrupt; rewriting CLM-only", parseErr);
-      }
-    }
-    existing[CLM_ACTIVE_KEY] = state;
-    const tmp = `${statePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(existing));
-    fs.renameSync(tmp, statePath);
-  } catch (e) {
-    console.warn(`polyrepl: failed to persist CLM state "${state}"`, e);
-  }
+  writeStatePatch(projectRoot, { [CLM_ACTIVE_KEY]: state }, `CLM state "${state}"`);
 }
 
 /**

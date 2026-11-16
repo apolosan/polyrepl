@@ -98,6 +98,7 @@ import { t } from "../i18n/index.js";
 // (the project is `"type": "module"`), so the old lazy require() pattern was
 // a silent no-op under Node (the runtime that hosts the polyrepl extension).
 import * as fs from "node:fs";
+import { readStateFile, writeStatePatch } from "../repl/state-file.js";
 import * as path from "node:path";
 
 // RF-67 / RF-HELPERS-ONCE: the one-shot [HELPERS] catalog gate is the SHARED
@@ -130,64 +131,21 @@ export function resetLiveLanguageForTests(): void {
   liveLanguageByRoot.clear();
 }
 
-/**
- * RF-polyrepl-state-preserve-siblings: read the SHARED Memento store
- * (`.agent/polyrepl-state.json`). Returns {} when the file is absent or
- * unreadable, and never throws — a corrupt file must not break the writer
- * (RF-188: the corruption is still reported through `console.warn`).
- */
-function readStateFile(statePath: string): Record<string, unknown> {
-  if (!fs.existsSync(statePath)) return {};
-  try {
-    return JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-  } catch (parseErr) {
-    console.warn("polyrepl: polyrepl-state.json is corrupt; preserving what we can", parseErr);
-    return {};
-  }
-}
-
-/**
- * RF-polyrepl-state-preserve-siblings: write the state atomically (tmp + rename)
- * so an interrupted process can never leave a half-written file behind.
- */
-function writeStateFileAtomic(statePath: string, state: Record<string, unknown>): void {
-  const tmpPath = `${statePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state));
-  fs.renameSync(tmpPath, statePath);
-}
-
 export function rememberLanguage(language: PolyreplLanguage, projectRoot?: string): void {
   // RF-CACHE: update cache FIRST so callers see the new value even if the
   // disk write throws. Caller-side consistency takes priority over durability.
   const root = projectRoot ?? process.cwd();
   liveLanguageByRoot.set(root, language);
-  try {
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, "polyrepl-state.json");
-    // RF-polyrepl-state-preserve-siblings: the state file is SHARED with the UI
-    // locale (RF-328), the learner flag (RF-630) and the tool-active flag
-    // (RF-189). Merging keeps the keys this writer does not own — writing a
-    // single-key object here would silently reset the user's locale and learner flag.
-    //
-    // User instruction 2026-10 (option b): language switch PRESERVES the learner flag
-    // because learning is now a persistent PREFERENCE (not a runtime mode). The new
-    // default (ON when no file exists) only takes effect on a fresh install or after
-    // the user explicitly toggles /polyrepl learning on|off.
-    const state = readStateFile(statePath);
-    state[LAST_USED_KEY] = language;
-    // RF-SH-005: the shell backend is opt-in. Switching to it flips the flag ON;
-    // switching to any other language flips it OFF only when the project has
-    // already opted in at least once — a project that never used shell keeps
-    // its byte-identical legacy state file (RF-188 compat; no new key noise).
-    if (language === "shell") state[SHELL_ACTIVE_KEY] = true;
-    else if (SHELL_ACTIVE_KEY in state) state[SHELL_ACTIVE_KEY] = false;
-    writeStateFileAtomic(statePath, state);
-  } catch (e) {
-    // RF-188: persistence errors MUST be visible (no silent swallow).
-    // Log and continue — the cache is already set, so routing still works.
-    console.warn(`polyrepl: failed to persist language hint "${language}"`, e);
-  }
+  // RF-3104: the shared seam merges (siblings survive: locale, learner flag, tool-active),
+  // writes atomically and never throws. Language switch PRESERVES the learner flag
+  // (user instruction 2026-10, option b).
+  const patch: Record<string, unknown> = { [LAST_USED_KEY]: language };
+  // RF-SH-005: the shell backend is opt-in. Switching to it flips the flag ON;
+  // switching to any other language flips it OFF only when the project has
+  // already opted in at least once (no new key noise for projects that never used shell).
+  if (language === "shell") patch[SHELL_ACTIVE_KEY] = true;
+  else if (SHELL_ACTIVE_KEY in readStateFile(root).state) patch[SHELL_ACTIVE_KEY] = false;
+  writeStatePatch(root, patch, `language hint "${language}"`);
 }
 /** RF-SH-005: read the persisted shell opt-in flag (absent → false). */
 export function recallShellActive(projectRoot?: string): boolean {
@@ -240,25 +198,7 @@ const TOOL_ACTIVE_KEY = "__polyrepl_tool_active__";
  * language hint from `rememberLanguage`). Visible errors (RF-188 contract).
  */
 export function rememberToolActive(active: boolean, projectRoot?: string): void {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, "polyrepl-state.json");
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(statePath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      } catch (parseErr) {
-        // RF-188: surface parse errors so a corrupt state file is visible.
-        console.warn("polyrepl: polyrepl-state.json is corrupt; starting fresh", parseErr);
-      }
-    }
-    existing[TOOL_ACTIVE_KEY] = active;
-    fs.writeFileSync(statePath, JSON.stringify(existing));
-  } catch (e) {
-    console.warn(`polyrepl: failed to persist tool active state "${active}"`, e);
-  }
+  writeStatePatch(projectRoot, { [TOOL_ACTIVE_KEY]: active }, `tool active state "${active}"`);
 }
 
 /**
@@ -311,26 +251,7 @@ export function rememberIntelligenceV1(active: boolean, projectRoot?: string): v
   // disk write throws. Caller-side consistency takes priority over durability.
   const root = projectRoot ?? process.cwd();
   liveIntelligenceV1ByRoot.set(root, active);
-  try {
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, "polyrepl-state.json");
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(statePath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      } catch (parseErr) {
-        // RF-188: surface parse errors so a corrupt state file is visible.
-        console.warn("polyrepl: polyrepl-state.json is corrupt; starting fresh", parseErr);
-      }
-    }
-    existing[INTELLIGENCE_V1_KEY] = active;
-    fs.writeFileSync(statePath, JSON.stringify(existing));
-  } catch (e) {
-    // RF-188: persistence errors MUST be visible (no silent swallow).
-    // Log and continue -- the cache is already set, so the in-process read still works.
-    console.warn(`polyrepl: failed to persist intelligence v1 flag "${active}"`, e);
-  }
+  writeStatePatch(root, { [INTELLIGENCE_V1_KEY]: active }, `intelligence v1 flag "${active}"`);
 }
 
 /**
@@ -407,17 +328,7 @@ function rememberUserPref(key: "BUILTIN" | "EXTENSION", active: boolean, project
   // Cache first, durability in priority over file. Per-cwd keying.
   const root = projectRoot ?? process.cwd();
   cache.set(root, active);
-  try {
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, "polyrepl-state.json");
-    const existing = readStateFile(statePath);
-    existing[k] = active;
-    writeStateFileAtomic(statePath, existing);
-  } catch (e) {
-    // RF-188: persistence errors MUST be visible.
-    console.warn(`polyrepl: failed to persist user preference for ${k}=${active}`, e);
-  }
+  writeStatePatch(root, { [k]: active }, `user preference for ${k}=${active}`);
 }
 
 export function rememberBuiltinUserPref(active: boolean, projectRoot?: string): void {

@@ -249,8 +249,8 @@ end
 __polyrepl_load_state!()
 
 function __polyrepl_emit(nonce::String, kind::String, payload::String="")
-    # Keep each protocol response on one line; preserve line breaks visibly.
-    safe = replace(replace(replace(payload, "\r" => "\\r"), "\n" => "\\n"), ">>" => "> >")
+    # RF-3101: one-line, reversible framing; `>` is escaped so no payload can close a frame.
+    safe = replace(payload, "\\" => "\\\\", "\r" => "\\r", "\n" => "\\n", ">" => "\\g")
     println("<<", SENTINEL_PREFIX, ":", nonce, ":", kind, ":", safe, ">>")
     flush(stdout)
 end

@@ -17,6 +17,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { t } from "../i18n/index.js";
+import { redact } from "../rlm/redact.js";
 import { effectiveStrictFollow } from "./strict-follow-flag.js";
 import { SYNTHESIZED_REINFORCEMENT_MARKER } from "./normalize-reflection.js";
 
@@ -473,6 +474,8 @@ export function runRecommendCli(
   topK?: number,
   opts: LearnerCliOptions = {},
 ): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined> {
+  // RF-3106: the query is redacted like the stored narratives it is matched against.
+  if (envText !== undefined) envText = redact(envText);
   const args: string[] = [];
   if (envText) args.push("--env-text", envText);
   if (topK !== undefined) args.push("--top-k", String(topK));
@@ -552,6 +555,10 @@ export function runRecordTurnCli(
   opts: LearnerCliOptions = {},
 ): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined> {
   if (score === undefined || Number.isNaN(score)) return undefined;
+  // RF-3106 / RNF-12: narratives are persisted and echoed in [RECOMMENDED_ACTIONS]; the raw-script
+  // fallback can carry credentials, so nothing leaves the host (argv or channel) unredacted.
+  if (envText !== undefined) envText = redact(envText);
+  if (actionText !== undefined) actionText = redact(actionText);
   const args = ["--record-turn", "--score", String(score)];
   if (envText) args.push("--env-text", envText);
   if (actionText) args.push("--action-text", actionText);

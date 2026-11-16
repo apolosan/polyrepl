@@ -175,19 +175,15 @@
         (values nil (format nil "~A" condition))))))
 
 (defun emit (nonce kind payload)
+  ;; RF-3101: one-line, reversible framing; `>` is escaped so no payload can close a frame.
   (let ((safe (with-output-to-string (out)
                 (loop for ch across payload
                       do (case ch
+                           (#\\ (write-string "\\\\" out))
                            (#\Newline (write-string "\\n" out))
                            (#\Return (write-string "\\r" out))
+                           (#\> (write-string "\\g" out))
                            (t (write-char ch out)))))))
-    (setf safe (with-output-to-string (out)
-                 (loop for i from 0 below (length safe)
-                       do (if (and (char= (char safe i) #\>)
-                                   (< (1+ i) (length safe))
-                                   (char= (char safe (1+ i)) #\>))
-                              (progn (write-string "> >" out) (incf i))
-                              (write-char (char safe i) out)))))
     (format t "<<~A:~A:~A:~A>>~%" +sentinel-prefix+ nonce kind safe)
     (force-output t)))
 

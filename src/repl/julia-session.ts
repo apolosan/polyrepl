@@ -22,11 +22,19 @@ export interface JuliaSessionOptions {
   mcpSocketTokenProvider?: () => string | null;
 }
 
+/** RNF-3101: a frame past this size fails fast instead of waiting for the turn timeout. */
+const MAX_FRAME_CHARS = 32 * 1024 * 1024;
+const FRAME_HEAD = "<<JULIAREPL:";
+
+const DECODE: Record<string, string> = { "\\": "\\", n: "\n", r: "\r", g: ">" };
+
 let cleanupRegistered = false;
 function registerGlobalCleanup(): void {
   if (cleanupRegistered) return;
   cleanupRegistered = true;
-  for (const ev of ["exit", "SIGINT", "SIGTERM", "beforeExit"] as const) {
+  // RF-3103: never SIGINT/SIGTERM — a listener there disables Node's default exit. A child
+  // whose host died by signal still exits on stdin EOF.
+  for (const ev of ["exit", "beforeExit"] as const) {
     process.on(ev, () => { for (const session of sessions.values()) session.kill(); });
   }
 }
@@ -73,12 +81,15 @@ export class JuliaReplSession {
       const message = chunk.toString("utf8").trim();
       if (message) process.stderr.write("[juliaRepl] " + message + "\n");
     });
-    child.stdout?.on("data", (chunk) => {
+    // RF-3101: stream decoding keeps a multi-byte character split across chunks intact.
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (text: string) => {
       // Ignore bytes from a timed-out/replaced process; each child owns its protocol stream.
       if (this.child !== child) return;
-      this.buf += chunk.toString("utf8");
-      this.drainSentinels();
-      if (this.buf.length > 1_000_000) this.buf = this.buf.slice(-64_000);
+      this.buf += text;
+      // Payloads never contain `>` (RF-3101), so only a chunk with `>` can complete a frame.
+      if (text.includes(">")) this.drainSentinels();
+      this.boundBuffer();
     });
     child.on("error", (error) => {
       // An old child's close/error events must not reject the replacement child's turns.
@@ -93,6 +104,20 @@ export class JuliaReplSession {
         this.rejectPending("bridge closed (code=" + (code ?? "null") + ", signal=" + (signal ?? "none") + ")");
       }
     });
+  }
+
+  /** RF-3102: drop frameless noise, but never trim an in-flight frame (that loses its header). */
+  private boundBuffer(): void {
+    if (this.buf.length <= 1_000_000) return;
+    // Already anchored on a frame: skip the rescan (it would make a large frame O(n^2)).
+    if (!this.buf.startsWith(FRAME_HEAD)) {
+      const head = this.buf.lastIndexOf(FRAME_HEAD);
+      this.buf = head >= 0 ? this.buf.slice(head) : this.buf.slice(-64_000);
+    }
+    if (this.buf.length > MAX_FRAME_CHARS) {
+      this.rejectPending("output too large (frame > " + MAX_FRAME_CHARS + " chars)");
+      this.kill();
+    }
   }
 
   private rejectPending(message: string): void {
@@ -110,7 +135,8 @@ export class JuliaReplSession {
       const callback = this.pending.get(nonce!);
       if (!callback) continue;
       this.pending.delete(nonce!);
-      const decoded = payload!.replace(/\\n/g, "\n").replace(/\\r/g, "\r");
+      // RF-3101: exact inverse of the bridge escapes, in one pass.
+      const decoded = payload!.replace(/\\([\\nrg])/g, (_, c: string) => DECODE[c]!);
       callback(kind === "OK"
         ? { ok: true, value: decoded }
         : { ok: false, value: "", error: decoded });

@@ -1,23 +1,20 @@
 // RNF-12: redator de secrets para logs/journal de sub-LLM (default-on).
 // Deterministic: same input => same output (no salt, no randomness).
 //
-// Parity with src/python/helpers/jev_redact.py (13 patterns: 6 credentials + 7 PII).
-// The TS-side keeps one extra pattern (sk-) for backward compat with
-// tests/unit/rlm/redaction-wire.test.ts. Credit cards are redacted only when
-// they pass Luhn validation, matching the Python implementation.
-// Keep this list in sync with the Python side — see tests/unit/rlm/redact-parity.test.ts.
+// The single redactor (the Python jev_redact.py twin was removed): 7 credential + 6 PII
+// patterns, credit cards only when they pass Luhn. Also guards the learner narratives (RF-3106).
 
 const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   // Original TS pattern (kept for backward compat)
   [/\bsk-[A-Za-z0-9_-]{8,}/g, "sk-[REDACTED]"],
-  // Credentials (from Python jev_redact.py)
+  // Credentials
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/g, "Bearer [REDACTED]"],
   [/\b(?:api[_-]?key|apikey)\s*[:=]\s*["']?([A-Za-z0-9_\-]{20,})/gi, "[REDACTED:api_key]"],
   [/\b(?:password|passwd|pwd)\s*[:=]\s*["']?([^\s'"]{4,})/gi, "[REDACTED:password]"],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED:private_key]"],
   [/(?:~|\/)(?:\.ssh\/|\.ssh\\)[^\s'"]+/g, "[REDACTED:ssh]"],
   [/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:aws_key]"],
-  // PII (from Python jev_redact.py)
+  // PII
   [/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, "[REDACTED:email]"],
   [/\+\d{1,3}[\s.\-]?\(?\d{1,4}\)?[\s.\-]\(?\d{1,4}\)?[\s.\-]\d{3,9}\b|\(\d{1,4}\)[\s.\-]\(?\d{1,4}\)?[\s.\-]\d{3,9}\b/g, "[REDACTED:phone]"],
   [/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, "[REDACTED:cpf]"],

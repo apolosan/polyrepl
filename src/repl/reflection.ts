@@ -27,11 +27,6 @@ import {
 } from "./degradation-cause.js";
 import { CATALOGS, type LocaleId } from "../i18n/index.js";
 import { CANONICAL_REFLECTION_AXES as _CANONICAL } from "./normalize-reflection.js";
-// B.3 + B.5 (Plan §6 Passo 2.1/2.2): optional Jev gate + escalate. The kernel is supplied
-// only when the production caller wires the PYREPL bridge (otherwise the flag stays
-// off and the existing behavior is preserved verbatim).
-// RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal): when /polyrepl typesafeai on, the [REFLECTION]
-// section emits ONLY the [reinforcement] [score:+N] line sourced EXCLUSIVELY from Jev.
 
 export interface ReflectionInput {
   /** The Lua script that was executed. */
@@ -265,20 +260,6 @@ export async function generateReflection(
   const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
   const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
   const stateDiff = stateDiffOf(inp.prevStateKeys, inp.stateKeys);
-  // RF-typesafeai-toggle-reflect (LEGACY: no caller wires the JEV score path since the 2026-11-07 removal) (round 4 amendment): when /polyrepl typesafeai on,
-  // the [REFLECTION] block does NOT collapse to a single Jev line. Instead:
-  //   - if jevDeps is provided -> hybrid path: sub-LLM emits the prose axes
-  //     (what/who/when/where/why/how/how_much/simplify/prohibition) and the
-  //     [reinforcement] line is OVERRIDDEN by the Jev-derived score. On Jev
-  //     failure, the LLM prose and LLM score are preserved (graceful fallback).
-  //   - if jevDeps is NOT provided -> graceful sub-LLM fallback (no collapse to
-  //     only [reinforcement]); the [REFLECTION] block carries full prose + LLM
-  //     score, jevOnly=false. This is the round-4 fix for the bug where the
-  //     production callers forgot to wire jevDeps.
-  // B.3: optional Jev gate. Default-off (kernel=undefined) preserves the existing
-  // "always reflect" path. When POLYREPL_JEV_REFLECTION=1 and the kernel is provided,
-  // a hard failure keeps the gate open (never skip reflection on a failed turn),
-  // a clean short turn closes the gate (skip the LLM), and a gray-zone turn calls Jev.
 
   // RF-NARR-RES-02/03: the section is NEVER empty. When the sub-LLM is absent or fails,
   // the notice keeps its documented text and the evidence body is appended verbatim.

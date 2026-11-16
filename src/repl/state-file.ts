@@ -91,7 +91,8 @@ export function writeStatePatch(
     fs.mkdirSync(dir, { recursive: true });
     const merged = { ...readStateFile(root).state, ...patch };
     const tmp = `${p}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), { encoding: "utf8", mode: 0o600 });
+    // Compact: the legacy byte shape every writer produced before the seam (RF-188.node pins it).
+    fs.writeFileSync(tmp, JSON.stringify(merged), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmp, p);
   } catch (e) {
     // RF-188: persistence errors MUST be visible (no silent swallow).

@@ -1,8 +1,7 @@
 # src/python/helpers/minify.py
 #
-# RF-J3 + RF-J5: pure whitespace minification used by helpers/jev_score.py to compress
-# the [INPUT]/[OUTPUT] content before sending it to the Jev (TypeSafe) telemetry payload.
-# Saves tokens by collapsing blank lines and stripping trailing whitespace while
+# RF-J3 + RF-J5: pure whitespace minification (the `minify` helper pack). Saves tokens by
+# collapsing blank lines and stripping trailing whitespace while
 # preserving string literals verbatim (via stdlib `tokenize`) and indentation.
 #
 # Ported from /home/einar/Documentos/jev_tester/src/jev_tester/core/whitespace.py:minify_whitespace

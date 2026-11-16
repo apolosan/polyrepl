@@ -6,6 +6,7 @@
 // tool-active flag (RF-328).
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { writeStatePatch } from "../repl/state-file.js";
 import { enUs, LOCALES as EN_LOCALES, DEFAULT_LOCALE } from "./catalogs/en-us.js";
 import { ptBr } from "./catalogs/pt-br.js";
 
@@ -116,24 +117,8 @@ export function recallLocale(projectRoot?: string): LocaleId {
 export function rememberLocale(locale: LocaleId, projectRoot?: string): void {
   const root = rootKey(projectRoot);
   liveLocaleByRoot.set(root, { locale, stamp: stateStamp(root), pinned: false });
-  try {
-    const dir = path.join(root, ".agent");
-    fs.mkdirSync(dir, { recursive: true });
-    const statePath = path.join(dir, "polyrepl-state.json");
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(statePath)) {
-      try {
-        existing = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<string, unknown>;
-      } catch (parseErr) {
-        console.warn("polyrepl: polyrepl-state.json is corrupt; preserving what we can", parseErr);
-      }
-    }
-    existing[LOCALE_STATE_KEY] = locale;
-    fs.writeFileSync(statePath, JSON.stringify(existing));
-    liveLocaleByRoot.set(root, { locale, stamp: stateStamp(root), pinned: false });
-  } catch (e) {
-    console.warn(`polyrepl: failed to persist ui locale "${locale}"`, e);
-  }
+  writeStatePatch(root, { [LOCALE_STATE_KEY]: locale }, `ui locale "${locale}"`);
+  liveLocaleByRoot.set(root, { locale, stamp: stateStamp(root), pinned: false });
 }
 
 /** RF-322: list available locales. The returned shape is stable (id + native label). */

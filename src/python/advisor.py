@@ -1,6 +1,5 @@
 """src/python/advisor.py -- Pre-execution advisor (RF-301 + RNF-32 + RNF-33)."""
 import ast
-import os
 from dataclasses import dataclass, field
 from typing import List
 
@@ -11,9 +10,7 @@ class Advice:
     missing_imports: List[str] = field(default_factory=list)
     risk_flags: List[str] = field(default_factory=list)
     suggested_helpers: List[str] = field(default_factory=list)
-    # I.1 (Plan §6 Passo 3.3): planner-sourced suggestions, kept separate from the
-    # rule-based ones so a caller can tell what came from Jev. Empty unless the
-    # planner is enabled AND a prompt was supplied.
+    # Retired JEV planner slot (RF-3107): kept empty for Advice shape compatibility.
     prompt_aware_helpers: List[str] = field(default_factory=list)
 
 
@@ -96,45 +93,7 @@ def _detect_heavy_calls(tree: ast.AST) -> bool:
     return False
 
 
-# I.1 (Plan §6 Passo 3.3): prompt -> helper suggestions from the Jev planner.
-# Opt-in via POLYREPL_JEV_PLANNER=1 so the default path stays offline and
-# deterministic (RNF-31: same input bytes => same Advice).
-def prompt_recommendations(prompt, catalog=None, context=None) -> List[str]:
-    """Ordered `pack.function` names the planner suggests for `prompt`.
-
-    Degraded by design (RNF-32): the flag being off, an empty prompt, an
-    unavailable helper catalog or an unreachable Jev all yield [] rather than an
-    exception — the advisor must never break the turn it advises.
-    """
-    if os.environ.get("POLYREPL_JEV_PLANNER") != "1":
-        return []
-    if not isinstance(prompt, str) or not prompt.strip():
-        return []
-    try:
-        from helpers import jev_planner  # local import: keep advisor import cost flat
-    except Exception:
-        return []
-    entries = catalog
-    if entries is None:
-        try:  # the live catalog is the only source of valid helper names
-            from helpers import framework as _framework
-            entries = [
-                {"name": f"{pack}.{name}", "doc": (getattr(module, "__doc__", "") or "")}
-                for pack, module in _framework._PACKS.items()
-                for name in _framework.list_helpers(pack)
-                if "." in f"{pack}.{name}"
-            ]
-        except Exception:
-            return []
-    try:
-        plan = jev_planner.plan(prompt, entries, context=context)
-    except Exception:  # includes helpers.jev.JevUnavailable
-        return []
-    return [step["name"] for step in plan.get("steps", []) if step.get("name")]
-
-
-def advise(code: str, intent, agent_state_keys=None, prompt=None, planner_context=None,
-           planner_catalog=None) -> Advice:
+def advise(code: str, intent, agent_state_keys=None) -> Advice:
     """Pre-execution advisor (RF-301).
 
     RNF-32: never raises. On any internal error, returns Advice with
@@ -154,19 +113,14 @@ def advise(code: str, intent, agent_state_keys=None, prompt=None, planner_contex
             risks.append("RUNTIME_INFINITE_LOOP_RISK")
         if _detect_heavy_calls(tree):
             risks.append("KNOWN_HEAVY_CALL")
-        planned = prompt_recommendations(prompt, catalog=planner_catalog,
-                                        context=planner_context) if prompt else []
-        return Advice(missing_imports=missing, risk_flags=risks, suggested_helpers=[],
-                      prompt_aware_helpers=planned)
+        return Advice(missing_imports=missing, risk_flags=risks, suggested_helpers=[])
     except Exception:
         return Advice(risk_flags=["ADVISOR_UNAVAILABLE"])
 
 
 # RF-302 + audit patch P-06 sub-step 13.1: optional sub-LLM hook.
-def advise_with_subllm(code, intent, *, backend=None, subllm_enabled=False, agent_state_keys=None,
-                       prompt=None, planner_context=None, planner_catalog=None):
-    base = advise(code, intent, agent_state_keys=agent_state_keys, prompt=prompt,
-                  planner_context=planner_context, planner_catalog=planner_catalog)
+def advise_with_subllm(code, intent, *, backend=None, subllm_enabled=False, agent_state_keys=None):
+    base = advise(code, intent, agent_state_keys=agent_state_keys)
     if not subllm_enabled or backend is None:
         return base
     try:

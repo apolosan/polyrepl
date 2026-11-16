@@ -317,10 +317,21 @@ def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent
     # ONE content-addressed action row (blake2b(kind + NUL + text) + INSERT OR REPLACE) — the
     # reported "actions < environments" divergence. Reject BEFORE any write so the store can
     # never half-record a turn: same policy as the score rule and the dimension guard below.
+    # RF-3108: the same collapse happens on the ENVIRONMENT side (a failed [SITUATION] arrives
+    # blank). RNF-2008: an out-of-range score is rejected, never coerced.
+    reason = None
     if not str(action_text or "").strip():
+        reason = "action_text is required (an empty action collapses turns into one row)"
+    elif not str(env_text or "").strip():
+        reason = "env_text is required (an empty environment collapses turns into one row)"
+    else:
+        ok, score_reason = pv.validate_score(score)
+        if not ok:
+            reason = score_reason
+    if reason:
         return {"env": {"ok": False, "id": None, "jsonl_id": None},
                 "action": {"ok": False, "id": None, "jsonl_id": None},
-                "pair": {"ok": False, "error": "action_text is required (an empty action collapses turns into one row)"},
+                "pair": {"ok": False, "error": reason},
                 "degraded": None}
     if env_latent is None:
         env_latent, env_info = keras_ae.encode_for_runtime(project_root, textvec.embed_text(env_text))

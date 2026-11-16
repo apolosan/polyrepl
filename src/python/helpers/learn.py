@@ -253,22 +253,31 @@ def universes_status(project_root: str = None) -> dict:
 
 def _merge_state(project_root: str, key: str, value) -> None:
     """Merge one key into `.agent/polyrepl-state.json` (RF-634 discipline: never rewrite siblings)."""
+    import fcntl as _fcntl
     import json as _json
     path = os.path.join(project_root, ".agent", "polyrepl-state.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    data = {}
+    # RF-3105: serialise Python writers on the directory (no extra lock file); the read happens
+    # under the lock, the temp name is per process, the result is owner-only like the TS seam.
+    lock_fd = os.open(os.path.dirname(path), os.O_RDONLY)
     try:
-        with open(path, encoding="utf-8") as fh:
-            loaded = _json.load(fh)
-        if isinstance(loaded, dict):
-            data = loaded
-    except Exception:
+        _fcntl.flock(lock_fd, _fcntl.LOCK_EX)
         data = {}
-    data[key] = value
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        _json.dump(data, fh)
-    os.replace(tmp, path)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                loaded = _json.load(fh)
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+        data[key] = value
+        tmp = f"{path}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            _json.dump(data, fh)
+        os.replace(tmp, path)
+    finally:
+        os.close(lock_fd)
 
 
 # ============================================================================
