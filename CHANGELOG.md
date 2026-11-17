@@ -1,5 +1,49 @@
 ## [Unreleased]
 
+## [0.29.2] - 2026-11-16
+
+### Added
+- **Automatic narrative fallback chain** — the chain is built from the available models (free first, then ascending
+  price, failing models demoted, at most 3) and is wired into every narrative phase; a model that rejects the
+  reasoning-off request is re-asked at its lowest reasoning level and remembered per model. Traceability: RF-3119,
+  RF-3118.
+- **Hedged narrative requests and a per-model latency profile** — the first fallback starts while the primary is still
+  running (max(1 s, its p75 or half the lease)), the first valid answer wins and the loser is aborted; each model keeps
+  a latency/success profile of its last 50 attempts. Traceability: RF-3120, RF-3121.
+- **`reflection_outcome` journal event** — one event per turn names the outcome of BOTH reflection halves (prose and
+  verdict), each degraded half with its typed cause. Traceability: RF-3111.
+- **Content-addressed stage-A cache** — the model prose is cached per project+backend+locale+script (64 entries, LRU);
+  a cache hit is reported as `proseCached`. Traceability: RF-3123.
+
+### Changed
+- **The unsupervised learner stores everything in SQLite** — `.agent/learning/learning.sqlite` is the ONLY store
+  (user instruction 2026-11-16): every turn persists its environment and action (latent vector + zstd narrative) and
+  its pair; no universe/pair JSONL is written or read. Traceability: RF-3109.
+- **The `.agent/polyrepl-state.json` writers share one seam** (`src/repl/state-file.ts`) — atomic write, sibling-key
+  preservation (locale, learner flag, tool-active) and a visible warning on a corrupt file; the Python learner knob
+  writer serializes concurrent writers with a directory lock. Traceability: RF-3104, RF-3105.
+
+### Fixed
+- **The learned reasoning reserve can no longer starve the narrative** — the reserve is clipped to the ceiling the
+  remaining lease can pay (180 tokens/s) and never drops below the phase answer room. Traceability: RF-3122.
+- **Every narrative call asks with the reasoning OFF** (from rung 1, in each API's own vocabulary); the off calls never
+  feed the learned reserve. Traceability: RF-3110.
+- **The [REFLECTION] prose survives a noisy model answer** — the 5W2H axes and the `[reinforcement]` line are parsed
+  tolerantly (list/emphasis/heading dressing, `Axis:` headings, multi-word axes, `Score: N`), and a deterministic
+  5W2H floor — never error wording — is published when the model wrote no prose. Traceability: RF-3115, RF-3116.
+- **The [REFLECTION] action line names the real backend**, the stage-A prompt never asks for "American English only"
+  under a non-English UI locale, and the stage-B verdict lease is 20 s. Traceability: RF-3112, RF-3113, RF-3114.
+- **Transient provider failures are classified and retried** — a transient/empty failure gets ONE jittered retry
+  (Retry-After honoured, capped) on the same model and rung; a permanent failure goes to the next model; a
+  deadline/caller abort is terminal. Traceability: RF-3117.
+- **The Julia and SBCL turns reach the host byte-for-byte** — the frames escape `\`, LF, CR and `>`, an oversized frame
+  is delivered whole, opening a session installs no signal listener, and the learner transports redact the narratives
+  before they leave the host. Traceability: RF-3101, RF-3102, RF-3103, RF-3106.
+
+### Removed
+- The JSONL fallback of the learner (the universe/pair writers `record_action`/`record_env`/`record_pair`), the
+  dual-write/cutover counter and the `__polyrepl_bodies_enabled__` flag. Traceability: RF-3109.
+
 ## [0.29.1] - 2026-11-11
 
 ### Changed

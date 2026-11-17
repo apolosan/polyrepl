@@ -218,6 +218,7 @@ Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIM
 | WASM core (pure domain, Rust) | `crates/polyrepl-core/` -> `assets/polyrepl_core.wasm`, bridged by `src/wasm/*.ts` |
 | Output truncation (50KB/2000-line cap) | `src/repl/truncate.ts` |
 | Entry point | `src/index.ts` (registers the `polyrepl` tool + the `/polyrepl` command) |
+| Unsupervised learner | `src/python/learning/*.py` -> `.agent/learning/learning.sqlite` (the only store) |
 
 ### WASM core (ADR-0025)
 
@@ -255,6 +256,8 @@ Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Projec
 ## Versioning
 
 Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `git` is the user's tool.
+
+Current release: **0.29.2** — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
 
 ## Language
 
