@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Added
+- **GOAL mode** — one ACTIVE objective, explicit via `/polyrepl goal <TEXT>` or inferred from the user prompt in `before_agent_start`, is persisted in the shared state file, repeated in every tool result and guideline, and released only after all criteria are grounded in turn evidence. Traceability: RF-3215..RF-3224, RNF-3206..RNF-3207.
+
 ## [0.29.2] - 2026-11-16
 
 ### Added

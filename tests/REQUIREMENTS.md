@@ -1980,3 +1980,44 @@ Source: `docs/5W2H_SUBSECTION_OPTIMIZATION.html`; owner decisions 2026-11-16 —
 | **RF-3121** | Hedged request: the first fallback starts when the primary is still running at max(1 s, its p75 or half the lease); first valid answer wins, the loser is aborted; hedges ≤ 15% of narrative calls (D4). | `tests/unit/repl/narrative-fallback-chain.test.ts` |
 | **RF-3122** | A capped narrative call carries the ceiling its remaining lease can pay at 180 tokens/s; the learned reasoning reserve is clipped to it, never below the phase answer room. | `tests/unit/repl/narrative-reserve-bound.test.ts` |
 | **RF-3123** | Stage A prose is cached per project+backend+locale+script (model prose only, 64 entries, LRU). | `tests/unit/repl/reflection-stage-a-cache.test.ts` |
+
+## 2026-11-16 — GOAL mode (PR1 pure rules; plan IDs RF-GOAL-01..14 / RNF-GOAL-01..05)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-3201** | Goal text is validated as untrusted input: non-string, empty, over 1,000 UTF-8 bytes, U+2028/U+2029 and reserved envelope markers are rejected; ASCII control characters are normalized to spaces. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3202** | Acceptance criteria are a bounded array of at most eight non-empty strings, each at most 300 UTF-8 bytes and free of reserved markers. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3203** | Goal persistence uses exactly seven `__polyrepl_goal_*` keys; clearing emits `undefined` values only and never `null`. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3204** | Parsing a corrupt, terminal or invalid stored goal fails safe to ABSENT without throwing. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3205** | A degraded goal is parsed but never injected; inference creates an INFERRED goal only when ABSENT. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3206** | An explicit goal overrides any prior goal; inference never overwrites an ACTIVE goal. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3207** | Degradation or noncompliance keeps the goal ACTIVE; noncompliance advances the turn id and emits a machine-visible event at integration time. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3208** | The model-facing guideline names `polyrepl`, carries the verbatim objective and all criteria, and states the strict-advance rule. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3209** | Completion releases the goal only when the event turn id matches the stored turn id. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3210** | Clearing a goal is idempotent. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3211** | Every tool result while ACTIVE carries a `[GOAL]` block with the verbatim objective and criteria; degraded or ABSENT goals emit no block. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3212** | Pure transitions never mutate the previous goal state object. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3213** | The reserved key set is stable, ordered and duplicate-free. | `tests/unit/repl/goal-state.test.ts` |
+| **RF-3214** | Criteria remain an ordered array in state, preserving author order. | `tests/unit/repl/goal-state.test.ts` |
+| **RNF-3201** | Criterion size is capped at 300 UTF-8 bytes. | `tests/unit/repl/goal-state.test.ts` |
+| **RNF-3202** | No-sub-LLM degradation never invents criteria and never auto-completes. | `tests/unit/repl/goal-state.test.ts` |
+| **RNF-3203** | Validation is pure and O(n) in input bytes. | `tests/unit/repl/goal-state.test.ts` |
+| **RNF-3204** | A turn-id precondition prevents stale concurrent writes from releasing a goal. | `tests/unit/repl/goal-state.test.ts` |
+| **RNF-3205** | The result block is machine-detectable via a leading `[GOAL]` marker and omits all content for non-ACTIVE goals. | `tests/unit/repl/goal-state.test.ts` |
+
+## 2026-11-16 — GOAL mode PR2..PR4 (plan P-01..P-06)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-3215** | Goal inference prompt bounds request evidence to 1500 UTF-8 bytes. | `tests/unit/repl/goal-inference.test.ts` |
+| **RF-3216** | Sub-LLM goal output must be strict JSON with validated objective and criteria; malformed output is rejected. | `tests/unit/repl/goal-inference.test.ts` |
+| **RF-3217** | Inference failure degrades to an explicit notice with no invented criteria. | `tests/unit/repl/goal-inference.test.ts` |
+| **RF-3218** | Completion requires every criterion to be satisfied and grounded in turn evidence. | `tests/unit/repl/goal-inference.test.ts` |
+| **RF-3219** | `/polyrepl goal` grammar is limited to set/status/clear and never changes state on invalid usage. | `tests/integration/goal-command.test.ts` |
+| **RF-3220** | Goal persistence uses the shared state-file seam, preserves siblings and clears with `undefined` only. | `tests/unit/repl/goal-store.test.ts` |
+| **RF-3221** | The reactive tool guidelines carry the ACTIVE goal and name `polyrepl`. | `tests/unit/repl/goal-store.test.ts` |
+| **RF-3222** | Every tool result while ACTIVE carries a leading `[GOAL]` block with verbatim criteria. | `tests/unit/repl/goal-runtime.test.ts` |
+| **RF-3223** | Completion clears the goal once and emits one event; drift keeps it ACTIVE. | `tests/unit/repl/goal-runtime.test.ts` |
+| **RF-3224** | `before_agent_start` infers one goal from a user prompt only when ABSENT; custom messages never fabricate one. | `tests/unit/repl/goal-hook.test.ts` |
+| **RNF-3206** | No provider call occurs when a goal is ACTIVE or when no sub-LLM exists. | `tests/unit/repl/goal-hook.test.ts` |
+| **RNF-3207** | Goal command notices are localized through both catalogs with identical keys. | `tests/integration/goal-command.test.ts` |

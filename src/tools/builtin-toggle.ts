@@ -55,6 +55,8 @@ import {
   parseReflectionToggle,
   recallReflectionActive,
   rememberReflectionActive } from "../repl/reflection-flag.js";
+import { clipBytes, transitionGoal, validateGoalText } from "../repl/goal-state.js";
+import { appendGoalEvent, clearGoal, parseGoalCommand, recallGoal, rememberGoal } from "../repl/goal-store.js";
 import {
   effectiveStrictFollow,
   parseStrictFollowToggle,
@@ -492,6 +494,7 @@ export function buildMenu(api: BuiltinToggleApi): string {
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
     { token: t("menu.cmd.reflection"), detail: t("menu.cmd.reflection.detail") },
     { token: t("menu.cmd.strictFollow"), detail: t("menu.cmd.strictFollow.detail") },
+    { token: t("menu.cmd.goal"), detail: t("menu.cmd.goal.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
     { token: t("menu.cmd.clm"), detail: t("menu.cmd.clm.detail") },
     { token: t("menu.cmd.libraries"), detail: t("menu.cmd.libraries.detail") },
@@ -760,6 +763,33 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           }),
           "info",
         );
+        return;
+      }
+      const goalCmd = parseGoalCommand(args ?? "");
+      if (goalCmd.kind === "goal") {
+        const goalRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        if (goalCmd.state === "set") {
+          const checked = validateGoalText(goalCmd.text);
+          if (!checked.ok) { notify(t("goal.invalid"), "warning"); return; }
+          const criteria = ["objective satisfied: " + clipBytes(checked.value, 240)];
+          const goal = transitionGoal(null, {
+            type: "set", text: checked.value, origin: "explicit", criteria,
+            turnId: "cmd-" + Date.now(), at: new Date().toISOString(),
+          });
+          rememberGoal(goal!, goalRoot);
+          appendGoalEvent(goalRoot, "goal_set", checked.value, { criteria: criteria.length });
+          notify(t("goal.set", { text: checked.value }), "info");
+          return;
+        }
+        if (goalCmd.state === "clear") {
+          clearGoal(goalRoot);
+          appendGoalEvent(goalRoot, "goal_cleared", "", {});
+          notify(t("goal.clear"), "info");
+          return;
+        }
+        if (goalCmd.state === "invalid") { notify(t("goal.invalid"), "warning"); return; }
+        const active = recallGoal(goalRoot);
+        notify(active ? t("goal.status", { text: active.text, criteria: active.criteria.join("; ") }) : t("goal.status_absent"), "info");
         return;
       }
       const capsCmd = parseCapabilitySubcommand(args ?? "");

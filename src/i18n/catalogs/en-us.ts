@@ -98,6 +98,7 @@ export const enUs: Record<string, string> = {
   "env.section.CONTEXT": "CONTEXT",
   "env.section.DUMP": "DUMP",
   "env.section.END": "END",
+  "env.section.GOAL": "GOAL",
 
   // Language subdomain (RF-322/323/327)
   "language.listHeader": "Available UI locales",
@@ -170,7 +171,7 @@ export const enUs: Record<string, string> = {
   Fail Fast: helpers validate inputs early and fail with clear errors -- never silently swallow failures.`,
 
   // Usage messages
-  "usage.root": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell [activate|on|deactivate|off] | unsafe | language [<id>] | libraries install|status",
+  "usage.root": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell [activate|on|deactivate|off] | unsafe | language [<id>] | goal <TEXT>|status|clear | libraries install|status",
   "usage.unknown": "usage: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell|bash activate|on|deactivate|off | unsafe (alias: on=activate, off=deactivate; js alias: javascript; shell aliases: bash/sh; unsafe = one-shot destructive approval for the next shell turn)",
   "usage.language": "usage: /polyrepl language [<id>]",
 
@@ -187,6 +188,13 @@ export const enUs: Record<string, string> = {
   "notice.reflection.on": "reflection: on",
   "notice.reflection.off": "reflection: off (no [REFLECTION] section)",
   "notice.reflection.invalid": "usage: /polyrepl reflection on|off",
+  "menu.cmd.goal": "goal <TEXT> | status | clear",
+  "menu.cmd.goal.detail": "Set or release the single ACTIVE GOAL that constrains every polyrepl execution.",
+  "goal.set": "polyrepl goal: ACTIVE — {text}",
+  "goal.status": "polyrepl goal: {text} | criteria: {criteria}",
+  "goal.status_absent": "polyrepl goal: ABSENT — no active objective",
+  "goal.clear": "polyrepl goal: cleared",
+  "goal.invalid": "usage: /polyrepl goal <TEXT> | status | clear",
   "menu.cmd.strictFollow": "strict-follow on|off",
   "menu.cmd.strictFollow.detail": "Make the closing notice of [REFLECTION] and [RECOMMENDED_ACTIONS] mandatory instead of advisory.",
   "notice.strictFollow.on": "strict-follow: on (reflection + recommended_actions)",

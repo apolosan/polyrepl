@@ -136,6 +136,7 @@ Every backend also exposes runtime discovery: `helpers.catalog` / `helpers.list 
 | `/polyrepl` (no args) | Localized menu: version, live status, subdomain list. |
 | `/polyrepl <lang> on\|off` | Switch the active backend: `lua`, `python`, `js` (`javascript`), `julia`, `lisp`, `shell` (`bash`, `sh`). Auto-exclusive. |
 | `/polyrepl on\|off` | Add / remove the `polyrepl` tool itself (RF-189; lockout guard keeps a usable tool set). |
+| `/polyrepl goal <TEXT>\|status\|clear` | Set, inspect or release the single ACTIVE GOAL that constrains every execution. |
 | `/polyrepl builtin on\|off` | Restore / remove pi built-in tools. |
 | `/polyrepl extension on\|off` | Restore / remove tools from other extensions/MCP. |
 | `/polyrepl locale [<id>]` | List or switch the UI locale (`en-us`, `pt-br`). |

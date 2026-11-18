@@ -46,7 +46,10 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { buildCollapsedPreview } from "../repl/envelope.js";
+import { buildCollapsedPreview, insertGoalSection } from "../repl/envelope.js";
+import { goalSectionBody } from "../repl/goal-state.js";
+import { appendGoalEvent, clearGoal, recallGoal } from "../repl/goal-store.js";
+import { finalizeGoalTurn } from "../repl/goal-runtime.js";
 // RF-WASM-01 (Phase 4): the pi HOST runtime is NEVER imported statically.
 // A static `import { getMarkdownTheme } from "@earendil-works/pi-coding-agent"`
 // costs ~940 ms under pi's loader (jiti resolves it into its own registry,
@@ -576,10 +579,36 @@ export const polyreplTool = {
     // render the correct collapsed preview header WITHOUT any detection:
     // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
     // that already decided the routing.
+    const activeGoal = recallGoal(projectRoot);
+    let resultContent = delegateResult.content as Array<{ type: "text"; text: string }>;
+    let envelope = (delegateResult.details as { envelope?: string } | undefined)?.envelope;
+    if (activeGoal) {
+      // Completion is judged on the REAL turn output, before the [GOAL] block (which quotes the criteria) is attached.
+      const evidence = resultContent.map((c) => c.text).join(String.fromCharCode(10));
+      const goalBody = goalSectionBody(activeGoal);
+      if (goalBody) {
+        resultContent = resultContent.map((c, i) => (i === 0 ? { ...c, text: insertGoalSection(c.text, goalBody) } : c));
+        if (envelope !== undefined) envelope = insertGoalSection(envelope, goalBody);
+      }
+      try {
+        const { buildSessionRlm } = await import("../repl/rlm-wiring.js");
+        const rlm = buildSessionRlm(ctx as never, projectRoot);
+        const query = rlm ? (p: string, o?: Record<string, unknown>) => rlm.llmQuery(p, o as never) : undefined;
+        await finalizeGoalTurn(activeGoal, evidence, {
+          query,
+          clear: () => clearGoal(projectRoot),
+          append: (ev, text, meta) => appendGoalEvent(projectRoot, ev as never, text, meta),
+        });
+      } catch (err) {
+        // Goal evaluation is best-effort: the script already ran.
+        console.warn("polyrepl: goal evaluation failed", err);
+      }
+    }
     return {
-      content: delegateResult.content,
+      content: resultContent,
       details: {
         ...delegateResult.details,
+        ...(envelope !== undefined ? { envelope } : {}),
         polyreplLanguage: language,
       },
     };

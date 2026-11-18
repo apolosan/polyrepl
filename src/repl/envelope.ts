@@ -307,6 +307,18 @@ function renderSection(section: EnvelopeSection): string {
 }
 
 /**
+ * RF-3222: render the active-goal section in the standard `## [LABEL]` + text fence
+ * style and place it immediately BEFORE the closing `## [END]` header (appended when absent).
+ */
+export function insertGoalSection(envelope: string, body: string): string {
+  const block = renderSection({ label: "GOAL" as EnvelopeSection["label"], body, lang: "text" });
+  const endHeader = `## [${t("env.section.END")}]`;
+  const at = envelope.lastIndexOf(endHeader);
+  if (at < 0) return `${envelope}\n\n${block}`;
+  return `${envelope.slice(0, at)}${block}\n\n${envelope.slice(at)}`;
+}
+
+/**
  * RF-59: collapsed TUI frame — a compact whole-frame summary of an envelope.
  *
  * Collapsing the luarepl tool result must shrink the ENTIRE frame to a few

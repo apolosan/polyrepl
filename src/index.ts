@@ -217,7 +217,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // a single call to applyToolActivationGuard replaces the prior
   // `deactivateBuiltins(pi)` + `applyToolActivationGuard(pi)` pair so we don't
   // double-fire and so the guard honors the user's explicit preferences.
-  pi.on("before_agent_start", async (_event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
     const turnRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
     applyRf12Baseline(pi, turnRoot);
     // TOOLSURF-F01 follow-through: surface the lockout-prevention notice so
@@ -226,6 +226,36 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     const lockoutNotice = applyToolActivationGuard(pi, turnRoot);
     if (typeof lockoutNotice === "string" && lockoutNotice.length > 0) {
       (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.(lockoutNotice, "warning");
+    }
+    const goalEvent = event as { messageType?: string; prompt?: string };
+    if (typeof goalEvent.prompt === "string") {
+      // Awaited so the goal is persisted before the turn's first polyrepl call; failures never break the turn.
+      try {
+        const [{ applyGoalBeforeAgentStart }, { appendGoalEvent, clearGoal, recallGoal, rememberGoal }, { buildSessionRlm }, { goalResultBlock }, { t }] = await Promise.all([
+          import("./repl/goal-hook.js"),
+          import("./repl/goal-store.js"),
+          import("./repl/rlm-wiring.js"),
+          import("./repl/goal-state.js"),
+          import("./i18n/index.js"),
+        ]);
+        await applyGoalBeforeAgentStart(goalEvent, {
+          recall: () => recallGoal(turnRoot),
+          remember: (g) => {
+            rememberGoal(g, turnRoot);
+            // The user sees the inferred goal too, under the localized [GOAL]/[OBJETIVO] label.
+            (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.(goalResultBlock(g, t("env.section.GOAL")), "info");
+          },
+          clear: () => clearGoal(turnRoot),
+          append: (ev, text, meta) => appendGoalEvent(turnRoot, ev as never, text, meta),
+          buildQuery: () => {
+            const rlm = buildSessionRlm(ctx as never, turnRoot);
+            return rlm ? (p, o) => rlm.llmQuery(p, o as never) : undefined;
+          },
+          turnId: () => "start-" + Date.now(),
+        });
+      } catch (err) {
+        (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.("polyrepl goal inference failed: " + (err instanceof Error ? err.message : String(err)), "warning");
+      }
     }
   });
 

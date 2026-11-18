@@ -100,6 +100,7 @@ export const ptBr: Record<string, string> = {
   "env.section.CONTEXT": "CONTEXTO",
   "env.section.DUMP": "DUMP",  // termo técnico mantido em inglês
   "env.section.END": "FIM",
+  "env.section.GOAL": "OBJETIVO",
 
   // Language subdomain (RF-322/323/327)
   "language.listHeader": "Idiomas disponíveis da interface",
@@ -172,7 +173,7 @@ export const ptBr: Record<string, string> = {
   Fail Fast: helpers validam entradas cedo e falham com erros claros -- nunca engulam falhas em silêncio.`,
 
   // Usage messages
-  "usage.root": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell [ativar|on|desativar|off] | unsafe | language [<id>] | libraries install|status",
+  "usage.root": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell [ativar|on|desativar|off] | unsafe | language [<id>] | goal <TEXTO>|status|clear | libraries install|status",
   "usage.unknown": "uso: /polyrepl builtin|extension|lua|python|js|julia|lisp|shell|bash ativar|on|desativar|off | unsafe (alias: on=ativar, off=desativar; js alias: javascript; shell alias: bash/sh; unsafe = confirmação one-shot de comando destrutivo para o próximo turno shell)",
   "usage.language": "uso: /polyrepl language [<id>]",
 
@@ -189,6 +190,13 @@ export const ptBr: Record<string, string> = {
   "notice.reflection.on": "reflection: on",
   "notice.reflection.off": "reflection: off (sem seção [REFLEXÃO])",
   "notice.reflection.invalid": "uso: /polyrepl reflection on|off",
+  "menu.cmd.goal": "goal <TEXTO> | status | clear",
+  "menu.cmd.goal.detail": "Define ou libera o OBJETIVO ATIVO único que orienta cada execução do polyrepl.",
+  "goal.set": "polyrepl goal: ATIVO — {text}",
+  "goal.status": "polyrepl goal: {text} | critérios: {criteria}",
+  "goal.status_absent": "polyrepl goal: AUSENTE — nenhum objetivo ativo",
+  "goal.clear": "polyrepl goal: liberado",
+  "goal.invalid": "uso: /polyrepl goal <TEXTO> | status | clear",
   "menu.cmd.strictFollow": "strict-follow on|off",
   "menu.cmd.strictFollow.detail": "Torna obrigatório o aviso final de [REFLEXÃO] e [ACOES_RECOMENDADAS] em vez de apenas orientador.",
   "notice.strictFollow.on": "strict-follow: ativado (reflection + recommended_actions)",
