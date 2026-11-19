@@ -150,6 +150,23 @@ describe("RF-MEM-06: recall returns the best stored context to the main agent", 
   });
 });
 
+describe("RF-MEM-09: the main agent sees memory degradation and no redundant read hint", () => {
+  it("RF-MEM-09: a degraded curation renders its notice even when nothing was saved or recalled", async () => {
+    const r = await curateTurn({ goal: "", script: "", output: "", state: {} }, vi.fn(async () => { throw new Error("overloaded"); }));
+    const body = renderMemorySection(r);
+    expect(body).toMatch(/^degraded: .*overloaded/m);
+  });
+  it("RF-MEM-09: the notice of a failed shared-state write follows the saved line", () => {
+    const body = renderMemorySection({ saved: { key: "a_b_fix", entry: mem("S.") }, recall: [], degraded: "memory not saved: EACCES" });
+    expect(body.split("\n")).toEqual(["saved a_b_fix: S.", "degraded: memory not saved: EACCES"]);
+  });
+  it("RF-MEM-09: recalled summaries are printed in full, so the header never sends the agent to re-read AGENT_STATE", () => {
+    const body = renderMemorySection({ saved: null, recall: [{ key: "c_d_note", summary: "R." }, { key: "e_f_note", summary: "Q." }] });
+    expect(body).not.toMatch(/AGENT_STATE/);
+    expect(body.split("\n")).toEqual(["recall:", "- c_d_note: R.", "- e_f_note: Q."]);
+  });
+});
+
 describe("RF-MEM-07: degradation never invents a garbage key", () => {
   it("RF-MEM-07: no sub-LLM -> deterministic valid key from the goal + overlap recall + notice", async () => {
     const state = { envelope_render_order_note: mem("envelope parser renders sections in order") };

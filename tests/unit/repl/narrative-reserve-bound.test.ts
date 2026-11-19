@@ -13,13 +13,10 @@ import {
   reasoningReserveFor,
   resetReasoningReservesForTests,
 } from "../../../src/rlm/reasoning-reserve.js";
-import { NARRATIVE_TOKENS_PER_SECOND, narrativeQueryFor, resetNarrativeHedgeForTests } from "../../../src/repl/rlm-wiring.js";
-import { resetNarrativeProfileForTests } from "../../../src/repl/narrative-profile.js";
+import { NARRATIVE_TOKENS_PER_SECOND, narrativeQueryFor } from "../../../src/repl/rlm-wiring.js";
 
 afterEach(() => {
   resetReasoningReservesForTests();
-  resetNarrativeProfileForTests();
-  resetNarrativeHedgeForTests();
 });
 
 const MODEL = { api: "openai-completions", reasoning: true, id: "uncontrollable", provider: "p" };

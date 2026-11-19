@@ -416,6 +416,16 @@ export const polyreplTool = {
   },
   parameters: Type.Object({
     code: Type.String({ description: "Script to execute on the active REPL backend." }),
+    // RF-MEM-11: an explicit question to the memory sub-LLM, answered in [MEMORY] on this same turn.
+    memory_query: Type.Optional(
+      Type.String({
+        maxLength: 500,
+        description:
+          "Optional question about anything stored in the AGENT_STATE memory (decisions, findings, paths, status). " +
+          "The memory sub-LLM answers it in the [MEMORY] section of this same turn, citing the stored memories in full. " +
+          "Use it whenever you need a fact you saw earlier or that another session stored.",
+      }),
+    ),
 
     timeout_ms: Type.Optional(
       Type.Integer({
@@ -430,7 +440,7 @@ export const polyreplTool = {
   }),
   async execute(
     _toolCallId: string,
-    params: { code: string; timeout_ms?: number },
+    params: { code: string; timeout_ms?: number; memory_query?: string },
     signal?: AbortSignal,
     _onUpdate?: unknown,
     ctx?: {
@@ -539,6 +549,7 @@ export const polyreplTool = {
     // budget opens INSIDE the serialized section (never while queued) and is
     // closed in a finally block, so a failed/timed-out turn cannot leak it.
     let delegateResult: { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+    let thrownEnvelope: Error | undefined;
     try {
       delegateResult = (await serializeSession(
         projectRoot,
@@ -568,6 +579,14 @@ export const polyreplTool = {
       )) as { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
       turnStatus =
         (delegateResult.details as { ok?: boolean } | undefined)?.ok === false ? "err" : "ok";
+    } catch (err) {
+      // RF-3225: a backend that THROWS its error envelope (Lua/Python...) still gets the host
+      // sections below; anything that is not an envelope (cancellation, crash) passes untouched.
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.includes("## [" + t("env.section.END") + "]")) throw err;
+      thrownEnvelope = err instanceof Error ? err : new Error(message);
+      delegateResult = { content: [{ type: "text", text: message }], details: {} };
+      turnStatus = "err";
     } finally {
       appendTurnEnd(turnJournalPath, turnCeiling, {
         wallMs: Date.now() - turnArrivalMs,
@@ -595,18 +614,22 @@ export const polyreplTool = {
     // RF-MEM-08 + RNF-MEM-01: one curator call names this turn's memory and recalls the best stored context;
     // it runs concurrently with the goal completion check. Both are best-effort: the script already ran.
     // Lazy: keeps the extension's static module graph small (RF-WASM-01).
-    const [{ applyMemoryTurn }, { renderMemorySection }] = await Promise.all([
+    const [{ applyMemoryTurn, answerMemoryTurn, memoryScope }, { renderMemoryAnswer, renderMemorySection }, { resolveSessionId }] = await Promise.all([
       import("../repl/memory-turn.js"),
       import("../repl/memory-curator.js"),
+      import("../repl/learning-telemetry.js"),
     ]);
-    const [curation] = await Promise.all([
+    const question = typeof params.memory_query === "string" ? params.memory_query.trim() : "";
+    const [curation, , memoryAnswer] = await Promise.all([
       applyMemoryTurn(
         projectRoot,
         { goal: activeGoal?.text ?? "", script: params.code ?? "", output: envelopeSectionText(evidence, "OUTPUT") || evidence },
         query,
+        // RF-MEM-10: one recall per memory index per (session, GOAL instance).
+        memoryScope(resolveSessionId(ctx as never).session, activeGoal),
       ).catch((err) => {
         console.warn("polyrepl: memory curation failed", err);
-        return null;
+        return { saved: null, recall: [], degraded: "memory curation failed: " + (err instanceof Error ? err.message : String(err)) };
       }),
       activeGoal
         ? finalizeGoalTurn(activeGoal, evidence, {
@@ -617,8 +640,12 @@ export const polyreplTool = {
             console.warn("polyrepl: goal evaluation failed", err);
           })
         : undefined,
+      // RF-MEM-11: answered concurrently; never throws (degrades to term overlap with a notice).
+      question !== "" ? answerMemoryTurn(projectRoot, question, query) : undefined,
     ]);
-    const memoryBody = curation ? renderMemorySection(curation) : "";
+    const memoryBody = [renderMemorySection(curation), memoryAnswer ? renderMemoryAnswer(memoryAnswer) : ""]
+      .filter((b) => b !== "")
+      .join("\n");
     const goalBody = goalSectionBody(activeGoal);
     // Host sections go before [END]; a non-envelope result (no [END]) passes through untouched.
     const endHeader = "## [" + t("env.section.END") + "]";
@@ -630,6 +657,11 @@ export const polyreplTool = {
     };
     resultContent = resultContent.map((c, i) => (i === 0 ? { ...c, text: decorate(c.text) } : c));
     if (envelope !== undefined) envelope = decorate(envelope);
+    if (thrownEnvelope !== undefined) {
+      // The failure stays a failure for pi and the agent; only its text gains the host sections.
+      thrownEnvelope.message = resultContent[0]?.text ?? thrownEnvelope.message;
+      throw thrownEnvelope;
+    }
     return {
       content: resultContent,
       details: {

@@ -4,9 +4,9 @@
 // ladder decides. Journal evidence (all narrative phases): 438 EmptyResponseError, 50 "Request timed
 // out", 27 overloaded_error, 14 "Connection error", 3 rate_limit_error — all terminal until now.
 //   transient (overloaded / rate limit / timeout / connection / 5xx) -> ONE jittered retry on the same
-//                                     model (Retry-After honoured, capped by the lease), then the next model;
-//   empty answer                    -> ONE retry, then the next model;
-//   permanent (bad request / unsupported model) -> no retry, straight to the next model;
+//                                     model (Retry-After honoured, capped by the lease), then the section degrades;
+//   empty answer                    -> ONE retry, then the section degrades;
+//   permanent (bad request / unsupported model) -> no retry, the section degrades (RF-3126: no backup models);
 //   deadline / caller abort         -> terminal, never retried (RF-NARR-LADDER-03).
 // RF-3118: a model that REJECTS the reasoning-off request ("Reasoning is mandatory ... cannot be
 // disabled", 36 journal hits) is asked again with its lowest reasoning level and remembered.
@@ -20,13 +20,6 @@ import {
   createHostRegistryBackend,
   resetReasoningMandatoryForTests,
 } from "../../../src/rlm/backend.js";
-import { resetNarrativeProfileForTests } from "../../../src/repl/narrative-profile.js";
-import { resetNarrativeHedgeForTests } from "../../../src/repl/rlm-wiring.js";
-
-afterEach(() => {
-  resetNarrativeProfileForTests();
-  resetNarrativeHedgeForTests();
-});
 
 const PROSE = "1. [what] Which file is read?";
 type Script = (n: number) => string | Error;
@@ -100,30 +93,6 @@ describe("RF-3117 classified retry", () => {
     const { attempts, rlm } = rlmOf(() => failure);
     await expect(narrativeQueryFor(rlm as never, undefined, undefined, {}, instantTimers().timers)!("p", {})).rejects.toBe(failure);
     expect(attempts).toHaveLength(1);
-  });
-
-  it("RF-3117: a permanent failure moves straight to the next model of the chain", async () => {
-    const { rlm } = rlmOf(() => err("The 'x' model is not supported"));
-    const backup = rlmOf(() => PROSE);
-    const trace: Record<string, unknown> = {};
-    const out = await narrativeQueryFor(rlm as never, undefined, undefined, {}, instantTimers().timers)!("p", {
-      modelChain: [{ model: "cheap/free-model", llmQuery: backup.rlm.llmQuery }],
-      modelTrace: trace as never,
-    } as never);
-    expect(out).toBe(PROSE);
-    expect(backup.attempts).toHaveLength(1);
-    expect(backup.attempts[0]!.rung).toBe(1);
-  });
-
-  it("RF-3117: exhausting the transient retry moves to the next model with fresh rungs", async () => {
-    const { attempts, rlm } = rlmOf(() => TRANSIENT[1]![1]);
-    const backup = rlmOf(() => PROSE);
-    const out = await narrativeQueryFor(rlm as never, undefined, undefined, {}, instantTimers().timers)!("p", {
-      modelChain: [{ model: "b", llmQuery: backup.rlm.llmQuery }],
-    } as never);
-    expect(out).toBe(PROSE);
-    expect(attempts).toHaveLength(2);
-    expect(backup.attempts).toHaveLength(1);
   });
 
   it("RF-3117: Retry-After is honoured but capped by the lease budget", async () => {

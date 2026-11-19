@@ -30,3 +30,18 @@ describe("RF-MEM-06/08: polyrepl shows and stores the curated memory", () => {
     expect(Object.values(shared).some((v) => v && v.__memory__ === true)).toBe(true);
   }, 120_000);
 });
+
+// @slow: real Node bridge.
+describe("RF-MEM-11: polyrepl answers an explicit memory_query on any turn", () => {
+  it("RF-MEM-11: memory_query puts the question and the matching stored memory in [MEMORY]", async () => {
+    const r = await polyreplTool.execute(
+      "mem-q-1",
+      { code: "console.log('noop')", memory_query: "What do we know about the envelope parser accents?", timeout_ms: 60_000 } as never,
+      undefined, undefined, { cwd: root } as never,
+    );
+    const text = r.content.find((c) => c.type === "text")?.text ?? "";
+    const mem = text.slice(text.lastIndexOf("## [MEMORY]"), text.lastIndexOf("## [END]"));
+    expect(mem).toContain("query: What do we know about the envelope parser accents?");
+    expect(mem).toMatch(/^- [a-z0-9_]+: /m);
+  }, 120_000);
+});

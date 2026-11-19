@@ -1,7 +1,32 @@
 ## [Unreleased]
 
+## [0.29.3] - 2026-11-19
+
 ### Added
 - **GOAL mode** — one ACTIVE objective, explicit via `/polyrepl goal <TEXT>` or inferred from the user prompt in `before_agent_start`, is persisted in the shared state file, repeated in every tool result and guideline, and released only after all criteria are grounded in turn evidence. Traceability: RF-3215..RF-3224, RNF-3206..RNF-3207.
+- **Curated `[MEMORY]` section** — one sub-LLM call per turn names the turn's memory under machine-checked key rules,
+  stores it in the shared `.agent/snapshots/agent_state.json` (every REPL reads it) and recalls the most relevant stored
+  memories for the main agent. Traceability: RF-MEM-01..RF-MEM-08.
+- **`memory_query` tool parameter** — the main agent can ask the memory sub-LLM about anything stored in AGENT_STATE on
+  any turn; the answer and every cited memory (full current summary) appear in `[MEMORY]` that same turn, with a
+  term-overlap fallback. Traceability: RF-MEM-11.
+- **Adaptive narrative concurrency gate** — per session model: up to 4 concurrent sub-LLM calls, halved on each
+  transient provider failure, +1 per success; queued work is served reflection > situation > context.
+  Traceability: RF-3125.
+
+### Changed
+- **The narrative is model-agnostic** — it uses ONLY the model pi selected for the main agent; the automatic fallback
+  chain, the per-model latency profile and the hedged requests of 0.29.2 are removed. Traceability: RF-3126.
+- **A memory is recalled at most once per (session, GOAL)** — keys already shown (recalled or saved) are never recalled
+  again under the same goal; a new goal or a new session recalls them again. Traceability: RF-MEM-10.
+- **The stage-A `[REFLECTION]` prompt always asks for the seven 5W2H axes**, each as one question of at most 20 words,
+  so the answer fits the 26 s lease on reasoning providers. Traceability: RF-3124.
+
+### Fixed
+- **`[GOAL]` and `[MEMORY]` survive failing turns** — a backend that throws its error envelope (Lua/Python) no longer
+  skips the host sections; the turn is still reported as a failure. Traceability: RF-3225.
+- **Memory degradation is visible** — a failed curation, sub-LLM fallback or unwritable shared map renders a
+  `degraded:` line in `[MEMORY]`; the redundant recall read hint is gone. Traceability: RF-MEM-09.
 
 ## [0.29.2] - 2026-11-16
 

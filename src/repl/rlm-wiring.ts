@@ -27,7 +27,6 @@ import {
 } from "./narrative-budget.js";
 import { createRlm, type Rlm } from "../rlm/llm-query.js";
 import { appendEvent } from "./journal.js";
-import { narrativeLatencyPercentile, recordNarrativeAttempt } from "./narrative-profile.js";
 import { buildSubLlmToolHooks } from "../mcp/runtime.js";
 
 /** Minimal ctx shape the helper reads. Loosely typed to keep the seam stable. */
@@ -178,19 +177,12 @@ export interface NarrativeCallOptions {
    * wire. When absent, no gate is acquired (legacy direct-caller compat).
    */
   providerKey?: string;
+  /** RF-3125: the providerKey gate is ADAPTIVE (AIMD, up to NARRATIVE_GATE_MAX_CONCURRENCY) instead of one slot. */
+  adaptiveGate?: boolean;
   /** M2: journal-only — the model this call should be attributed to. */
   model?: string;
   /** M3: journal-only turn id. */
   turnId?: string;
-  /**
-   * D4: the fallback MODELS. The primary rlm runs first; after the current
-   * entry is exhausted (abort exhaustion, pre-start refusal, truncation) the
-   * ladder restarts FRESH rungs on the next entry.
-   */
-  modelChain?: ReadonlyArray<{
-    model: string;
-    llmQuery: (prompt: string, opts?: Record<string, unknown>) => Promise<string>;
-  }>;
   /** M2: the ladder stamps the ANSWERING entry's model here for the journal. */
   modelTrace?: { model?: string; rung?: number };
 }
@@ -240,67 +232,88 @@ export class NarrativeTruncatedError extends Error {
 }
 
 // ---------------------------------------------------------------------------
-// D5 — the narrative concurrency gate: ONE request per provider on the wire.
-// A module-global per-key queue; lower priority wins (reflection = 0 beats the
-// other phases = 1), then FIFO. The gate is acquired BEFORE each ladder
-// attempt and held until the attempt settles; the wait is JOURNAL metadata
-// (gateWaitMs) and is never charged to the provider or to the rung budget.
+// D5 — the narrative concurrency gate, per provider key. A plain key admits ONE
+// request on the wire; an ADAPTIVE key (RF-3125) admits up to
+// NARRATIVE_GATE_MAX_CONCURRENCY, halved on each transient provider failure and
+// +1 per success (AIMD, floor 1). The queue is served by urgency (lower priority
+// first), then FIFO. The wait is journal metadata (gateWaitMs), never charged to
+// the provider or to the rung budget.
 // ---------------------------------------------------------------------------
+export const NARRATIVE_GATE_MAX_CONCURRENCY = 4;
+type GateOutcome = "ok" | "overload";
 interface NarrativeGateWaiter {
   priority: number;
   enqueuedAt: number;
-  resolve: (grant: { waitedMs: number; release: () => void }) => void;
+  resolve: (grant: { waitedMs: number; release: (outcome?: GateOutcome) => void }) => void;
 }
-const narrativeGateQueues = new Map<string, { busy: boolean; busySince: number; waiters: NarrativeGateWaiter[] }>();
+interface NarrativeGateQueue { active: number; capacity: number; adaptive: boolean; busySince: number; waiters: NarrativeGateWaiter[] }
+const narrativeGateQueues = new Map<string, NarrativeGateQueue>();
 
 /** D5 (tests): drop every queue so a battery never inherits another's waiters. */
 export function resetNarrativeGateForTests(): void {
   narrativeGateQueues.clear();
 }
 
+/** RF-3125: the current concurrency allowed for an adaptive key (the maximum when never seen). */
+export function narrativeGateCapacity(key: string): number {
+  return narrativeGateQueues.get(key)?.capacity ?? NARRATIVE_GATE_MAX_CONCURRENCY;
+}
+
+/** RF-3125: the gate priority of a narrative phase — reflection, then situation, then the rest. */
+export function narrativeGatePriority(phase: string): number {
+  return phase === "reflection.query" ? 0 : phase === "situation.query" ? 1 : 2;
+}
+
 /**
- * D5: acquire the per-provider narrative gate. Resolves immediately when the
- * provider is free; otherwise queues (priority, then FIFO) and resolves on the
- * next release with the ms waited. The returned `release` hands the slot to
- * the highest-priority waiter or frees the provider.
+ * D5 / RF-3125: acquire a slot of the per-provider narrative gate. Resolves at once while the key
+ * has a free slot; otherwise queues (priority, then FIFO). `release(outcome)` feeds the AIMD
+ * controller of an adaptive key and hands freed slots to the most urgent waiters.
  */
 export function acquireNarrativeGate(
   key: string,
   priority: number,
   timers?: NarrativeLadderTimers,
-): Promise<{ waitedMs: number; release: () => void }> {
+  adaptive = false,
+): Promise<{ waitedMs: number; release: (outcome?: GateOutcome) => void }> {
   const now = timers?.now ?? Date.now;
   let q = narrativeGateQueues.get(key);
   if (q === undefined) {
-    q = { busy: false, busySince: 0, waiters: [] };
+    q = { active: 0, capacity: adaptive ? NARRATIVE_GATE_MAX_CONCURRENCY : 1, adaptive, busySince: 0, waiters: [] };
     narrativeGateQueues.set(key, q);
   }
   const queue = q;
-  const grant = (waitedMs: number): { waitedMs: number; release: () => void } => ({
-    waitedMs,
-    release: () => {
-      const next = [...queue.waiters].sort(
-        (a, b) => a.priority - b.priority || a.enqueuedAt - b.enqueuedAt,
-      )[0];
-      if (next !== undefined) {
-        queue.waiters.splice(queue.waiters.indexOf(next), 1);
-        next.resolve(grant(now() - queue.busySince));
-      } else {
-        queue.busy = false;
-      }
-    },
-  });
-  if (!queue.busy) {
-    queue.busy = true;
-    queue.busySince = now();
+  const dispatch = (): void => {
+    while (queue.active < queue.capacity && queue.waiters.length > 0) {
+      const next = [...queue.waiters].sort((a, b) => a.priority - b.priority || a.enqueuedAt - b.enqueuedAt)[0]!;
+      queue.waiters.splice(queue.waiters.indexOf(next), 1);
+      queue.active += 1;
+      // A plain key keeps the D5 contract (wait measured from when the wire became busy).
+      next.resolve(grant(now() - (queue.adaptive ? next.enqueuedAt : queue.busySince)));
+    }
+  };
+  const grant = (waitedMs: number): { waitedMs: number; release: (outcome?: GateOutcome) => void } => {
+    let released = false;
+    return {
+      waitedMs,
+      release: (outcome?: GateOutcome) => {
+        if (released) return;
+        released = true;
+        queue.active = Math.max(0, queue.active - 1);
+        if (queue.adaptive && outcome === "overload") queue.capacity = Math.max(1, Math.floor(queue.capacity / 2));
+        else if (queue.adaptive && outcome === "ok") queue.capacity = Math.min(NARRATIVE_GATE_MAX_CONCURRENCY, queue.capacity + 1);
+        dispatch();
+      },
+    };
+  };
+  if (queue.active < queue.capacity && queue.waiters.length === 0) {
+    if (queue.active === 0) queue.busySince = now();
+    queue.active += 1;
     return Promise.resolve(grant(0));
   }
   return new Promise((resolve) => {
     queue.waiters.push({ priority, enqueuedAt: now(), resolve });
   });
 }
-
-
 
 export function narrativeQueryFor(
   rlm: Rlm | null | undefined,
@@ -391,38 +404,17 @@ export function narrativeQueryFor(
         phase,
       });
     };
-    // RF-3120: the primary's profile key (the journal model when the caller named it).
-    const primaryKey = callOptions?.model ?? options?.model ?? "primary";
-    // D4: the model chain — the primary rlm first, then the labeled backups.
+    // RF-3126: ONE entry — the model pi selected for the main agent; polyrepl never adds backups.
     type Entry = { model?: string; key: string; call: (p: string, o: Record<string, unknown>) => Promise<string> };
-    const profiled = (key: string, call: Entry["call"]): Entry["call"] => async (p, o) => {
-      const t0 = now();
-      try {
-        const out = await call(p, o);
-        recordNarrativeAttempt(key, { ms: now() - t0, ok: !isReasoningOnlyNarrative(out) });
-        return out;
-      } catch (err) {
-        recordNarrativeAttempt(key, { ms: now() - t0, ok: false });
-        throw err;
-      }
-    };
-    const chain: Entry[] = [
-      { key: primaryKey, call: profiled(primaryKey, (p, o) => rlm.llmQuery(p, o as never)) },
-      ...((callOptions?.modelChain ?? options?.modelChain ?? []).map((e) => ({
-        model: e.model,
-        key: e.model,
-        call: profiled(e.model, e.llmQuery),
-      }))),
-    ];
+    const chain: Entry[] = [{ key: "primary", call: (p, o) => rlm.llmQuery(p, o as never) }];
     const providerKey = callOptions?.providerKey ?? options?.providerKey;
+    const adaptiveGate = (callOptions?.adaptiveGate ?? options?.adaptiveGate) === true;
     const sleep = (ms: number): Promise<void> =>
       new Promise((resolve) => {
         (timers?.setTimeoutFn ?? setTimeout)(resolve, ms);
       });
-    // D5: reflection is served before the older, less urgent phases.
-    const gatePriority = phase === "reflection.query" ? 0 : 1;
-    // ONE ladder over a slice of the chain. Its state is local, so two ladders (primary + hedge)
-    // can run concurrently without sharing rung metadata.
+    // D5 / RF-3125: reflection, then situation, then the older, less urgent phases.
+    const gatePriority = narrativeGatePriority(phase);
     const runLadder = async (entries: Entry[], signal: AbortSignal | undefined): Promise<string> => {
       const aborted = (): boolean => callerAborted() || signal?.aborted === true;
       // Per-attempt response meta: a late callback of a timed-out rung can never
@@ -441,8 +433,8 @@ export function narrativeQueryFor(
         // D5: the gate is acquired BEFORE the attempt and held until it settles.
         const gate =
           providerKey !== undefined
-            ? await acquireNarrativeGate(providerKey, gatePriority, timers)
-            : { waitedMs: 0, release: (): void => {} };
+            ? await acquireNarrativeGate(providerKey, gatePriority, timers, adaptiveGate)
+            : { waitedMs: 0, release: (_outcome?: "ok" | "overload"): void => {} };
         let answer: string | undefined;
         let caught: unknown;
         try {
@@ -451,7 +443,10 @@ export function narrativeQueryFor(
         } catch (err) {
           caught = err;
         } finally {
-          gate.release();
+          // RF-3125: the AIMD controller learns from every attempt (abort/deadline stay neutral).
+          gate.release(
+            answer !== undefined ? "ok" : caught !== undefined && classifyProviderFailure(caught) === "transient" ? "overload" : undefined,
+          );
         }
         const lastRung = rung >= NARRATIVE_RUNG_MS.length;
         const stampTrace = (): void => {
@@ -530,93 +525,9 @@ export function narrativeQueryFor(
         rung += 1;
       }
     };
-    // RF-3121 (I6): hedge the primary with the first fallback when it is still running at its
-    // measured p75 (or half the lease). The first VALID answer wins; the loser is aborted.
-    const hedgeDelay = Math.max(
-      NARRATIVE_HEDGE_MIN_DELAY_MS,
-      narrativeLatencyPercentile(primaryKey, 0.75) ??
-        (leaseMs !== undefined && Number.isFinite(leaseMs) && leaseMs > 0 ? leaseMs / 2 : NARRATIVE_HEDGE_DEFAULT_DELAY_MS),
-    );
-    narrativeCalls += 1;
-    if (chain.length < 2) return runLadder(chain, callSignal);
-    const primaryCtl = new AbortController();
-    const backupCtl = new AbortController();
-    const primaryRun = runLadder(chain.slice(0, 1), anySignal([callSignal, primaryCtl.signal]));
-    let backupRun: Promise<string> | undefined;
-    const startBackup = (): Promise<string> => {
-      backupRun ??= runLadder(chain.slice(1), anySignal([callSignal, backupCtl.signal]));
-      return backupRun;
-    };
-    return new Promise<string>((resolve, reject) => {
-      let settled = false;
-      let primaryError: unknown;
-      let primaryFailed = false;
-      let backupFailed = false;
-      const win = (value: string, loser: AbortController): void => {
-        if (settled) return;
-        settled = true;
-        (timers?.clearTimeoutFn ?? clearTimeout)(hedgeTimer as never);
-        loser.abort();
-        resolve(value);
-      };
-      const lose = (err: unknown): void => {
-        if (settled) return;
-        settled = true;
-        (timers?.clearTimeoutFn ?? clearTimeout)(hedgeTimer as never);
-        reject(err);
-      };
-      const watchBackup = (): void => {
-        startBackup().then(
-          (v) => win(v, primaryCtl),
-          () => {
-            // The primary's error is the one reported (it is the first substantive cause).
-            backupFailed = true;
-            if (primaryFailed) lose(primaryError);
-          },
-        );
-      };
-      const hedgeArmedAt = now();
-      const hedgeTimer = (timers?.setTimeoutFn ?? setTimeout)(() => {
-        if (settled || backupRun !== undefined) return;
-        // A timer that fires before the delay really elapsed (drift) never hedges.
-        if (now() - hedgeArmedAt < hedgeDelay) return;
-        if (leaseLeftMs() < NARRATIVE_RETRY_MIN_LEASE_MS || !hedgeAllowed()) return;
-        hedgesStarted += 1;
-        watchBackup();
-      }, hedgeDelay);
-      primaryRun.then(
-        (v) => win(v, backupCtl),
-        (err) => {
-          primaryFailed = true;
-          primaryError = err;
-          const terminal =
-            callerAborted() ||
-            (deadline !== undefined && deadline.expired()) ||
-            err instanceof NarrativeDeadlineExceededError;
-          if (terminal) return lose(err);
-          if (backupRun === undefined) watchBackup(); // D4: the primary is exhausted — the chain goes on
-          else if (backupFailed) lose(err);
-        },
-      );
-    });
+    return runLadder(chain, callSignal);
   };
 }
 
 /** RF-3122: the measured narrative output throughput (NARRATIVE_POOL_TOKEN_CAPACITY / 60 s). */
 export const NARRATIVE_TOKENS_PER_SECOND = 180;
-/** RF-3121: a fast model never hedges sooner than this (no duplicate-call storms). */
-export const NARRATIVE_HEDGE_MIN_DELAY_MS = 1_000;
-/** RF-3121: the hedge delay when neither a profile nor a lease is known. */
-export const NARRATIVE_HEDGE_DEFAULT_DELAY_MS = 8_000;
-/** RF-3121 / D4: hedges may be at most this share of narrative calls. */
-export const NARRATIVE_HEDGE_MAX_SHARE = 0.15;
-let narrativeCalls = 0;
-let hedgesStarted = 0;
-function hedgeAllowed(): boolean {
-  return hedgesStarted < Math.max(1, Math.floor(NARRATIVE_HEDGE_MAX_SHARE * narrativeCalls));
-}
-/** RF-3121 (tests): reset the hedge budget counters. */
-export function resetNarrativeHedgeForTests(): void {
-  narrativeCalls = 0;
-  hedgesStarted = 0;
-}

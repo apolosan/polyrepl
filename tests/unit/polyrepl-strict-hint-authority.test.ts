@@ -93,11 +93,13 @@ describe("RF-184.strict.1: schema excludes the per-call language property", () =
     ).toBe(false);
   });
 
-  it("RF-184.strict.1.2: only `code` and `timeout_ms` are exposed as tool arguments", () => {
+  // Amended 2026-11-19 (Restriction 15 gate a: owner chose the `memory_query` tool parameter, RF-MEM-11).
+  it("RF-184.strict.1.2: only `code`, `memory_query` and `timeout_ms` are exposed as tool arguments", () => {
     const schema = polyreplTool.parameters as { properties?: Record<string, unknown> };
     const keys = Object.keys(schema.properties ?? {}).sort();
-    expect(keys, "the schema MUST expose exactly `code` and `timeout_ms`").toEqual([
+    expect(keys, "the schema MUST expose exactly `code`, `memory_query` and `timeout_ms`").toEqual([
       "code",
+      "memory_query",
       "timeout_ms",
     ]);
   });

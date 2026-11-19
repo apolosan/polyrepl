@@ -80,7 +80,6 @@ import {
   triggerSurfaceMark,
 } from "./learning-telemetry.js";
 import { createHash } from "node:crypto";
-import { buildNarrativeModelChain, type NarrativeChainEntry } from "./narrative-chain.js";
 import { appendEvent, journalPathFor } from "./journal.js";
 import { buildToolText, type TurnResult } from "../tools/format.js";
 import { recallLocale, t, type LocaleId } from "../i18n/index.js";
@@ -274,7 +273,7 @@ export async function startPreScriptNarrative(input: {
     input.llmQuery ??
     narrativeQueryFor(rlm, input.signal, deadline, {
       thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS,
-      ...narrativeChainOptions(input.ctx, input.projectRoot),
+      ...narrativeModelOptions(input.ctx),
     });
   const boundedQuery = (
     phase: string,
@@ -480,19 +479,15 @@ export const NARRATIVE_RENDER_RESERVE_MS = 2_000;
  * [REFLECTION] only, the rule that a length-truncated body is a failed rung.
  */
 /**
- * RF-3119 / RF-3120: the automatic fallback chain (cheapest first, from the pi registry) and the
- * profile key of the session model. Empty when the host exposes no registry list.
+ * RF-3126 / RF-3125: the narrative uses ONLY the model pi selected for the main agent (polyrepl is
+ * model-agnostic and defines no backups); that model is also the key of its adaptive concurrency gate.
  */
-function narrativeChainOptions(
+export function narrativeModelOptions(
   ctx: LearnerPipelineContext | undefined,
-  projectRoot: string,
-): { modelChain?: NarrativeChainEntry[]; model?: string } {
+): { model?: string; providerKey?: string; adaptiveGate: true } {
   const c = (ctx ?? {}) as { model?: { provider?: unknown; id?: unknown } };
-  const chain = buildNarrativeModelChain(ctx ?? {}, projectRoot);
-  return {
-    ...(chain.length > 0 ? { modelChain: chain } : {}),
-    ...(typeof c.model?.id === "string" ? { model: `${String(c.model.provider)}/${c.model.id}` } : {}),
-  };
+  const key = typeof c.model?.id === "string" ? `${String(c.model.provider)}/${c.model.id}` : undefined;
+  return { ...(key !== undefined ? { model: key, providerKey: key } : {}), adaptiveGate: true };
 }
 
 export function ladderPolicy(
@@ -770,7 +765,7 @@ export async function runLearnerPipeline(input: LearnerPipelineInput): Promise<L
     (rlm
       ? narrativeQueryFor(rlm, callerSignal, deadline, {
           thinkingBudgetTokens: NARRATIVE_THINKING_TOKENS,
-          ...narrativeChainOptions(input.ctx, input.projectRoot),
+          ...narrativeModelOptions(input.ctx),
         })
       : pre?.llmQuery);
   // Per-phase bound: every narrative sub-call runs under the shared deadline,

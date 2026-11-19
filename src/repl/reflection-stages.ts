@@ -109,8 +109,10 @@ export function buildStageAPrompt(
     "",
     "RULES",
     "- Every question and statement MUST be spontaneous and grounded in the script above; generic boilerplate is forbidden.",
-    "- Cover these axes IN THE EXACT CANONICAL ORDER, only where relevant: what, who, when, where, why, how, how_much, simplify, prohibition.",
-    "- Each axis appears at most once; if an axis has no evidence, OMIT it.",
+    // RF-3124: all seven 5W2H axes, short — a verbose answer outlives the stage A lease on reasoning providers.
+    "- ALWAYS cover the seven 5W2H axes, once each, IN THIS EXACT ORDER: what, who, when, where, why, how, how_much; when the script gives little evidence for an axis, ask what is missing.",
+    "- Add simplify and prohibition (in that order, after how_much) only when the script clearly warrants them.",
+    "- Brevity: each finding is ONE question of at most 20 words, on a single line.",
     '- Format: one finding per line, numbered and axis-tagged: "N. [axis] text".',
     "- RF-205 (question format): write every finding as a QUESTION ending in \"?\", oriented toward problem-solving (root cause, evidence evaluation, gaps, regressions), citing concrete artifacts from the script.",
     "- Do NOT emit a [reinforcement] line and do NOT emit any score: the verdict is a separate stage that runs after the output is captured.",
