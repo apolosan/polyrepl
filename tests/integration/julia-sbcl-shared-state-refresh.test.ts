@@ -39,7 +39,8 @@ describe("JULIAREPL pooled-session shared-state refresh (RF-XLANG-03)", () => {
     mergeSharedStateJson(sharedPath(root), { external_julia_key: "from-other", local_julia: "HOSTILE" });
     const read = await julia.execute('string(AGENT_STATE["external_julia_key"], "/", AGENT_STATE["local_julia"])');
     expect(read.ok, read.error).toBe(true);
-    expect(read.value).toBe("from-other/local");
+    // RF-XLANG-05 (amends RF-XLANG-03): the newer shared value overwrites the stale local copy.
+    expect(read.value).toBe("from-other/HOSTILE");
   }, 90_000);
 });
 
@@ -54,6 +55,7 @@ describe("LISPREPL pooled-session shared-state refresh (RF-XLANG-03)", () => {
       '(concatenate \'string (state-get "external_sbcl_key") "/" (state-get "local_sbcl"))',
     );
     expect(read.ok, read.error).toBe(true);
-    expect(read.value).toContain("from-other/local");
+    // RF-XLANG-05 (amends RF-XLANG-03): the newer shared value overwrites the stale local copy.
+    expect(read.value).toContain("from-other/HOSTILE");
   }, 90_000);
 });

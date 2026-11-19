@@ -144,7 +144,7 @@ describe("buildEnvelope (RF-06)", () => {
     expect(env).not.toContain("ERROR io.open nil");
   });
 
-  it("RF-06: stateKeys are NEVER truncated (every AGENT_STATE key surfaces in [STATE])", () => {
+  it("RF-06 / RF-320 (amended 2026-11-19): every stored key is COUNTED, only the first 20 are displayed", () => {
     const env = buildEnvelope({
       env: baseEnv,
       stateKeys: Array.from({ length: 50 }, (_, i) => "k" + i),
@@ -155,7 +155,9 @@ describe("buildEnvelope (RF-06)", () => {
     });
     expect(env).toMatch(/\(50 entries/);
     expect(env).toContain("k0,");
-    expect(env).toContain("k49");
+    expect(env).toContain("k19");
+    expect(env).not.toContain("k20,");
+    expect(env).not.toContain("k49");
   });
 
   it("RF-06: buildEnvelopeSections returns five typed entries with lang hints", () => {

@@ -46,7 +46,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { buildCollapsedPreview, insertGoalSection } from "../repl/envelope.js";
+import { buildCollapsedPreview, envelopeSectionText, insertGoalSection, insertSectionBeforeEnd } from "../repl/envelope.js";
 import { goalSectionBody } from "../repl/goal-state.js";
 import { appendGoalEvent, clearGoal, recallGoal } from "../repl/goal-store.js";
 import { finalizeGoalTurn } from "../repl/goal-runtime.js";
@@ -582,28 +582,54 @@ export const polyreplTool = {
     const activeGoal = recallGoal(projectRoot);
     let resultContent = delegateResult.content as Array<{ type: "text"; text: string }>;
     let envelope = (delegateResult.details as { envelope?: string } | undefined)?.envelope;
-    if (activeGoal) {
-      // Completion is judged on the REAL turn output, before the [GOAL] block (which quotes the criteria) is attached.
-      const evidence = resultContent.map((c) => c.text).join(String.fromCharCode(10));
-      const goalBody = goalSectionBody(activeGoal);
-      if (goalBody) {
-        resultContent = resultContent.map((c, i) => (i === 0 ? { ...c, text: insertGoalSection(c.text, goalBody) } : c));
-        if (envelope !== undefined) envelope = insertGoalSection(envelope, goalBody);
-      }
-      try {
-        const { buildSessionRlm } = await import("../repl/rlm-wiring.js");
-        const rlm = buildSessionRlm(ctx as never, projectRoot);
-        const query = rlm ? (p: string, o?: Record<string, unknown>) => rlm.llmQuery(p, o as never) : undefined;
-        await finalizeGoalTurn(activeGoal, evidence, {
-          query,
-          clear: () => clearGoal(projectRoot),
-          append: (ev, text, meta) => appendGoalEvent(projectRoot, ev as never, text, meta),
-        });
-      } catch (err) {
-        // Goal evaluation is best-effort: the script already ran.
-        console.warn("polyrepl: goal evaluation failed", err);
-      }
+    // Evidence/output are taken from the REAL turn output, before host sections (which quote goal criteria) are attached.
+    const evidence = resultContent.map((c) => c.text).join(String.fromCharCode(10));
+    let query: ((p: string, o?: Record<string, unknown>) => Promise<string>) | undefined;
+    try {
+      const { buildSessionRlm } = await import("../repl/rlm-wiring.js");
+      const rlm = buildSessionRlm(ctx as never, projectRoot);
+      query = rlm ? (p: string, o?: Record<string, unknown>) => rlm.llmQuery(p, o as never) : undefined;
+    } catch (err) {
+      console.warn("polyrepl: sub-LLM unavailable for memory/goal", err);
     }
+    // RF-MEM-08 + RNF-MEM-01: one curator call names this turn's memory and recalls the best stored context;
+    // it runs concurrently with the goal completion check. Both are best-effort: the script already ran.
+    // Lazy: keeps the extension's static module graph small (RF-WASM-01).
+    const [{ applyMemoryTurn }, { renderMemorySection }] = await Promise.all([
+      import("../repl/memory-turn.js"),
+      import("../repl/memory-curator.js"),
+    ]);
+    const [curation] = await Promise.all([
+      applyMemoryTurn(
+        projectRoot,
+        { goal: activeGoal?.text ?? "", script: params.code ?? "", output: envelopeSectionText(evidence, "OUTPUT") || evidence },
+        query,
+      ).catch((err) => {
+        console.warn("polyrepl: memory curation failed", err);
+        return null;
+      }),
+      activeGoal
+        ? finalizeGoalTurn(activeGoal, evidence, {
+            query,
+            clear: () => clearGoal(projectRoot),
+            append: (ev, text, meta) => appendGoalEvent(projectRoot, ev as never, text, meta),
+          }).catch((err) => {
+            console.warn("polyrepl: goal evaluation failed", err);
+          })
+        : undefined,
+    ]);
+    const memoryBody = curation ? renderMemorySection(curation) : "";
+    const goalBody = goalSectionBody(activeGoal);
+    // Host sections go before [END]; a non-envelope result (no [END]) passes through untouched.
+    const endHeader = "## [" + t("env.section.END") + "]";
+    const decorate = (text: string): string => {
+      if (!text.includes(endHeader)) return text;
+      let out = memoryBody ? insertSectionBeforeEnd(text, "MEMORY", memoryBody) : text;
+      if (goalBody) out = insertGoalSection(out, goalBody);
+      return out;
+    };
+    resultContent = resultContent.map((c, i) => (i === 0 ? { ...c, text: decorate(c.text) } : c));
+    if (envelope !== undefined) envelope = decorate(envelope);
     return {
       content: resultContent,
       details: {

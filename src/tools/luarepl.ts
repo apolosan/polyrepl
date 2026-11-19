@@ -44,10 +44,6 @@ import {
   buildContextWriteSnippet,
   parseContextReadOutput,
 } from "../repl/context.js";
-import {
-  buildContextRegisterSnippet,
-  deriveContextFromScript,
-} from "../repl/context-store.js";
 import { appendEvent } from "../repl/journal.js";
 import { ReplSession, TurnSessionPool } from "../repl/session.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -173,6 +169,12 @@ export const luareplTool = {
     try {
       bootstrap = await getSession(projectRoot);
       const session = bootstrap;
+      // RF-XLANG-05: a pooled Lua session must see the latest values other REPLs committed.
+      try {
+        await session.refreshSharedState({ timeoutMs: 5000 });
+      } catch (e) {
+        appendEvent(`${projectRoot}/.agent/events.log`, { event: "shared_state_refresh_failed", error: (e as Error).message });
+      }
     // RF-66/RF-67: catalog text comes from the Lua helper registry itself
     let helpersCatalog: string | undefined;
     const prevStateKeys: string[] = lastStateKeys.get(projectRoot) ?? [];
@@ -268,32 +270,8 @@ export const luareplTool = {
       },
     });
     const contextSection = pipeline.contextSection;
-    // RF-207/208/209: register the execution context in AGENT_STATE under a
-    // mnemonic key derived from the action's intent. Match-based update:
-    // a similar existing entry is updated in place (no duplicate). The body
-    // is the executed script (compacted — preview + hash survive; full text
-    // never enters AGENT_STATE). Errors here NEVER break the turn.
-    try {
-      const derived = deriveContextFromScript(turnInput, {
-        language: "lua",
-        durationMs,
-      });
-      const regSnippet = buildContextRegisterSnippet(
-        {
-          kind: derived.kind,
-          intent: derived.intent,
-          body: turnInput,
-          ...(derived.meta ? { meta: derived.meta } : {}),
-        },
-        { capturedAt: new Date().toISOString() },
-      );
-      await session.execute(regSnippet, { timeoutMs: 5000 });
-    } catch (err) {
-      appendEvent(journalPath, {
-        event: "context_register_failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    // RF-MEM-08: the per-turn memory is curated host-side (polyrepl.ts -> memory-turn.ts) for all six
+    // REPLs; the old first-script-line heuristic produced filler keys such as "ran_summary_turns".
     // Memento: dump ALWAYS at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
     try {

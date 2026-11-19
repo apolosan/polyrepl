@@ -192,6 +192,20 @@ export class LuaBackend implements InterpreterBackend {
     );
   }
 
+  /** RF-XLANG-05: before each turn the shared map's keys overwrite local copies (latest committed value). */
+  sharedRefreshSnippet(jsonPath: string): string {
+    const escJson = jsonPath.replace(/[[\]]/g, "");
+    return (
+      `do local __jf=io.open([==[${escJson}]==],"r");` +
+      `if __jf then local __js=__jf:read("*a");__jf:close();` +
+      `local __ok,__dec=pcall(json.decode,__js);` +
+      `if __ok and type(__dec)=="table" then ` +
+      `if __dec.version==1 and type(__dec.data)=="table" and type(__dec.backend)=="string" then __dec=__dec.data end;` +
+      `if type(AGENT_STATE)~="table" then AGENT_STATE={} end;` +
+      `for k,v in pairs(__dec) do AGENT_STATE[k]=v end end end end`
+    );
+  }
+
   dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string {
     const escPath = snapshotPath.replace(/[[\]]/g, "");
     const escJson = opts?.jsonPath ? opts.jsonPath.replace(/[[\]]/g, "") : null;

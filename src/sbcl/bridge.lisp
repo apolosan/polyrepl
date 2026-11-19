@@ -275,17 +275,11 @@
     (maphash (lambda (key value) (setf (gethash key *agent-state*) value)) data)))
 
 (defun refresh-agent-state ()
-  ;; RF-XLANG-03: fill ONLY missing keys so a key another REPL wrote while this
-  ;; pooled session was alive becomes visible without clobbering local values.
+  ;; RF-XLANG-05: the shared map holds the latest committed value (turns are
+  ;; serialized), so its keys overwrite local copies on every turn.
   (let* ((path (snapshot-path))
          (data (read-shared-agent-state path)))
-    (maphash (lambda (key value)
-               (multiple-value-bind (existing present)
-                   (gethash key *agent-state*)
-                 (declare (ignore existing))
-                 (unless present
-                   (setf (gethash key *agent-state*) value))))
-             data)))
+    (maphash (lambda (key value) (setf (gethash key *agent-state*) value)) data)))
 
 (defun persist-agent-state ()
   (let ((path (snapshot-path)))

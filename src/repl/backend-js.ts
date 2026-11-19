@@ -272,8 +272,9 @@ export class JsBackend implements InterpreterBackend {
 
   /**
    * RF-XLANG-03: JSREPL is a pooled session, so keys another REPL wrote after
-   * boot must be merged before each turn. Fills ONLY missing keys (local state
-   * wins) and degrades silently on a missing/corrupt map. Single physical line
+   * boot must be merged before each turn. RF-XLANG-05: the shared map is the
+   * latest committed state (turns are serialized), so its keys OVERWRITE local
+   * copies; runtime-only values absent from the map are untouched. Degrades silently on a missing/corrupt map. Single physical line
    * (block comments only), same constraint as restoreSnippet.
    */
   sharedRefreshSnippet(jsonPath: string): string {
@@ -287,7 +288,7 @@ export class JsBackend implements InterpreterBackend {
       `  const data = (parsed && parsed.version === 1 && typeof parsed.backend === "string" && typeof parsed.created_at === "string" && parsed.data && typeof parsed.data === "object") ? parsed.data : parsed;` +
       `  if (!data || typeof data !== "object" || Array.isArray(data)) return;` +
       `  const state = (globalThis.AGENT_STATE && typeof globalThis.AGENT_STATE === "object") ? globalThis.AGENT_STATE : (globalThis.AGENT_STATE = {});` +
-      `  for (const key of Object.keys(data)) { if (!Object.prototype.hasOwnProperty.call(state, key)) state[key] = data[key]; }` +
+      `  for (const key of Object.keys(data)) state[key] = data[key];` +
       ` } catch (_e) { /* RF-XLANG-03 fail-safe: a broken map never breaks the turn */ }` +
       ` })();`
     );

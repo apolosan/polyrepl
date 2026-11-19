@@ -1,0 +1,198 @@
+// src/repl/memory-curator.ts
+// RF-MEM-01..08 / RNF-MEM-01 — the AGENT_STATE memory curator.
+// ONE sub-LLM call per turn names (or updates) the turn's memory under an
+// objective, machine-checked key and selects the stored memories the main
+// agent most needs next (recall). Pure module: the host injects llmQuery and
+// persists the result in the shared cross-REPL map.
+//
+// Pattern record: Strategy (injected llmQuery, deterministic fallback strategy)
+// + Specification (validateMemoryKey is the single naming spec, enforced in code,
+// never trusted to the prompt). Rejected: a second recall call (user choice:
+// one call per turn) and per-language registration (six copies of one rule).
+
+export const MEMORY_MARK = "__memory__";
+/** Closed vocabulary for the LAST key segment: what kind of fact is remembered. */
+export const MEMORY_ASPECTS = [
+  "decision", "finding", "status", "plan", "fix", "bug", "risk",
+  "config", "result", "todo", "api", "path", "spec", "note",
+] as const;
+
+const FORBIDDEN = new Set([
+  "ran", "run", "tmp", "temp", "data", "misc", "stuff", "info", "thing", "things", "value", "values",
+  "output", "script", "code", "snippet", "lua", "python", "py", "js", "javascript", "node", "shell",
+  "bash", "sh", "julia", "lisp", "sbcl", "polyrepl", "agent", "memory", "context", "turn", "new", "old",
+  "final", "misc", "foo", "bar", "baz", "key",
+]);
+const STOP = new Set(["the", "and", "for", "with", "from", "into", "that", "this", "then", "than", "are", "was", "were", "has", "have", "all", "any", "not", "but", "its"]);
+const KEY_SHAPE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+){2,4}$/;
+const KEY_MIN = 8;
+const KEY_MAX = 48;
+const SUMMARY_MAX_BYTES = 280;
+const CATALOG_MAX = 60;
+const RECALL_MAX = 5;
+const RESERVED_MARKER = /\[(?:[A-ZÀ-ÖØ-Ý_]+)\]/;
+
+export interface MemoryEntry { __memory__: true; summary: string; updated_at: string; turns: number }
+export interface CatalogItem { key: string; summary: string; updated_at: string }
+export interface Curation {
+  saved: { key: string; entry: MemoryEntry } | null;
+  recall: Array<{ key: string; summary: string }>;
+  degraded?: string;
+}
+export type CuratorQuery = (prompt: string, opts?: Record<string, unknown>) => Promise<string>;
+
+function bytes(s: string): number { return Buffer.byteLength(s, "utf8"); }
+function clip(s: string, max: number): string {
+  if (bytes(s) <= max) return s;
+  let out = "";
+  for (const ch of s) { if (bytes(out + ch) > max) break; out += ch; }
+  return out;
+}
+function isMemory(v: unknown): v is MemoryEntry {
+  return typeof v === "object" && v !== null && (v as Record<string, unknown>)[MEMORY_MARK] === true && typeof (v as MemoryEntry).summary === "string";
+}
+
+/**
+ * RF-MEM-01/02: the naming specification. A valid key is lowercase snake_case
+ * `<domain>_<subject>[_<detail>..]_<aspect>` (3 to 5 segments, 8..48 chars), no
+ * numeric-only or filler segments, aspect from MEMORY_ASPECTS. A key whose
+ * subject (every segment but the aspect) matches an existing memory resolves to
+ * that memory (same subject -> update in place); a key held by plain user data is rejected.
+ */
+export function validateMemoryKey(key: unknown, state: Record<string, unknown>): { ok: true; key: string } | { ok: false; reason: string } {
+  if (typeof key !== "string") return { ok: false, reason: "not a string" };
+  if (key.length < KEY_MIN || key.length > KEY_MAX) return { ok: false, reason: "length" };
+  if (!KEY_SHAPE.test(key)) return { ok: false, reason: "shape" };
+  const segs = key.split("_");
+  if (!(MEMORY_ASPECTS as readonly string[]).includes(segs[segs.length - 1]!)) return { ok: false, reason: "aspect" };
+  for (const s of segs) {
+    if (/^\d+$/.test(s)) return { ok: false, reason: "numeric segment" };
+    if (FORBIDDEN.has(s)) return { ok: false, reason: "forbidden token " + s };
+  }
+  if (key in state) return isMemory(state[key]) ? { ok: true, key } : { ok: false, reason: "user data key" };
+  // Same subject = every segment but the aspect; a broader match would overwrite unrelated facts.
+  const subject = segs.slice(0, -1).join("_");
+  const same = Object.keys(state).find((k) => isMemory(state[k]) && k.slice(0, k.lastIndexOf("_")) === subject);
+  return { ok: true, key: same ?? key };
+}
+
+/** RF-MEM-03: memory entries only, newest first, bounded. */
+export function memoryCatalog(state: Record<string, unknown>): CatalogItem[] {
+  return Object.entries(state)
+    .filter(([k, v]) => !k.startsWith("__") && isMemory(v))
+    .map(([key, v]) => ({ key, summary: (v as MemoryEntry).summary, updated_at: String((v as MemoryEntry).updated_at ?? "") }))
+    .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0))
+    .slice(0, CATALOG_MAX);
+}
+
+export interface CuratorInput { goal: string; script: string; output: string; now?: () => string }
+
+/** RF-MEM-04: one bounded prompt for naming + recall. */
+export function buildCuratorPrompt(input: CuratorInput & { catalog: CatalogItem[] }): string {
+  const catalog = input.catalog.map((c) => "- " + c.key + ": " + clip(c.summary, 160)).join("\n") || "(empty)";
+  return [
+    "You curate the shared AGENT_STATE memory of a coding agent. Return JSON only: {\"key\": string, \"summary\": string, \"recall\": string[]}.",
+    "KEY RULES (enforced by code; a violating key is discarded):",
+    "1. lowercase snake_case, 3 to 5 segments, 8-48 chars: <domain>_<subject>[_<detail>]_<aspect>.",
+    "2. domain = project area (e.g. envelope, goal, parser, build); subject = the concrete thing; never a language or tool name.",
+    "3. aspect (last segment) MUST be one of: " + MEMORY_ASPECTS.join(", ") + ".",
+    "4. forbidden segments: filler words (ran, tmp, data, misc, value, output, script, code, new, old), numbers, dates.",
+    "5. reuse: if this turn continues a topic already in CATALOG, return that EXACT existing key so it is updated in place.",
+    "SUMMARY: one factual sentence (<= 280 bytes) with concrete facts (paths, numbers, decisions) the agent must remember; no markup.",
+    "RECALL: up to " + RECALL_MAX + " CATALOG keys, most relevant first, whose facts the agent needs for the GOAL or next step; [] when none helps.",
+    "GOAL: " + (clip(input.goal, 600) || "(none)"),
+    "SCRIPT (truncated): " + clip(input.script, 2500),
+    "OUTPUT (truncated): " + clip(input.output, 2500),
+    "CATALOG:",
+    clip(catalog, 8000),
+  ].join("\n");
+}
+
+/** RF-MEM-05: strict parse; null on anything malformed. */
+export function parseCuratorReply(raw: string, catalogKeys: ReadonlySet<string>): { key: string; summary: string; recall: string[] } | null {
+  const text = String(raw ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return null; }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const o = parsed as Record<string, unknown>;
+  if (typeof o.key !== "string" || typeof o.summary !== "string") return null;
+  const summary = clip(o.summary.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim(), SUMMARY_MAX_BYTES);
+  if (summary.length === 0 || RESERVED_MARKER.test(summary)) return null;
+  const recall: string[] = [];
+  for (const k of Array.isArray(o.recall) ? o.recall : []) {
+    if (typeof k === "string" && catalogKeys.has(k) && !recall.includes(k)) recall.push(k);
+    if (recall.length >= RECALL_MAX) break;
+  }
+  return { key: o.key, summary, recall };
+}
+
+function words(s: string): string[] {
+  return s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !FORBIDDEN.has(w) && !/^\d+$/.test(w));
+}
+
+/** RF-MEM-07: deterministic fallback — a valid key from the GOAL only (script lines yield code-word keys), overlap recall. */
+function fallback(input: CuratorInput, state: Record<string, unknown>, catalog: CatalogItem[], notice: string): Curation {
+  const source = input.goal.trim();
+  const picked = [...new Set(words(source))].slice(0, 3);
+  let saved: Curation["saved"] = null;
+  if (picked.length >= 2) {
+    const v = validateMemoryKey([...picked, "note"].join("_"), state);
+    if (v.ok) {
+      const firstLine = input.output.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+      const summary = clip(("Worked on: " + source.trim() + (firstLine ? ". Result: " + firstLine : "")).replace(/\s+/g, " ").replace(RESERVED_MARKER, ""), SUMMARY_MAX_BYTES);
+      saved = { key: v.key, entry: entryFor(state, v.key, summary, input) };
+    }
+  }
+  const terms = new Set(words(input.goal + " " + input.script));
+  const recall = catalog
+    .filter((c) => c.key !== saved?.key)
+    .map((c) => ({ c, score: words(c.key.replace(/_/g, " ") + " " + c.summary).filter((w) => terms.has(w)).length }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ c }) => ({ key: c.key, summary: c.summary }));
+  return { saved, recall, degraded: notice };
+}
+
+function entryFor(state: Record<string, unknown>, key: string, summary: string, input: CuratorInput): MemoryEntry {
+  const prev = state[key];
+  const turns = isMemory(prev) && Number.isFinite(prev.turns) ? prev.turns + 1 : 1;
+  return { __memory__: true, summary, updated_at: input.now?.() ?? new Date().toISOString(), turns };
+}
+
+/** RF-MEM-02/06/07 + RNF-MEM-01: one provider call; never throws. */
+export async function curateTurn(input: CuratorInput & { state: Record<string, unknown> }, query?: CuratorQuery): Promise<Curation> {
+  const { state } = input;
+  const catalog = memoryCatalog(state);
+  if (!query) return fallback(input, state, catalog, "sub-LLM unavailable — memory named by fallback rule");
+  let raw: string;
+  try {
+    raw = await query(buildCuratorPrompt({ ...input, catalog }), { phase: "memory.curate", maxTokens: 400 });
+  } catch (err) {
+    return fallback(input, state, catalog, "memory curation failed: " + (err instanceof Error ? err.message : String(err)));
+  }
+  const parsed = parseCuratorReply(raw, new Set(catalog.map((c) => c.key)));
+  if (!parsed) return fallback(input, state, catalog, "sub-LLM returned a malformed memory reply");
+  const v = validateMemoryKey(parsed.key, state);
+  if (!v.ok) {
+    const fb = fallback(input, state, catalog, "sub-LLM key rejected (" + v.reason + ")");
+    return { ...fb, recall: pick(parsed.recall, catalog, fb.saved?.key) };
+  }
+  return { saved: { key: v.key, entry: entryFor(state, v.key, parsed.summary, input) }, recall: pick(parsed.recall, catalog, v.key) };
+}
+
+function pick(keys: string[], catalog: CatalogItem[], savedKey?: string): Array<{ key: string; summary: string }> {
+  const byKey = new Map(catalog.map((c) => [c.key, c.summary]));
+  return keys.filter((k) => k !== savedKey && byKey.has(k)).map((k) => ({ key: k, summary: byKey.get(k)! }));
+}
+
+/** RF-MEM-06: body of the [MEMORY]/[MEMÓRIA] section; "" when nothing to show. */
+export function renderMemorySection(c: Pick<Curation, "saved" | "recall">): string {
+  const lines: string[] = [];
+  if (c.saved) lines.push("saved " + c.saved.key + ": " + c.saved.entry.summary);
+  if (c.recall.length > 0) {
+    lines.push("recall (read with AGENT_STATE[key].summary):");
+    for (const r of c.recall) lines.push("- " + r.key + ": " + r.summary);
+  }
+  return lines.join("\n");
+}

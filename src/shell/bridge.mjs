@@ -441,9 +441,10 @@ export function buildSharedStateInjections(sharedState, opts) {
     const value = jsonValueToShellString(sharedState[key]);
     if (value === undefined) continue;
     const guard = "${AGENT_STATE[$" + varName + "]+x}";
+    const assign = "AGENT_STATE[$" + varName + "]=" + shellQuote(value);
     lines.push(
       varName + "=" + shellQuote(key) +
-      "; if [[ -z \"" + guard + "\" ]]; then AGENT_STATE[$" + varName + "]=" + shellQuote(value) + "; fi",
+      (opts && opts.overwrite ? "; " + assign : "; if [[ -z \"" + guard + "\" ]]; then " + assign + "; fi"),
     );
   }
   if (lines.length > 0) lines.push("unset " + varName + " 2>/dev/null || true");
@@ -590,6 +591,7 @@ export class ShellSession {
     // Keys known to exist in the live shell (from the last KV dump). They are
     // NOT re-injected, so a large shared map is not re-sent every turn.
     this.knownShellKeys = new Set();
+    this.lastSyncedValues = new Map();
     this.helpersDirs = Array.isArray(opts.helpersDirs) ? opts.helpersDirs.slice() : [];
     // RF-NMCP-020: the host-side turn budget (id + ledger dir) is injected into
     // every turn so the out-of-process `mcp_call` CLI can enforce the single
@@ -783,12 +785,15 @@ export class ShellSession {
     if (!this.stateJsonPath) return [];
     let shared = {};
     try { shared = readSharedState(this.stateJsonPath); } catch { return []; }
-    const missing = {};
+    // RF-XLANG-05: inject keys the shell lacks OR whose shared value changed since
+    // this shell last published it (another REPL updated it); unchanged keys are skipped.
+    const changed = {};
     for (const key of Object.keys(shared)) {
-      if (this.knownShellKeys.has(key)) continue;
-      missing[key] = shared[key];
+      const value = jsonValueToShellString(shared[key]);
+      if (this.knownShellKeys.has(key) && this.lastSyncedValues.get(key) === value) continue;
+      changed[key] = shared[key];
     }
-    return buildSharedStateInjections(missing);
+    return buildSharedStateInjections(changed, { overwrite: true });
   }
 
   /**
@@ -814,6 +819,7 @@ export class ShellSession {
     // (`unset`) are removed from the canonical map; foreign keys are untouched.
     const removed = [...this.knownShellKeys].filter((key) => !current.has(key));
     this.knownShellKeys = current;
+    this.lastSyncedValues = new Map(Object.entries(rows));
     const report = { path: this.stateJsonPath };
     try {
       mergeSharedStateJson(this.stateJsonPath, agentStateKvToJson(rows), {

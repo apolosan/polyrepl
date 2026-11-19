@@ -31,12 +31,12 @@ function runSnippet(jsonPath: string, localState: Record<string, unknown>): Reco
 }
 
 describe("RF-XLANG-03: Python shared-state refresh", () => {
-  it("adds a key another REPL published and keeps the local value for an existing key", () => {
+  it("RF-XLANG-05 (amends RF-XLANG-03): adds a published key and overwrites the stale local copy of an existing key", () => {
     const d = tmp();
     const json = path.join(d, "agent_state.json");
     fs.writeFileSync(json, JSON.stringify({ fresh: { n: 1 }, shared: "from-other" }));
     const merged = runSnippet(json, { shared: "local-wins", mine: true });
-    expect(merged).toEqual({ fresh: { n: 1 }, shared: "local-wins", mine: true });
+    expect(merged).toEqual({ fresh: { n: 1 }, shared: "from-other", mine: true });
   });
 
   it("unwraps the legacy typed envelope and merges its data", () => {

@@ -2016,8 +2016,23 @@ Source: `docs/5W2H_SUBSECTION_OPTIMIZATION.html`; owner decisions 2026-11-16 —
 | **RF-3219** | `/polyrepl goal` grammar is limited to set/status/clear and never changes state on invalid usage. | `tests/integration/goal-command.test.ts` |
 | **RF-3220** | Goal persistence uses the shared state-file seam, preserves siblings and clears with `undefined` only. | `tests/unit/repl/goal-store.test.ts` |
 | **RF-3221** | The reactive tool guidelines carry the ACTIVE goal and name `polyrepl`. | `tests/unit/repl/goal-store.test.ts` |
-| **RF-3222** | Every tool result while ACTIVE carries a leading `[GOAL]` block with verbatim criteria. | `tests/unit/repl/goal-runtime.test.ts` |
+| **RF-3222** | Every tool result while ACTIVE carries a `[GOAL]`/`[OBJETIVO]` section with verbatim criteria, rendered in the standard `## [LABEL]` + text-fence style immediately before `[END]`/`[FIM]`, in both the model content and the user-visible envelope (amended 2026-11-18). | `tests/unit/repl/goal-runtime.test.ts` |
 | **RF-3223** | Completion clears the goal once and emits one event; drift keeps it ACTIVE. | `tests/unit/repl/goal-runtime.test.ts` |
-| **RF-3224** | `before_agent_start` infers one goal from a user prompt only when ABSENT; custom messages never fabricate one. | `tests/unit/repl/goal-hook.test.ts` |
-| **RNF-3206** | No provider call occurs when a goal is ACTIVE or when no sub-LLM exists. | `tests/unit/repl/goal-hook.test.ts` |
+| **RF-3224** | (amended 2026-11-18) Every new non-steering user request (`before_agent_start`; steering never reaches it) infers a NEW goal that replaces the previous one; a failed inference clears the stale goal; custom messages never fabricate one. | `tests/unit/repl/goal-hook.test.ts` |
+| **RNF-3206** | No provider call occurs when no sub-LLM exists or the request has no prompt text (amended 2026-11-18: an ACTIVE goal no longer suppresses inference). | `tests/unit/repl/goal-hook.test.ts` |
 | **RNF-3207** | Goal command notices are localized through both catalogs with identical keys. | `tests/integration/goal-command.test.ts` |
+
+## 2026-11-19 — Transparent AGENT_STATE + sub-LLM memory curation (RF-XLANG-05, RF-MEM-01..08, RNF-MEM-01)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-XLANG-05** | (amends RF-XLANG-03) AGENT_STATE is ONE transparent space: before every turn each pooled REPL (Lua, Python, JS, shell, Julia, SBCL) applies the canonical map so its keys OVERWRITE stale local copies (turns are serialized, so the map holds the latest committed value); runtime-only values absent from the map are untouched. | `tests/integration/agent-state-transparent.test.ts`, `tests/integration/js-shared-state-refresh.test.ts`, `tests/integration/julia-sbcl-shared-state-refresh.test.ts`, `tests/unit/backend-python-shared-refresh.test.ts` |
+| **RF-MEM-01** | Memory keys are validated in code: lowercase snake_case `<domain>_<subject>[_<detail>]_<aspect>`, 3-5 segments, 8-48 chars, aspect from a closed vocabulary, no filler/language/numeric segments, no `__` prefix. | `tests/unit/repl/memory-curator.test.ts` |
+| **RF-MEM-02** | A key with the same subject (all segments but the aspect) as an existing memory updates it in place (turn counter preserved); a key holding plain user data is never overwritten. | `tests/unit/repl/memory-curator.test.ts` |
+| **RF-MEM-03** | The curator catalog lists only memory entries (`__memory__: true`), newest first, capped at 60. | `tests/unit/repl/memory-curator.test.ts` |
+| **RF-MEM-04** | The curator prompt states every naming rule and the aspect vocabulary and stays bounded (< 16 KB) for any input size. | `tests/unit/repl/memory-curator.test.ts` |
+| **RF-MEM-05** | The curator reply is parsed strictly: malformed/think-only replies yield nothing; recall keeps only known catalog keys (deduped, max 5); summaries are clipped to 280 bytes and may not contain envelope markers. | `tests/unit/repl/memory-curator.test.ts` |
+| **RF-MEM-06** | The main agent is informed of the saved memory and the recalled entries in a `[MEMORY]`/`[MEMÓRIA]` section rendered before `[GOAL]` and `[END]`; the just-saved key is never echoed as recall; nothing to show renders no section. | `tests/unit/repl/memory-curator.test.ts`, `tests/integration/memory-turn-shared.test.ts`, `tests/integration/polyrepl-memory-section.test.ts` |
+| **RF-MEM-07** | Without a usable sub-LLM reply the curator degrades with a notice to a deterministic valid key (from the goal/script) and term-overlap recall; it never stores the rejected key, never throws, and saves nothing rather than a filler key. | `tests/unit/repl/memory-curator.test.ts` |
+| **RF-MEM-08** | The curated memory is written host-side into `.agent/snapshots/agent_state.json` for every backend, so all REPLs read it on their next turn; a memory written by any REPL is recalled; an unwritable map degrades with a notice. Replaces the per-turn first-script-line registration in Lua/Python. | `tests/integration/memory-turn-shared.test.ts`, `tests/integration/polyrepl-memory-section.test.ts` |
+| **RNF-MEM-01** | Naming and recall share exactly ONE sub-LLM call per turn, run concurrently with the goal completion check. | `tests/unit/repl/memory-curator.test.ts` |

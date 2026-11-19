@@ -57,10 +57,6 @@ import {
   buildContextWriteSnippet,
   parseContextReadOutput,
 } from "../repl/context.js";
-import {
-  buildPythonContextRegisterSnippet,
-  deriveContextFromScript,
-} from "../repl/context-store.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
 import { runHostLlmCall } from "./host-llm-call.js";
@@ -309,31 +305,8 @@ const t0 = Date.now();
       },
     });
     const contextSection = pipeline.contextSection;
-    // RF-207/208/209: register the execution context in AGENT_STATE under a
-    // mnemonic key derived from the action's intent. Match-based update:
-    // a similar existing entry is updated in place (no duplicate). Errors
-    // here NEVER break the turn.
-    try {
-      const derived = deriveContextFromScript(turnInput, {
-        language: "python",
-        durationMs,
-      });
-      const regSnippet = buildPythonContextRegisterSnippet(
-        {
-          kind: derived.kind,
-          intent: derived.intent,
-          body: turnInput,
-          ...(derived.meta ? { meta: derived.meta } : {}),
-        },
-        { capturedAt: new Date().toISOString() },
-      );
-      await session.execute(regSnippet, { timeoutMs: 5000 });
-    } catch (err) {
-      appendEvent(journalPath, {
-        event: "context_register_failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    // RF-MEM-08: the per-turn memory is curated host-side (polyrepl.ts -> memory-turn.ts) for all six
+    // REPLs; the old first-script-line heuristic produced filler keys such as "ran_summary_turns".
     // Memento: dump at end of turn (Restriction 11 / §10)
     let dump: Record<string, unknown>;
     try {

@@ -55,7 +55,7 @@ describe("JSREPL pooled-session shared-state refresh (RF-XLANG-03)", () => {
     expect(textOf(second)).toContain("seen=from-other-repl");
   }, 60_000);
 
-  it("RF-XLANG-03: the session's own key wins over a conflicting shared value", async () => {
+  it("RF-XLANG-05 (amends RF-XLANG-03): a newer shared value overwrites the session's stale copy", async () => {
     const root = makeRoot();
     await jsreplTool.execute(
       "js-3",
@@ -72,7 +72,7 @@ describe("JSREPL pooled-session shared-state refresh (RF-XLANG-03)", () => {
       undefined,
       { cwd: root },
     );
-    expect(textOf(result)).toContain("owned=mine");
+    expect(textOf(result)).toContain("owned=HOSTILE");
     expect(textOf(result)).toContain("fresh=fresh");
   }, 60_000);
 

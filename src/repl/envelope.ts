@@ -195,7 +195,8 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   // does not pollute the [PYREPL] / [LUAREPL] envelope output. The total
   // count is preserved unchanged; a trailing "..." confirms visually that more
   // keys exist. The host still sees the full count for downstream consumers.
-  const MAX_DISPLAY_KEYS = 50;
+  // RF-320 (amended 2026-11-19): 20 — [MEMORY] now carries the curated context; storage is unbounded.
+  const MAX_DISPLAY_KEYS = 20;
   const keysAll = input.stateKeys;
   const displayKeys = keysAll.length > MAX_DISPLAY_KEYS ? keysAll.slice(0, MAX_DISPLAY_KEYS) : keysAll;
   const ellipsis = keysAll.length > MAX_DISPLAY_KEYS ? "..." : "";
@@ -311,7 +312,12 @@ function renderSection(section: EnvelopeSection): string {
  * style and place it immediately BEFORE the closing `## [END]` header (appended when absent).
  */
 export function insertGoalSection(envelope: string, body: string): string {
-  const block = renderSection({ label: "GOAL" as EnvelopeSection["label"], body, lang: "text" });
+  return insertSectionBeforeEnd(envelope, "GOAL", body);
+}
+
+/** RF-3222 / RF-MEM-06: insert a host-side section (canonical label, localized header) before `## [END]`. */
+export function insertSectionBeforeEnd(envelope: string, label: "GOAL" | "MEMORY", body: string): string {
+  const block = renderSection({ label: label as EnvelopeSection["label"], body, lang: "text" });
   const endHeader = `## [${t("env.section.END")}]`;
   const at = envelope.lastIndexOf(endHeader);
   if (at < 0) return `${envelope}\n\n${block}`;
@@ -372,6 +378,11 @@ function parseEnvelopeSections(envelope: string): ParsedSection[] {
  * RF-330-b: `section.label` is the canonical English form WITHOUT the bracket
  * wrapper (e.g. "ENV"), so we compare against the bare label here.
  */
+/** RF-MEM-08: plain text of one rendered section (canonical label; any UI locale). */
+export function envelopeSectionText(envelope: string, label: string): string {
+  return sectionBody(parseEnvelopeSections(envelope), label).join("\n");
+}
+
 function sectionBody(sections: ParsedSection[], label: string): string[] {
   const sec = sections.find((s) => s.label === label);
   if (!sec) return [];

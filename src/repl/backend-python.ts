@@ -301,7 +301,8 @@ export class PythonBackend implements InterpreterBackend {
 
   /**
    * RF-XLANG-03 (Python surface): merge canonical-map keys that appeared AFTER this kernel
-   * booted, filling ONLY missing keys so the session's own values win. Mirrors the Lua dump
+   * booted. RF-XLANG-05: shared keys OVERWRITE local copies (the map holds the latest
+   * committed value; turns are serialized). Mirrors the Lua dump
    * merge and the JS sharedRefreshSnippet; leaves runtime-only objects untouched.
    */
   sharedRefreshSnippet(jsonPath: string): string {
@@ -316,8 +317,7 @@ export class PythonBackend implements InterpreterBackend {
       "            if isinstance(_polyrepl_sd.get('data'), dict) and _polyrepl_sd.get('version') == 1:",
       "                _polyrepl_sd = _polyrepl_sd['data']",
       "            for _polyrepl_k, _polyrepl_v in _polyrepl_sd.items():",
-      "                if _polyrepl_k not in AGENT_STATE:",
-      "                    AGENT_STATE[_polyrepl_k] = _polyrepl_v",
+      "                AGENT_STATE[_polyrepl_k] = _polyrepl_v",
       "    except Exception:",
       "        pass",
       "None",

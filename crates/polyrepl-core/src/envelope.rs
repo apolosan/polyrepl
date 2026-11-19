@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 pub const ENV_MAX_BYTES: usize = 240;
 
 /// Maximum number of AGENT_STATE keys displayed in `[STATE]` (RF-320).
-const MAX_DISPLAY_KEYS: usize = 50;
+const MAX_DISPLAY_KEYS: usize = 20;
 
 const FENCE_LUA: &str = "```lua";
 const FENCE_PYTHON: &str = "```python";
@@ -351,8 +351,8 @@ mod tests {
         });
         let text = build_envelope(&input, Locale::EnUs);
         assert!(text.contains("(60 entries"));
-        assert!(text.contains("k49"));
-        assert!(!text.contains("k50,"));
+        assert!(text.contains("k19"));
+        assert!(!text.contains("k20,"));
     }
 
     #[test]

@@ -99,6 +99,7 @@ export const enUs: Record<string, string> = {
   "env.section.DUMP": "DUMP",
   "env.section.END": "END",
   "env.section.GOAL": "GOAL",
+  "env.section.MEMORY": "MEMORY",
 
   // Language subdomain (RF-322/323/327)
   "language.listHeader": "Available UI locales",

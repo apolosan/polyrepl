@@ -180,15 +180,12 @@ function __polyrepl_read_shared_state(path::String)::Dict{String,Any}
 end
 
 function __polyrepl_load_state!()
-    # RF-XLANG-03: fill ONLY missing keys. At boot AGENT_STATE is empty (full
-    # load); on every later turn this refreshes keys another REPL wrote
-    # mid-session without clobbering the session's own values.
+    # RF-XLANG-05: the shared map holds the latest committed value (turns are
+    # serialized), so its keys overwrite local copies on every turn.
     path = __polyrepl_snapshot_path()
     isempty(path) && return
     for (key, value) in __polyrepl_read_shared_state(path)
-        if !haskey(AGENT_STATE, key)
-            AGENT_STATE[key] = value
-        end
+        AGENT_STATE[key] = value
     end
 end
 
