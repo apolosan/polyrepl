@@ -2040,3 +2040,28 @@ Source: `docs/5W2H_SUBSECTION_OPTIMIZATION.html`; owner decisions 2026-11-16 —
 | **RF-MEM-10** | A memory index (recalled or saved) reaches `[MEMORY]`/`[MEMÓRIA]` at most ONCE per (agent session, GOAL instance) scope; the curator prompt lists known keys as never-recall while keeping them reusable as the update key; a different GOAL, a new GOAL instance or a new session recalls again; the deterministic fallback honors the same rule; callers without a scope are never suppressed; the in-process ledger is bounded (64 scopes, LRU). | `tests/unit/repl/memory-recall-once.test.ts` |
 | **RF-MEM-11** | The main agent may ask the memory sub-LLM about anything stored in AGENT_STATE on ANY turn through the optional polyrepl `memory_query` parameter (≤ 500 chars): one provider call over the whole memory catalog, the answer + every cited key with its FULL stored summary rendered in `[MEMORY]` that same turn (independent of RF-MEM-10 suppression), unknown keys dropped, envelope-header shapes neutralized, read-only on the shared map, and a term-overlap fallback with a visible notice. Amends RF-184.strict.1.2 (schema now `code`, `memory_query`, `timeout_ms`; owner decision 2026-11-19). | `tests/unit/repl/memory-query.test.ts`, `tests/integration/polyrepl-memory-section.test.ts`, `tests/unit/polyrepl-strict-hint-authority.test.ts` |
 | **RNF-MEM-01** | Naming and recall share exactly ONE sub-LLM call per turn, run concurrently with the goal completion check. | `tests/unit/repl/memory-curator.test.ts` |
+
+## 2026-11-20 — Phase 5 CLM corrections (plan section 11)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-CLM-FLAG-ROOT-01** | The `/polyrepl clm` flag is read and written under one root; the pre-correction root is consulted as a one-release legacy seed; menu and panel pass the command root; corrupt state files still warn. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-DETECT-02** | Package specs are normalized to npm identity before pi-clm detection: trailing versions are stripped only in the final path segment, so scoped paths and `foo@bar/pi-clm` still delegate. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-DELEGATE-03** | Menu, panel and status use the session-aware CLM provider resolution instead of static detection alone. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-STATUS-04** | A state file without the CLM key reports the documented default ON, matching the provider's raw absence semantics. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-DEBUG-05** | Persisted `clm debug` mode enables the debug channel without an environment variable; an explicit env value still wins. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-DETECT-06** | The registered detection path receives `process.argv`, so `-e <pi-clm spec>` is a real installation signal. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-GUARD-07** | `registerClmSurface` and `installClmEarlyHooks` refuse to register any tool or hook when pi-clm owns the domain. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+| **RF-CLM-STD-08** | The CLM mode vocabulary has one definition shared by flag and config modules; authored comments are en-US. | `tests/unit/clm/clm-corrections-rf.test.ts` |
+
+## 2026-11-20 — Phase 6 per-agent GOAL (plan section 12)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-GOAL-KEY-01** | One stable, safe agent key: pi session id → `HC_TERMINAL_ID` → pid; empty, traversal, separator and control-character keys are rejected. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+| **RF-GOAL-ISOLATION-02** | Two agents in one project read and write distinct `.agent/goals/<agentKey>.json` files; no agent sees another's objective. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+| **RF-GOAL-CLEAR-03** | `goal clear` removes only the calling agent's file. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+| **RF-GOAL-CONCURRENCY-04** | Parallel writes by distinct agent keys never lose a file or corrupt another agent's goal. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+| **RF-GOAL-ENVELOPE-05** | The `[GOAL]`/`[OBJETIVO]` result block for an agent without a goal is empty even when another agent has an active one. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+| **RF-GOAL-LEGACY-06** | A pre-existing global goal seeds an agent file once and is never rewritten by agent-scoped operations. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+| **RF-GOAL-TTL-07** | Agent files older than seven days are pruned at session open; fresh files survive. | `tests/unit/repl/goal-agent-isolation.test.ts` |

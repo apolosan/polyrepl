@@ -6,6 +6,7 @@ import { liveContextAnnotateTool } from "./live-context-annotate.js";
 import { liveContextRecallTool } from "./live-context-recall.js";
 import { runAnnotationsCommand } from "./annotation-commands.js";
 import { registerHook, dispatchHook } from "./hooks.js";
+import { currentClmProvider } from "./provider.js";
 import { canEditMirror, beginTurnGuard } from "./mirror-guard.js";
 import { shouldCompactTurn, compactTurn } from "./per-turn-compact.js";
 import { getCompactOverride } from "./native-override.js";
@@ -56,6 +57,9 @@ export function installClmExtension(pi: MinimalExtensionAPI): void {
  * name is recognized by the tool names it registers.
  */
 export function registerClmSurface(pi: MinimalExtensionAPI): void {
+  // RF-CLM-GUARD-07: defense in depth — the subsystem itself refuses to
+  // register when pi-clm owns the domain, even if a caller forgets the guard.
+  if (!currentClmProvider().polyreplClmActive) return;
   // 1. Register the 3 tools (IT-1).
   pi.registerTool(liveContextTool);
   pi.registerTool(liveContextAnnotateTool);
@@ -156,6 +160,7 @@ export function registerClmSurface(pi: MinimalExtensionAPI): void {
  * session_start-time registration could not do.
  */
 export function installClmEarlyHooks(pi: MinimalExtensionAPI): void {
+  if (!currentClmProvider().polyreplClmActive) return;
   // 6. session_start hook: recover state, load settings.
   pi.on("session_start", async (event: { sessionId?: string; snapshot?: ContextDocumentSnapshot }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
     const sid = clmSessionId(ctx, event?.sessionId);

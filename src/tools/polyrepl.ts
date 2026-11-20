@@ -48,7 +48,7 @@ import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { buildCollapsedPreview, envelopeSectionText, insertGoalSection, insertSectionBeforeEnd } from "../repl/envelope.js";
 import { goalSectionBody } from "../repl/goal-state.js";
-import { appendGoalEvent, clearGoal, recallGoal } from "../repl/goal-store.js";
+import { appendGoalEvent, clearGoal, recallGoal, resolveAgentKey } from "../repl/goal-store.js";
 import { finalizeGoalTurn } from "../repl/goal-runtime.js";
 // RF-WASM-01 (Phase 4): the pi HOST runtime is NEVER imported statically.
 // A static `import { getMarkdownTheme } from "@earendil-works/pi-coding-agent"`
@@ -462,6 +462,12 @@ export const polyreplTool = {
     },
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> }> {
     const projectRoot = ctx?.cwd ?? process.cwd();
+    // RF-GOAL-KEY-01: the envelope must read THIS agent's objective only.
+    const goalAgentKey = resolveAgentKey({
+      sessionId: (ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined)?.sessionManager?.getSessionId?.(),
+      terminalId: process.env.HC_TERMINAL_ID,
+      pid: process.pid,
+    });
     // RF-NARR-ACCT-02: the turn accounts for ITSELF. The arrival timestamp
     // anchors the wall clock; the ceiling is resolved BEFORE the script runs,
     // so the journal shows what the turn was bound to (and whether it carried
@@ -598,7 +604,7 @@ export const polyreplTool = {
     // render the correct collapsed preview header WITHOUT any detection:
     // it simply observes the same hint variable (`/polyrepl <lang> on|off`)
     // that already decided the routing.
-    const activeGoal = recallGoal(projectRoot);
+    const activeGoal = recallGoal(projectRoot, goalAgentKey);
     let resultContent = delegateResult.content as Array<{ type: "text"; text: string }>;
     let envelope = (delegateResult.details as { envelope?: string } | undefined)?.envelope;
     // Evidence/output are taken from the REAL turn output, before host sections (which quote goal criteria) are attached.
@@ -634,8 +640,8 @@ export const polyreplTool = {
       activeGoal
         ? finalizeGoalTurn(activeGoal, evidence, {
             query,
-            clear: () => clearGoal(projectRoot),
-            append: (ev, text, meta) => appendGoalEvent(projectRoot, ev as never, text, meta),
+            clear: () => clearGoal(projectRoot, goalAgentKey),
+            append: (ev, text, meta) => appendGoalEvent(projectRoot, ev as never, text, { ...meta, agentKey: goalAgentKey }),
           }).catch((err) => {
             console.warn("polyrepl: goal evaluation failed", err);
           })

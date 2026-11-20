@@ -2,10 +2,12 @@
 // Feature flag for the CLM. Default ON (user instruction 2026-10 supersedes
 // D5 'default OFF'); opt-out via POLYREPL_CLM=off. Fail-safe: unknown values fall back to on.
 
+import { recallClmActive, type ClmMode } from "./clm-flag.js";
 import { currentClmProvider } from "./provider.js";
 
-export const CLM_MODES = ['off', 'on', 'debug'] as const;
-export type ClmMode = (typeof CLM_MODES)[number];
+// RF-CLM-STD-08: one definition of the CLM mode vocabulary.
+export { CLM_MODES } from "./clm-flag.js";
+export type { ClmMode } from "./clm-flag.js";
 
 /** Parse POLYREPL_CLM env var into a ClmMode. Case-insensitive. Unknown -> 'off'. */
 export function parseClmMode(envValue?: string): ClmMode {
@@ -32,8 +34,14 @@ export function isClmEnabled(envValue?: string): boolean {
   return currentClmProvider().polyreplClmActive;
 }
 
-/** True when CLM is in debug mode (verbose logging) and polyrepl owns the domain. */
-export function isClmDebug(envValue?: string): boolean {
-  if (parseClmMode(envValue) !== 'debug') return false;
-  return currentClmProvider().polyreplClmActive;
+/**
+ * RF-CLM-DEBUG-05: an explicit env value wins; otherwise the persisted
+ * `/polyrepl clm debug` mode is used. Debug logging still requires ownership.
+ */
+export function isClmDebug(envValue?: string, projectRoot?: string): boolean {
+  const explicit = envValue ?? process.env.POLYREPL_CLM;
+  const mode = typeof explicit === 'string' && explicit.trim() !== ''
+    ? parseClmMode(explicit)
+    : recallClmActive(projectRoot);
+  return mode === 'debug' && currentClmProvider(projectRoot).polyreplClmActive;
 }

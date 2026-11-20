@@ -16,6 +16,12 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 const UNICODE_SEPARATOR = /[\u2028\u2029]/;
 const RESERVED_MARKER = /\[(?:REFLECTION|GOAL|SITUATION|CONTEXT)\]/i;
 
+/** RF-GOAL-TTL-07: stale per-agent goal files die after seven days. */
+export const GOAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** RF-GOAL-KEY-01: an agent key is a single safe path component. */
+const AGENT_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
 export const GOAL_STATE_KEYS = [
   "__polyrepl_goal_active__",
   "__polyrepl_goal_text__",
@@ -68,6 +74,22 @@ export function clipBytes(input: string, maxBytes: number): string {
     used += n;
   }
   return out;
+}
+
+/** RF-GOAL-KEY-01: reject empty, traversal, separator and control-character keys. */
+export function isValidAgentKey(key: unknown): key is string {
+  return typeof key === "string" && AGENT_KEY.test(key);
+}
+
+/** RF-GOAL-ISOLATION-02: one file per agent, inside `.agent/goals/`. */
+export function goalAgentFileName(agentKey: string): string {
+  return agentKey + ".json";
+}
+
+/** RF-GOAL-TTL-07: pure expiry check over the file's own updatedAt timestamp. */
+export function isGoalExpired(updatedAt: unknown, nowMs: number, ttlMs = GOAL_TTL_MS): boolean {
+  const at = typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
+  return Number.isFinite(at) && nowMs - at >= ttlMs;
 }
 
 export function validateGoalText(input: unknown): ValidationResult {

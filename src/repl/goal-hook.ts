@@ -4,6 +4,8 @@ import { inferGoal, type GoalLlmQuery } from "./goal-inference.js";
 import { transitionGoal, type GoalState } from "./goal-state.js";
 
 export interface GoalHookDeps {
+  /** RF-GOAL-KEY-01: scope inference/degradation to one agent. */
+  agentKey?: string;
   recall: () => GoalState | null;
   remember: (goal: GoalState) => void;
   /** Drops a stale goal when a new request could not be turned into one. */
@@ -14,11 +16,16 @@ export interface GoalHookDeps {
   turnId?: () => string;
 }
 
-let degradedLogged = false;
+// RF-GOAL-ISOLATION-02: degradation notices are per agent, never a module global.
+const degradedLogged = new Set<string>();
+function scopeKey(deps: GoalHookDeps): string {
+  return deps.agentKey ?? "__legacy__";
+}
 function logDegraded(deps: GoalHookDeps, text: string, cause: string): void {
-  if (degradedLogged) return;
-  degradedLogged = true;
-  deps.append("goal_degraded", text, { cause });
+  const key = scopeKey(deps);
+  if (degradedLogged.has(key)) return;
+  degradedLogged.add(key);
+  deps.append("goal_degraded", text, { cause, agentKey: deps.agentKey });
 }
 
 export async function applyGoalBeforeAgentStart(
@@ -50,7 +57,11 @@ export async function applyGoalBeforeAgentStart(
     at: deps.now?.() ?? new Date().toISOString(),
   });
   if (!goal) return;
-  degradedLogged = false;
+  degradedLogged.delete(scopeKey(deps));
   deps.remember(goal);
-  deps.append("goal_inferred", inferred.objective, { criteria: goal.criteria.length, turn_id: goal.turnId });
+  deps.append("goal_inferred", inferred.objective, {
+    criteria: goal.criteria.length,
+    turn_id: goal.turnId,
+    agentKey: deps.agentKey,
+  });
 }

@@ -2,16 +2,11 @@
 // RF-CLM-MENU: /polyrepl clm on|off|debug|status — feature flag for the Live Context Module.
 // Pattern mirrors src/repl/learning-flag.ts (RF-630..RNF-631).
 //
-// D5: the CLM is ON by default. Users opt in with `/polyrepl clm on`.
-// The choice persists in `.agent/polyrepl-state.json` — the SAME file that
-// holds the language hint, the tool-active flag, and the learner flag. Every
-// write merges sibling keys (RF-634), so toggling never clobbers.
-//
-// There is deliberately NO in-memory cache: the file is the single source of
-// truth, which makes the toggle take effect on the very next polyrepl
-// invocation, in this process and in any other. A read failure fails CLOSED
-// to the documented default (OFF) so a corrupted state file can never silently
-// ENABLE the CLM (D5).
+// The CLM is ON by default (owner instruction 2026-10); `/polyrepl clm off`
+// opts out. The choice lives in `.agent/polyrepl-state.json`, the same file as
+// the language hint, the tool-active flag and the learner flag. Writes merge
+// sibling keys (RF-634). There is no in-memory cache: the file is the truth and
+// a read failure fails OPEN to the documented default (ON).
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeStatePatch } from "../repl/state-file.js";
@@ -22,7 +17,7 @@ export const CLM_ACTIVE_KEY = "__polyrepl_clm_active__";
 /** Same state file as the language hint / tool-active flag / learner flag. */
 export const CLM_STATE_FILE = "polyrepl-state.json";
 
-/** The three valid CLM modes. Default OFF. */
+/** The three valid CLM modes. Default ON. */
 export const CLM_MODES = ["off", "on", "debug"] as const;
 export type ClmMode = (typeof CLM_MODES)[number];
 
@@ -68,22 +63,32 @@ export function rememberClmActive(state: ClmMode, projectRoot?: string): void {
   writeStatePatch(projectRoot, { [CLM_ACTIVE_KEY]: state }, `CLM state "${state}"`);
 }
 
-/**
- * Read the flag. Defaults to OFF when the file is missing, unreadable, the key
- * is absent, or the value is not one of the valid CLM_MODES — defaults to ON
- * (user instruction 2026-10; supersedes D5 'off by default').
- */
-export function recallClmActive(projectRoot?: string): ClmMode {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const p = path.join(root, ".agent", CLM_STATE_FILE);
-    if (!fs.existsSync(p)) return "on";
-    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    const raw = data[CLM_ACTIVE_KEY];
-    if (raw === "on" || raw === "off" || raw === "debug") return raw;
-    return "off";
-  } catch (e) {
-    console.warn("polyrepl: failed to read CLM state", e);
-    return "on";   // user instruction 2026-10: fail-OPEN (was off pre-2026-10)
+/** Read the raw persisted flag. `undefined` means no valid preference. */
+export function readClmFlagRaw(projectRoot?: string, legacyRoot?: string): ClmMode | undefined {
+  const roots = [projectRoot ?? process.cwd(), legacyRoot].filter(
+    (r, i, all): r is string => typeof r === "string" && all.indexOf(r) === i,
+  );
+  for (const root of roots) {
+    try {
+      const p = path.join(root, ".agent", CLM_STATE_FILE);
+      if (!fs.existsSync(p)) continue;
+      try {
+        const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
+        const raw = data[CLM_ACTIVE_KEY];
+        // RF-CLM-FLAG-ROOT-01: an EMPTY key is not an explicit "off".
+        if (raw === "on" || raw === "off" || raw === "debug") return raw;
+      } catch (e) {
+        // RF-CLM-FLAG-ROOT-01: corruption must stay observable (old behavior).
+        console.warn(`polyrepl: ${CLM_STATE_FILE} is corrupt; using the default CLM mode`, e);
+      }
+    } catch {
+      // Unreadable file: fail OPEN to the default.
+    }
   }
+  return undefined;
+}
+
+/** Read the effective flag. Absence is the documented default (ON). */
+export function recallClmActive(projectRoot?: string): ClmMode {
+  return readClmFlagRaw(projectRoot) ?? "on";
 }
