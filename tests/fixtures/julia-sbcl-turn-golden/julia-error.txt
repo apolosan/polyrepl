@@ -1,0 +1,21 @@
+## [ENV]
+```text
+lang=julia node=<V> rep=julia polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: (0 entries, AGENT_VERSION=1)
+```
+
+## [INPUT]
+```julia
+1 + 1
+```
+
+## [OUTPUT]
+```text
+<LEARNER-OUTPUT>
+```
+
+## [END]

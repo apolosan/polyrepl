@@ -1,0 +1,21 @@
+## [ENV]
+```text
+lang=lisp node=<V> rep=sbcl polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: (0 entries, AGENT_VERSION=1)
+```
+
+## [INPUT]
+```lisp
+1 + 1
+```
+
+## [OUTPUT]
+```text
+SBCL session error: no interpreter. Is sbcl on PATH?
+```
+
+## [END]

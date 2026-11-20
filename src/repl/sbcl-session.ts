@@ -104,6 +104,11 @@ export class SbclReplSession {
     });
   }
 
+  /** RF-SEAM-01: live bridge pid; undefined before the spawn and after kill(). */
+  get pid(): number | undefined {
+    return this.child?.pid;
+  }
+
   /** RF-3102: drop frameless noise, but never trim an in-flight frame (that loses its header). */
   private boundBuffer(): void {
     if (this.buf.length <= 1_000_000) return;

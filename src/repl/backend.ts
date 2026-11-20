@@ -65,26 +65,40 @@ export interface DiscoverOpts {
 }
 export interface InterpreterBackend {
   readonly language: "lua" | "python" | "js" | "julia" | "lisp" | "shell";
+  /**
+   * RF-SEAM-03: true when the language BRIDGE owns the wire protocol and the
+   * AGENT_STATE file itself (Julia, Common Lisp/SBCL). Such a backend implements
+   * only the language facts below; the host-injected generators are absent
+   * instead of returning empty strings that pretend to work.
+   */
+  readonly ownsProtocol?: boolean;
   discover(opts?: DiscoverOpts): Promise<BackendDiscovery>;
   /** Args appended to the interpreter binary at spawn. */
   /** Args appended to the interpreter binary at spawn; python needs the bridge script + kernel dir (ctx). */
   spawnArgs(discovery?: BackendDiscovery, ctx?: SpawnCtx): string[];
-  /** Session bootstrap Lua/Python source (state root, dump fn, yield hooks). */
-  preamble(opts?: PreambleOpts): string;
-  /** One physical chunk defining the per-project runtime globals. */
-  buildGlobalsChunk(opts: GlobalsInput): string;
-  /** Wraps the pure helpers source into a load-and-call chunk with a safe fence. */
+  /** Wraps the helpers source into a load-and-call chunk with a safe fence. */
   helpersLoadChunk(helpersSource: string): string;
   /** One physical line executing `code` with the turn nonce (sentinel / bridge CMD). */
   buildTurnChunk(code: string, nonce: string): string;
-  /** First-stage chunk for host-call turns (RF-13); Lua-only semantics otherwise. */
-  buildHostCallTurnChunk(script: string, nonce: string): string;
-  /** Resume chunk feeding the host answer back (RF-13 / RF-88). */
-  buildHostResumeChunk(result: string, nonce: string): string;
   /** Snapshot file name inside .agent/snapshots (e.g. "agent_state.lua"). */
   snapshotFileName(): string;
+  /**
+   * RF-SEAM-03: host-injected OPTIONAL block. These presuppose that the host
+   * pushes its own source into the interpreter (preamble, globals, restore,
+   * dump, host-call handshake, catalog). A protocol-owning bridge cannot honour
+   * them, so they are capabilities, not language tests. Consumers that need them
+   * call `requireHostInjected` once and use the narrowed view.
+   */
+  /** Session bootstrap Lua/Python source (state root, dump fn, yield hooks). */
+  preamble?(opts?: PreambleOpts): string;
+  /** One physical chunk defining the per-project runtime globals. */
+  buildGlobalsChunk?(opts: GlobalsInput): string;
+  /** First-stage chunk for host-call turns (RF-13); Lua-only semantics otherwise. */
+  buildHostCallTurnChunk?(script: string, nonce: string): string;
+  /** Resume chunk feeding the host answer back (RF-13 / RF-88). */
+  buildHostResumeChunk?(result: string, nonce: string): string;
   /** Lua/Python source snippet restoring AGENT_STATE from the snapshot file. */
-  restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string;
+  restoreSnippet?(snapshotPath: string, nonce: string, opts?: RestoreOpts): string;
   /**
    * RF-XLANG-03: optional snippet merging canonical-map keys that appeared
    * AFTER the session booted (pooled sessions). Implementations MUST only fill
@@ -93,10 +107,54 @@ export interface InterpreterBackend {
    */
   sharedRefreshSnippet?(jsonPath: string): string;
   /** Serializer snippet persisting AGENT_STATE to the snapshot file. */
-  dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string;
+  dumpSnippet?(snapshotPath: string, nonce: string, opts?: DumpOpts): string;
   /** Snippet producing the one-shot [HELPERS] catalog text (RET channel). */
-  catalogSnippet(): string;
+  catalogSnippet?(): string;
   /** [ENV] line rendered for this language. */
   envLine(info: { version: string; bin: string; polyrepl: string; kernel?: string; jc?: string; zmq?: string }): string;
+}
+
+/**
+ * RF-SEAM-03: the host-injected view of a backend — every generator the
+ * injected-source sessions require, now required by TYPE so their call sites
+ * stay total once narrowed.
+ */
+export interface HostInjectedBackend extends InterpreterBackend {
+  preamble(opts?: PreambleOpts): string;
+  buildGlobalsChunk(opts: GlobalsInput): string;
+  buildHostCallTurnChunk(script: string, nonce: string): string;
+  buildHostResumeChunk(result: string, nonce: string): string;
+  restoreSnippet(snapshotPath: string, nonce: string, opts?: RestoreOpts): string;
+  dumpSnippet(snapshotPath: string, nonce: string, opts?: DumpOpts): string;
+  catalogSnippet(): string;
+}
+
+const HOST_INJECTED_METHODS = [
+  "preamble",
+  "buildGlobalsChunk",
+  "buildHostCallTurnChunk",
+  "buildHostResumeChunk",
+  "restoreSnippet",
+  "dumpSnippet",
+  "catalogSnippet",
+] as const;
+
+/** RF-SEAM-03: capability check — does this backend inject its own source? */
+export function isHostInjected(backend: InterpreterBackend): backend is HostInjectedBackend {
+  const candidate = backend as unknown as Record<string, unknown>;
+  return HOST_INJECTED_METHODS.every((name) => typeof candidate[name] === "function");
+}
+
+/**
+ * RF-SEAM-03: narrow, or fail with the reason. Used once per consumer so the
+ * absent-capability case is a startup error with a name, not a `TypeError` from
+ * calling `undefined` halfway through a turn.
+ */
+export function requireHostInjected(backend: InterpreterBackend): HostInjectedBackend {
+  if (isHostInjected(backend)) return backend;
+  throw new Error(
+    `backend "${backend.language}" owns its wire protocol and cannot be driven by host-injected source `
+    + `(missing capability: ${HOST_INJECTED_METHODS.filter((name) => typeof (backend as unknown as Record<string, unknown>)[name] !== "function").join(", ")})`,
+  );
 }
 

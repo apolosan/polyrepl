@@ -12,7 +12,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LuaBackend } from "./backend-lua.js";
-import type { BackendDiscovery, InterpreterBackend } from "./backend.js";
+import type { BackendDiscovery, HostInjectedBackend, InterpreterBackend } from "./backend.js";
+import { requireHostInjected } from "./backend.js";
 import { parseSentinelLine, randomNonce, stripReplNoise } from "./protocol.js";
 import {
   buildCmdShutdown,
@@ -96,11 +97,20 @@ export class ReplSession {
     return [this.interpreterBin, ...args];
   }
   public agentVersion = 1;
+  /**
+   * RF-SEAM-03: the host-injected view of the backend. `ReplSession` pushes its
+   * own preamble/restore/dump source, so a protocol-owning backend (Julia, SBCL)
+   * is rejected here instead of receiving a Lua preamble and hanging on a
+   * sentinel the bridge will never emit.
+   */
+  private readonly host: HostInjectedBackend;
   constructor(
     public readonly projectRoot: string,
     /** RF-78: backend seam — the default is the pure Lua interpreter. */
     public readonly backend: InterpreterBackend = new LuaBackend(),
-  ) {}
+  ) {
+    this.host = requireHostInjected(backend);
+  }
   /** Canonical factory (AGENTS.md §5 RF-03 pattern): session ready, snapshot restored.
    *  RF-FACTORY-01: the injected backend MUST reach the constructor — drop it and the
    *  factory silently hands every caller a Lua session (the historical defect). */
@@ -108,6 +118,10 @@ export class ReplSession {
     const session = new ReplSession(opts.projectRoot, opts.backend);
     await session.start(opts);
     return session;
+  }
+  /** RF-SEAM-01: live interpreter pid (process-group leader); undefined when dead. */
+  get pid(): number | undefined {
+    return this.child?.pid;
   }
   get snapshotPath(): string {
     return path.join(this.projectRoot, ".agent", "snapshots", this.backend.snapshotFileName());
@@ -208,13 +222,13 @@ export class ReplSession {
     this.pyBoot = null;
     // Preamble via backend turn chunk => single physical line + own sentinel.
     const initRes = await this.executeRaw(
-      this.backend.preamble({ projectRoot: this.projectRoot, pythonSrcDir: pyDir, helpersDir }),
+      this.host.preamble({ projectRoot: this.projectRoot, pythonSrcDir: pyDir, helpersDir }),
       180_000, // M3b: cold uv env + ipykernel first import can take 30-60s
     );
     if (!initRes.ok) throw new Error(`failed to initialise REPL: ${this.spawnError ?? initRes.error}`);
     if (isPy) {
       // Helpers library for python: framework pack imported from disk (M3c lands the packs).
-      const globalsChunk = this.backend.buildGlobalsChunk({
+      const globalsChunk = this.host.buildGlobalsChunk({
         projectRoot: this.projectRoot,
         execPath: process.execPath,
         bridgePath: "",
@@ -243,7 +257,7 @@ export class ReplSession {
       // Lives beside dist/repl/session.js -> dist/lua/helpers.lua (and src/lua in tests).
       const helpersSrc = fs.readFileSync(path.join(luaDir, "helpers.lua"), "utf8");
       const bridgePath = "";
-      const globalsChunk = this.backend.buildGlobalsChunk({
+      const globalsChunk = this.host.buildGlobalsChunk({
         projectRoot: this.projectRoot,
         execPath: process.execPath,
         bridgePath,
@@ -262,7 +276,7 @@ export class ReplSession {
     // RF-03 restore: an existing snapshot is loaded silently (absent = ok)
     if (fs.existsSync(this.snapshotPath) || fs.existsSync(this.jsonPath)) {
       const rn = randomNonce();
-      const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath, jsonWins: true });
+      const restoreCode = this.host.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath, jsonWins: true });
       const chunk = this.backend.buildTurnChunk(restoreCode, rn);
       const res = await this.writeAndCollect(chunk + "\n", 10_000, rn);
       if (!res.ok) throw new Error(`snapshot restore failed: ${res.error}`);
@@ -301,7 +315,7 @@ export class ReplSession {
       this.pythonKernelRestarted = false;
       if (fs.existsSync(this.snapshotPath) || fs.existsSync(this.jsonPath)) {
         const rn = randomNonce();
-        const restoreCode = this.backend.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath, jsonWins: true });
+        const restoreCode = this.host.restoreSnippet(this.snapshotPath, rn, { pythonSrcDir: this.pythonSrcDir, jsonPath: this.jsonPath, jsonWins: true });
         const restoreChunk = this.backend.buildTurnChunk(restoreCode, rn);
         const restore = await this.writeAndCollect(restoreChunk + "\n", 10_000, rn);
         this.pendingPythonNotice = restore.ok
@@ -339,7 +353,7 @@ export class ReplSession {
     await this.ensureAlive();
     fs.mkdirSync(path.dirname(this.snapshotPath), { recursive: true });
     const nonce = randomNonce();
-    const code = this.backend.dumpSnippet(this.snapshotPath, nonce, { jsonPath: this.jsonPath });
+    const code = this.host.dumpSnippet(this.snapshotPath, nonce, { jsonPath: this.jsonPath });
     const chunk = this.backend.buildTurnChunk(code, nonce);
     const res = await this.writeAndCollect(chunk + "\n", opts.timeoutMs, nonce);
     if (!res.ok) throw new Error(`AGENT_STATE dump failed: ${res.error}`);
@@ -355,7 +369,7 @@ export class ReplSession {
   /** RF-66: one-shot catalog text generated by the helper registry itself. */
   async getHelpersCatalog(timeoutMs = 5000): Promise<string> {
     await this.ensureAlive();
-    const res = await this.executeRaw(this.backend.catalogSnippet(), timeoutMs);
+    const res = await this.executeRaw(this.host.catalogSnippet(), timeoutMs);
     if (!res.ok) throw new Error(`helpers catalog query failed: ${res.error}`);
     const raw = res.returns[0] ?? "";
     if (raw.length === 0) throw new Error("helpers catalog query returned no text");
@@ -505,8 +519,8 @@ export class ReplSession {
         isResume && this.backend.language === "js" && jsResumeNonce !== null ? jsResumeNonce : randomNonce();
       if (this.backend.language === "js" && jsResumeNonce === null) jsResumeNonce = nonce;
       const chunk = isResume
-        ? this.backend.buildHostResumeChunk(arg, nonce)
-        : this.backend.buildHostCallTurnChunk(arg, nonce);
+        ? this.host.buildHostResumeChunk(arg, nonce)
+        : this.host.buildHostCallTurnChunk(arg, nonce);
       const remaining = Math.max(1, deadline - Date.now());
       const res = await this.writeAndCollect(chunk + "\n", remaining, nonce, opts?.signal);
       accumulated += res.output;

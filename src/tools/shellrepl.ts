@@ -63,35 +63,30 @@ import { appendEvent, journalPathFor } from "../repl/journal.js";
 // ShellSession lives in the Node bridge (ESM) so unit tests and the tool share
 // one implementation. Types come from src/shell/bridge.d.mts.
 import { ShellSession, classifyShellFailure } from "../shell/bridge.mjs";
+import {
+  getShellSession,
+  resetShellSessionRegistry,
+  shellHelpersDir,
+  shellStatePath,
+} from "../repl/shell-session-registry.js";
 import { stopConsolidationsForTests } from "../repl/learning-telemetry.js";
 
 /** Per-projectRoot live session (state persists across turns within a session). */
-const sessions = new Map<string, ShellSession>();
 /** RF-SH-068 parity: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
 const lastStateKeys = new Map<string, string[]>();
 
 /** Tests: kill any live bash subprocess and clear the singleton map. */
 export function resetShellSessionsForTests(): void {
   stopConsolidationsForTests();
-  for (const s of sessions.values()) s.kill("SIGKILL");
-  sessions.clear();
+  resetShellSessionRegistry();
   lastStateKeys.clear();
   // The fire-and-track recommend worker writes into the project root; stop it
   // so a test teardown never races the background writer (ENOTEMPTY).
   resetLearnerPipelineForTests();
 }
 
-/** Directory holding the bundled shell helpers (`*.sh`). */
-function shellHelpersDir(): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  // dist/tools/shellrepl.js -> dist/shell/helpers; src/tools/shellrepl.ts -> src/shell/helpers
-  return path.resolve(here, "..", "shell", "helpers");
-}
-
-/** RF-SH-010: per-project AGENT_STATE snapshot path (session convention). */
-export function shellStatePath(projectRoot: string): string {
-  return path.join(projectRoot, ".agent", "snapshots", "agent_state.sh");
-}
+/** RF-SEAM-06: shell session ownership lives in the repl layer (job lane access). */
+export { shellStatePath, shellHelpersDir };
 
 let cachedHelpersCatalog: string | null = null;
 /** RF-67 parity: compact helper catalog rendered once per session via the gate. */
@@ -122,28 +117,7 @@ function readHelpersCatalog(): string {
 }
 
 async function getSession(projectRoot: string): Promise<ShellSession> {
-  let session = sessions.get(projectRoot);
-  if (session) return session;
-  const backend = new ShellBackend();
-  const discovery = await backend.discover({ projectRoot }).catch(() => ({
-    bin: "bash",
-    version: "0",
-    args: ["-i"] as string[],
-  }));
-  const statePath = shellStatePath(projectRoot);
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  session = new ShellSession({
-    bin: discovery.bin,
-    cwd: projectRoot,
-    statePath,
-    helpersDirs: [shellHelpersDir()],
-    defaultTimeoutMs: 10_000,
-    // RF-NMCP-020: the shell runs `mcp_call` in a separate process, so the
-    // single-call budget is carried by env vars injected per turn.
-    mcpTurnProvider: () => currentMcpTurn(),
-  });
-  sessions.set(projectRoot, session);
-  return session;
+  return getShellSession(projectRoot);
 }
 
 interface ShellTurnDetails {
