@@ -4,7 +4,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CLM_ACTIVE_KEY, recallClmActive, rememberClmActive } from "../../../src/clm/clm-flag.js";
+import { fileURLToPath } from "node:url";
+import { CLM_ACTIVE_KEY, CLM_MODES as FLAG_MODES, recallClmActive, rememberClmActive } from "../../../src/clm/clm-flag.js";
+import { CLM_MODES as CONFIG_MODES } from "../../../src/clm/config.js";
 import {
   detectClmProviderWithRegistry,
   resetClmProviderCacheForTests,
@@ -179,6 +181,17 @@ describe("RF-CLM-DETECT-06: argv reaches the registered detection path", () => {
     const r = detectClmProviderWithRegistry([], root, ["-e", "npm:@lolipopshock/pi-clm@1.2.3"]);
     expect(r.reason).toContain("command line");
     expect(r.owner).toBe("pi-clm");
+  });
+});
+
+describe("RF-CLM-STD-08: one CLM vocabulary and en-US authored comments", () => {
+  it("RF-CLM-STD-08: config and flag share one mode definition", () => {
+    expect(CONFIG_MODES).toBe(FLAG_MODES);
+    const source = fs.readFileSync(
+      fileURLToPath(new URL("../../../src/clm/live-context-tool.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(source).not.toMatch(/Passo \d/);
   });
 });
 
