@@ -16,7 +16,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CLM_ACTIVE_KEY, CLM_STATE_FILE } from "./clm-flag.js";
+import { readClmFlagRaw } from "./clm-flag.js";
 
 /** Which implementation owns the CLM domain in this session. */
 export type ClmOwner = "polyrepl" | "pi-clm";
@@ -71,18 +71,28 @@ export interface ClmProviderInput {
 }
 
 /**
- * D5 — matcher semantics. A spec matches pi-clm when, after stripping the
- * `npm:` / `git:` / `file:` prefix, it names pi-clm (`pi-clm`,
- * `@lolipopshock/pi-clm`) or a path whose last segment is `pi-clm`.
- * It MUST never match polyrepl.
+ * RF-CLM-DETECT-02: normalize before identity matching. Pi identifies an npm
+ * package by NAME: a trailing `@version` is not part of the identity
+ * (`npm:@lolipopshock/pi-clm@1.2.3`). Query/hash suffixes and `.git` are ignored.
+ * A spec naming polyrepl is never matched.
  */
 function matchesPiClmSpec(spec: string): boolean {
   const raw = String(spec ?? "").trim().toLowerCase();
   if (raw === "") return false;
   if (raw.includes("polyrepl")) return false;
-  const stripped = raw.replace(/^(npm|git|file):/, "");
-  if (stripped === "pi-clm" || stripped === "@lolipopshock/pi-clm") return true;
-  const base = stripped.split(/[\\/]/).pop() ?? "";
+  let normalized = raw
+    .replace(/^(npm|git|file):/, "")
+    .replace(/[?#].*$/, "")
+    .replace(/\.git$/, "");
+  // A version suffix lives in the LAST path segment. An `@` before the last
+  // separator belongs to a directory (`@scope`, `foo@bar`) and must be kept.
+  const lastSlash = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
+  const versionAt = normalized.lastIndexOf("@");
+  if (versionAt > lastSlash && versionAt < normalized.length - 1) {
+    normalized = normalized.slice(0, versionAt);
+  }
+  if (normalized === "pi-clm" || normalized === "@lolipopshock/pi-clm") return true;
+  const base = normalized.split(/[\\/]/).pop() ?? "";
   return base === "pi-clm";
 }
 
@@ -141,25 +151,6 @@ function resolution(
     piClmActive: owner === "pi-clm",
     persistedFlag,
   };
-}
-
-/**
- * Read the persisted `/polyrepl clm` flag RAW: `undefined` when the key is absent.
- *
- * `recallClmActive()` collapses "absent" into `"off"`, which is correct for the
- * command surface but wrong here: the ABSENT key means "no preference", and the
- * resolution's default is the polyrepl CLM (owner `polyrepl`).
- */
-function readPersistedClmFlag(root: string): "off" | "on" | "debug" | undefined {
-  try {
-    const file = path.join(root, ".agent", CLM_STATE_FILE);
-    if (!fs.existsSync(file)) return undefined;
-    const data = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-    const raw = data[CLM_ACTIVE_KEY];
-    return raw === "on" || raw === "off" || raw === "debug" ? raw : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -233,6 +224,8 @@ interface ClmDetection {
   extensions: string[];
   installedPackageNames: string[];
   settingsMalformed: boolean;
+  /** RF-CLM-DETECT-06: `-e <spec>` is an installation signal in production. */
+  argv: readonly string[];
 }
 
 function resolveAgentDir(): string {
@@ -304,7 +297,7 @@ export function resetClmProviderCacheForTests(): void {
   cachedDetection = undefined;
 }
 
-function computeDetection(): ClmDetection {
+function computeDetection(argv: readonly string[] = process.argv): ClmDetection {
   const agentDir = resolveAgentDir();
   const globalSettings = readSettingsFile(path.join(agentDir, "settings.json"));
   const projectSettings = readSettingsFile(path.join(process.cwd(), ".pi", "settings.json"));
@@ -313,6 +306,7 @@ function computeDetection(): ClmDetection {
     extensions: [...(globalSettings.value?.extensions ?? []), ...(projectSettings.value?.extensions ?? [])],
     installedPackageNames: listInstalledPackageNames(agentDir),
     settingsMalformed: globalSettings.malformed || projectSettings.malformed,
+    argv,
   };
 }
 
@@ -329,17 +323,22 @@ export function setSessionClmProvider(resolution: ClmProviderResolution): void {
 }
 
 /** The session decision when known, else the static detection. */
-export function currentClmProvider(): ClmProviderResolution {
-  return sessionResolution ?? detectClmProvider();
+export function currentClmProvider(projectRoot?: string): ClmProviderResolution {
+  return sessionResolution ?? detectClmProvider(projectRoot);
 }
 
 /**
- * I/O boundary — settings files + agent-dir scan. The static detection is
- * memoized (it cannot change during a session); the persisted flag and the env
- * override are read FRESH on every call, so `/polyrepl clm off` still works.
+ * I/O boundary — settings files + agent-dir scan. Static detection is memoized;
+ * the persisted flag is read FRESH from the same root the command writes to
+ * (RF-CLM-FLAG-ROOT-01). `legacyRoot` is the pre-correction read root, honored
+ * for one release as a seed.
  */
-export function detectClmProvider(): ClmProviderResolution {
-  return detectClmProviderWithRegistry([]);
+export function detectClmProvider(
+  projectRoot?: string,
+  argv?: readonly string[],
+  legacyRoot?: string,
+): ClmProviderResolution {
+  return detectClmProviderWithRegistry([], projectRoot, argv, legacyRoot);
 }
 
 /**
@@ -347,15 +346,21 @@ export function detectClmProvider(): ClmProviderResolution {
  * Called at `session_start`, when every other extension has already registered
  * its tools.
  */
-export function detectClmProviderWithRegistry(registeredToolNames: readonly string[]): ClmProviderResolution {
-  const detection = cachedDetection ?? (cachedDetection = computeDetection());
+export function detectClmProviderWithRegistry(
+  registeredToolNames: readonly string[],
+  projectRoot?: string,
+  argv?: readonly string[],
+  legacyRoot?: string,
+): ClmProviderResolution {
+  const detection = cachedDetection ?? (cachedDetection = computeDetection(argv ?? process.argv));
   return resolveClmProvider({
     env: process.env,
     packages: detection.packages,
     extensions: detection.extensions,
     installedPackageNames: detection.installedPackageNames,
     settingsMalformed: detection.settingsMalformed,
-    persistedFlag: readPersistedClmFlag(process.cwd()),
+    argv: detection.argv,
+    persistedFlag: readClmFlagRaw(projectRoot, legacyRoot),
     registeredToolNames,
   });
 }

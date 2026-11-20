@@ -1,5 +1,5 @@
 // src/clm/live-context-tool.ts
-// Passo 8 in CLM_INTEGRATION_PROPOSAL.md: the live_context tool.
+// Step 8 in CLM_INTEGRATION_PROPOSAL.md: the live_context tool.
 // Operations: headers | read | edit | add | remove. Buffer-capped (F-03 / P-03).
 // Body-validated (F-02 / P-02). Tool is no-op when POLYREPL_CLM is OFF (D5).
 import { Type } from '@sinclair/typebox';

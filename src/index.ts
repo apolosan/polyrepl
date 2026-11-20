@@ -156,6 +156,10 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     // but a restart starts from the product default. Extension preferences and
     // the L3 lockout guard still apply.
     const sessionRoot = (_ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+    // RF-GOAL-TTL-07: stale per-agent goals are pruned at session open only.
+    void import("./repl/goal-store.js")
+      .then(({ pruneExpiredGoals }) => pruneExpiredGoals(sessionRoot))
+      .catch(() => undefined);
     applyToolActivationGuard(pi, sessionRoot, { ignoreBuiltinOptIn: true });
     // RF-140: SHREPL is the default REPL on first boot / fresh install on Linux
     // (see DEFAULT_REPL; Python remains the fallback on platforms without bash 4+).
@@ -227,26 +231,32 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     if (typeof lockoutNotice === "string" && lockoutNotice.length > 0) {
       (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.(lockoutNotice, "warning");
     }
-    const goalEvent = event as { messageType?: string; prompt?: string };
+    const goalEvent = event as { messageType?: string; prompt?: string; sessionId?: unknown };
     if (typeof goalEvent.prompt === "string") {
       // Awaited so the goal is persisted before the turn's first polyrepl call; failures never break the turn.
       try {
-        const [{ applyGoalBeforeAgentStart }, { appendGoalEvent, clearGoal, recallGoal, rememberGoal }, { buildSessionRlm }, { goalResultBlock }, { t }] = await Promise.all([
+        const [{ applyGoalBeforeAgentStart }, { appendGoalEvent, clearGoal, recallGoal, rememberGoal, resolveAgentKey }, { buildSessionRlm }, { goalResultBlock }, { t }] = await Promise.all([
           import("./repl/goal-hook.js"),
           import("./repl/goal-store.js"),
           import("./repl/rlm-wiring.js"),
           import("./repl/goal-state.js"),
           import("./i18n/index.js"),
         ]);
+        const goalAgentKey = resolveAgentKey({
+          sessionId: goalEvent.sessionId ?? (ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined)?.sessionManager?.getSessionId?.(),
+          terminalId: process.env.HC_TERMINAL_ID,
+          pid: process.pid,
+        });
         await applyGoalBeforeAgentStart(goalEvent, {
-          recall: () => recallGoal(turnRoot),
+          agentKey: goalAgentKey,
+          recall: () => recallGoal(turnRoot, goalAgentKey),
           remember: (g) => {
-            rememberGoal(g, turnRoot);
+            rememberGoal(g, turnRoot, goalAgentKey);
             // The user sees the inferred goal too, under the localized [GOAL]/[OBJETIVO] label.
             (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.(goalResultBlock(g, t("env.section.GOAL")), "info");
           },
-          clear: () => clearGoal(turnRoot),
-          append: (ev, text, meta) => appendGoalEvent(turnRoot, ev as never, text, meta),
+          clear: () => clearGoal(turnRoot, goalAgentKey),
+          append: (ev, text, meta) => appendGoalEvent(turnRoot, ev as never, text, { ...meta, agentKey: goalAgentKey }),
           buildQuery: () => {
             const rlm = buildSessionRlm(ctx as never, turnRoot);
             return rlm ? (p, o) => rlm.llmQuery(p, o as never) : undefined;

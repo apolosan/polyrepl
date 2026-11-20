@@ -56,7 +56,7 @@ import {
   recallReflectionActive,
   rememberReflectionActive } from "../repl/reflection-flag.js";
 import { clipBytes, transitionGoal, validateGoalText } from "../repl/goal-state.js";
-import { appendGoalEvent, clearGoal, parseGoalCommand, recallGoal, rememberGoal } from "../repl/goal-store.js";
+import { appendGoalEvent, clearGoal, parseGoalCommand, recallGoal, rememberGoal, resolveAgentKey } from "../repl/goal-store.js";
 import {
   effectiveStrictFollow,
   parseStrictFollowToggle,
@@ -111,7 +111,7 @@ import { parseClmToggle, recallClmActive, rememberClmActive } from "../clm/clm-f
 import { summarizeClmState } from "../clm/status-summary.js";
 import { getClmSnapshotForSession, getClmBufferSize, clmSessionId } from "../clm/live-context-tool.js";
 import { isClmDebug } from "../clm/config.js";
-import { detectClmProvider } from "../clm/provider.js";
+import { currentClmProvider } from "../clm/provider.js";
 import { defaultDebugLogPath } from "../clm/debug.js";
 
 function builtinNames(api: BuiltinToggleApi): Set<string> {
@@ -402,7 +402,7 @@ function frameBlock(
   };
 }
 
-export function buildMenu(api: BuiltinToggleApi): string {
+export function buildMenu(api: BuiltinToggleApi, projectRoot?: string): string {
   const active = api.getActiveTools();
   const all = api.getAllTools();
   const builtins = all.filter((tt) => tt.sourceInfo?.source === "builtin").map((tt) => tt.name);
@@ -419,9 +419,9 @@ export function buildMenu(api: BuiltinToggleApi): string {
   const learningOn = recallLearningActive();
   const topK = recallLearningTopK();
   const minSamples = recallLearningMinSamples();
-  const clmMode = recallClmActive();
-  // RF-CLMP-02: the text menu shows who owns the CLM domain.
-  const clmProvider = detectClmProvider();
+  const clmMode = recallClmActive(projectRoot);
+  // RF-CLM-FLAG-ROOT-01: resolve against the same root the command writes to.
+  const clmProvider = currentClmProvider(projectRoot);
   const clmModeLabel = clmProvider.owner === "pi-clm" ? t("menu.status.clmDelegated") : clmMode;
 
   // WCAG 1.4.1: status indicators use icon + text (color-blind safe).
@@ -551,7 +551,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         // RF-CLMP-02: when pi-clm owns the CLM domain, `/polyrepl clm` stays
         // registered as a READ-ONLY status reporter — the user keeps one
         // discoverable entry point and sees who owns the domain.
-        if (detectClmProvider().owner === "pi-clm") {
+        if (currentClmProvider(clmRoot).owner === "pi-clm") {
           notify(t("notice.clm.delegated"), "info");
           return;
         }
@@ -567,7 +567,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             const sessionId = clmSessionId();
             const snap = getClmSnapshotForSession(sessionId);
             const pendingOps = getClmBufferSize(sessionId);
-            const debugLogPath = isClmDebug() ? defaultDebugLogPath(clmRoot) : undefined;
+            const debugLogPath = isClmDebug(undefined, clmRoot) ? defaultDebugLogPath(clmRoot) : undefined;
             const locale = recallLocale(clmRoot);
             // RNF-CLM-TOKENS-MIRROR: always compute the physical mirror path so
             // the user can locate LIVE_CONTEXT.md for the current session. Same
@@ -768,6 +768,13 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
       const goalCmd = parseGoalCommand(args ?? "");
       if (goalCmd.kind === "goal") {
         const goalRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        // A command without a host session manager keeps the legacy slot, even
+        // when an unrelated HC_TERMINAL_ID happens to be inherited by the process.
+        const goalSession = (ctx as { sessionManager?: { getSessionId?: () => unknown } | null } | undefined)?.sessionManager;
+        const goalAgentKey = resolveAgentKey({
+          sessionId: goalSession?.getSessionId?.(),
+          terminalId: goalSession ? process.env.HC_TERMINAL_ID : undefined,
+        });
         if (goalCmd.state === "set") {
           const checked = validateGoalText(goalCmd.text);
           if (!checked.ok) { notify(t("goal.invalid"), "warning"); return; }
@@ -776,19 +783,19 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
             type: "set", text: checked.value, origin: "explicit", criteria,
             turnId: "cmd-" + Date.now(), at: new Date().toISOString(),
           });
-          rememberGoal(goal!, goalRoot);
-          appendGoalEvent(goalRoot, "goal_set", checked.value, { criteria: criteria.length });
+          rememberGoal(goal!, goalRoot, goalAgentKey);
+          appendGoalEvent(goalRoot, "goal_set", checked.value, { criteria: criteria.length, agentKey: goalAgentKey });
           notify(t("goal.set", { text: checked.value }), "info");
           return;
         }
         if (goalCmd.state === "clear") {
-          clearGoal(goalRoot);
-          appendGoalEvent(goalRoot, "goal_cleared", "", {});
+          clearGoal(goalRoot, goalAgentKey);
+          appendGoalEvent(goalRoot, "goal_cleared", "", { agentKey: goalAgentKey });
           notify(t("goal.clear"), "info");
           return;
         }
         if (goalCmd.state === "invalid") { notify(t("goal.invalid"), "warning"); return; }
-        const active = recallGoal(goalRoot);
+        const active = recallGoal(goalRoot, goalAgentKey);
         notify(active ? t("goal.status", { text: active.text, criteria: active.criteria.join("; ") }) : t("goal.status_absent"), "info");
         return;
       }

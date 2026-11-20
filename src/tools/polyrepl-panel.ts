@@ -45,7 +45,7 @@ import {
   rememberLearningMode,
 } from "../repl/learning-flag.js";
 import { recallClmActive } from "../clm/clm-flag.js";
-import { detectClmProvider } from "../clm/provider.js";
+import { currentClmProvider } from "../clm/provider.js";
 import { computeClmMetrics, formatTokens, formatRolesBreakdown } from "../clm/metrics.js";
 import { clmSessionId, getClmBufferSize, getClmSnapshotForSession } from "../clm/live-context-tool.js";
 import { mirrorPathForSession } from "../clm/mirror-store.js";
@@ -172,8 +172,8 @@ function buildClmSnapshotReadouts(projectRoot: string | undefined): PolyreplPane
       mirrorLocation = relative;
     }
   }
-  // RF-CLMP-02: when pi-clm owns the domain, polyrepl has no CLM state to show.
-  if (detectClmProvider().owner === "pi-clm") {
+  // RF-CLM-FLAG-ROOT-01: resolve against the root passed by the caller.
+  if (currentClmProvider(projectRoot).owner === "pi-clm") {
     return [
       {
         id: "status.clm.delegated",
@@ -232,9 +232,8 @@ export function buildPolyreplPanelModel(
     value ? `\u2713 ${t("menu.status.yes")}` : `\u2717 ${t("menu.status.no")}`;
 
   // TOOLSURF-F03: delegation-aware CLM readouts (parity with the text menu in
-  // builtin-toggle.ts). When pi-clm owns the domain, show the delegated label
-  // instead of the raw persisted flag. Uses detectClmProvider() as-is.
-  const clmProvider = detectClmProvider();
+  // builtin-toggle.ts), resolved against the caller's project root.
+  const clmProvider = currentClmProvider(root);
   const clmModeLabel =
     clmProvider.owner === "pi-clm" ? t("menu.status.clmDelegated") : recallClmActive(root);
 
