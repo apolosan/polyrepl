@@ -192,7 +192,8 @@ describe("RF-184.strict: fresh state (no hint) ALWAYS defaults to DEFAULT_REPL, 
       content: [{ type: "text", text: "default" }],
       details: { polyreplLanguage: DEFAULT_REPL },
     } as never);
-    const luaSpy = vi.spyOn(luareplTool, "execute").mockResolvedValue({
+    // When DEFAULT_REPL is lua the delegate IS luareplTool: reuse its spy instead of re-spying.
+    const luaSpy = DEFAULT_REPL === "lua" ? defaultSpy : vi.spyOn(luareplTool, "execute").mockResolvedValue({
       content: [{ type: "text", text: "lua" }],
       details: {},
     } as never);

@@ -165,8 +165,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
       .then(({ pruneExpiredGoals }) => pruneExpiredGoals(sessionRoot))
       .catch(() => undefined);
     applyToolActivationGuard(pi, sessionRoot, { ignoreBuiltinOptIn: true });
-    // RF-140: SHREPL is the default REPL on first boot / fresh install on Linux
-    // (see DEFAULT_REPL; Python remains the fallback on platforms without bash 4+).
+    // Fresh install boots into DEFAULT_REPL (lua, user decision 2026-11-20).
     ensureDefaultRepl(pi);
     // RF-67: fresh session (startup/new/resume/fork/reload) re-arms the hint
     setPolyreplHelpersVisible(true);
@@ -297,7 +296,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-100..RF-122: /polyrepl builtin|extension|lua|python activate|on|deactivate|off
   registerPolyreplCommand(pi);
 
-  // RF-W1..W9: delegate the rest of the CLM wiring to installClmExtension, which
+  // RF-W1..W9: delegate the rest of the CLM wiring to registerClmSurface (see installClmEarlyHooks for the early hook), which
   // owns the three CLM tools (live_context, live_context_annotate, live_context_recall),
   // the /polyrepl clm command, and the lifecycle hooks (turn_end, session_*,
   // session_before_compact, before_agent_start, tool_call). The inline handlers above
@@ -390,11 +389,11 @@ function registerClmRuntimeHooks(pi: ExtensionAPI): void {
     // RF-W4 + RF-W7: turn_end drains the per-session ClmEditBuffer via
     // applyContextDocument AND appends a 'live-context-state' entry to the
     // session so the state survives a reload.
-    pi.on("turn_end", async (event: unknown, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+    pi.on("turn_end", async (event: unknown, ctx?: { cwd?: string; sessionManager?: { getSessionId?: () => unknown } | null }) => {
       try {
         const eventSessionId = (event as { sessionId?: unknown } | null)?.sessionId;
         const sid = clmSessionId(ctx, eventSessionId);
-        const projectRoot = process.cwd();
+        const projectRoot = ctx?.cwd ?? process.cwd();
         const baseDir = process.env.POLYREPL_CLM_BASE_DIR ?? path.join(projectRoot, ".agent", "clm");
         const flushed = await flushClmEdits(sid, {
           write: (text) => writeMirrorForSession({ sessionId: sid, baseDir, text }),
@@ -412,7 +411,7 @@ function registerClmRuntimeHooks(pi: ExtensionAPI): void {
         };
         // Debug-mode log rotation (P-08): best-effort, no-op on errors.
         if (process.env.POLYREPL_DEBUG_LOG === "1") {
-          try { rotateDebugLogSync(defaultDebugLogPath(process.cwd())); } catch { /* ignore */ }
+          try { rotateDebugLogSync(defaultDebugLogPath(projectRoot)); } catch { /* ignore */ }
         }
         // Emit the persistence entry.
         if (typeof (pi as { appendEntry?: (t: string, d: unknown) => void }).appendEntry === "function") {

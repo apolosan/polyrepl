@@ -331,7 +331,8 @@ describe("RF-LIVE-SWITCH-v2: live routing survives ctx.cwd divergence + disk fai
     else expect(shellSpy).not.toHaveBeenCalled();
     if (DEFAULT_REPL === "python") expect(pySpy, "cross-cwd falls back to DEFAULT_REPL (python off Linux)").toHaveBeenCalledTimes(1);
     else expect(pySpy).not.toHaveBeenCalled();
-    expect(luaSpy, "Lua NOT called across cwds (per-cwd cache boundary)").not.toHaveBeenCalled();
+    if (DEFAULT_REPL === "lua") expect(luaSpy, "cross-cwd falls back to DEFAULT_REPL (lua)").toHaveBeenCalledTimes(1);
+    else expect(luaSpy, "Lua NOT called across cwds (per-cwd cache boundary)").not.toHaveBeenCalled();
   });
 
   it("RF-LIVE-SWITCH-v2.3: disk write fails on slash cmd → cache still set → routes correctly", async () => {

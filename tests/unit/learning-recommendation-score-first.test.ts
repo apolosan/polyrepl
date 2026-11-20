@@ -12,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildRecommendedActionsBody, RECOMMENDED_BODY_MAX } from "../../src/repl/learning-v3.js";
+import { rememberStrictFollow } from "../../src/repl/strict-follow-flag.js";
 import { resetLiveLocaleForTests, setLiveLocaleForTests } from "../../src/i18n/index.js";
 
 const REC = path.join(".agent", "learning", "recommendations.json");
@@ -150,6 +151,7 @@ describe("RF-2008 score-first recommendation layout", () => {
   });
 
   it("RF-2009: the advisory notice is still the final line", () => {
+    rememberStrictFollow("all", false, root); // fresh installs ship strict-follow ON (2026-11-20); this test covers the advisory notice
     writeJson(root, REC, { active: true, lines: [{ rank: 1, score: 5, freq: 2, text: "do the thing" }] });
     const body = buildRecommendedActionsBody(root)!;
     const last = body.split("\n").at(-1)!;

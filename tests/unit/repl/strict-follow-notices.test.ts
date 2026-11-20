@@ -27,6 +27,8 @@ let root = "";
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-strict-notice-"));
+  // 2026-11-20 (user decision): fresh installs ship strict-follow ON; these tests pin the OFF baseline explicitly.
+  rememberStrictFollow("all", false, root);
   setLiveLocaleForTests("en-us", process.cwd());
   fs.mkdirSync(path.join(root, ".agent", "learning"), { recursive: true });
   fs.writeFileSync(

@@ -19,7 +19,7 @@ import { loadSettings } from "./settings.js";
 import { saveSessionState, loadSessionState } from "./session-persistence.js";
 import { recoverSessionState, getContinuityMetric } from "./recovery.js";
 import type { ContextDocumentSnapshot } from "./types.js";
-import { clmSessionId } from "./live-context-tool.js";
+import { clmSessionId, getClmSnapshotForSession, setClmSnapshotForSession } from "./live-context-tool.js";
 
 /**
  * Minimal API surface the CLM extension needs. The real pi ExtensionAPI is
@@ -75,7 +75,14 @@ export function registerClmSurface(pi: MinimalExtensionAPI): void {
       const sub = space < 0 ? trimmed : trimmed.slice(0, space);
       const rest = space < 0 ? "" : trimmed.slice(space + 1);
       if (sub === "compact") {
-        return { ok: true, text: "compact: use the live_context tool with a snapshot" };
+        const sid = clmSessionId(ctx);
+        const snap = getClmSnapshotForSession(sid);
+        if (!snap) return { ok: false, text: "compact: no snapshot for this session yet" };
+        const { runManualCompact } = await import("./manual-compact.js");
+        const r = runManualCompact(snap, { clmEnabled: true });
+        if (!r.ok || !r.snapshot) return { ok: false, text: `compact: ${r.reason ?? "nothing to compact"}` };
+        setClmSnapshotForSession(sid, r.snapshot);
+        return { ok: true, text: `compact: ${r.beforeBlocks} -> ${r.afterBlocks} blocks` };
       }
       if (sub === "annotations") {
         return runAnnotationsCommand(rest, clmSessionId(ctx));
@@ -85,10 +92,13 @@ export function registerClmSurface(pi: MinimalExtensionAPI): void {
   });
 
   // 3. turn_end hook: per-turn auto-compact when blocks > MAX.
-  pi.on("turn_end", async (event: { snapshot?: ContextDocumentSnapshot; clmEnabled?: boolean }) => {
-    if (!event?.snapshot) return;
-    if (!shouldCompactTurn(event.snapshot, { clmEnabled: event.clmEnabled ?? true })) return;
-    const compacted = compactTurn(event.snapshot, { clmEnabled: true });
+  pi.on("turn_end", async (event: { snapshot?: ContextDocumentSnapshot; clmEnabled?: boolean; sessionId?: unknown }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+    const sid = clmSessionId(ctx, event?.sessionId);
+    const snapshot = event?.snapshot ?? getClmSnapshotForSession(sid);
+    if (!snapshot) return;
+    if (!shouldCompactTurn(snapshot, { clmEnabled: event?.clmEnabled ?? true })) return;
+    const compacted = compactTurn(snapshot, { clmEnabled: true });
+    setClmSnapshotForSession(sid, compacted);
     await dispatchHook("turn_end", { snapshot: compacted });
   });
 

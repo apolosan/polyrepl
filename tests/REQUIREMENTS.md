@@ -2148,6 +2148,7 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-GOAL-OFF-03** | `before_agent_start` does not infer, clear or append a goal when the tool is inactive. | `tests/unit/repl/goal-off-guard.test.ts` |
 | **RF-GOAL-OFF-04** | Completion bookkeeping and memory curation/query paths make no provider call and emit no write while off. | `tests/unit/repl/goal-off-guard.test.ts` |
 | **RF-GOAL-OFF-05** | The RF-189 lockout guard may re-add the tool but leaves user intent false; GOAL processing stays off after the re-add. | `tests/unit/repl/goal-off-guard.test.ts` |
+| **RF-GOAL-OFF-06** | `POLYREPL_STATE_ROOT` redirects the default state root of the kill switch; an explicit `projectRoot` wins; the test setup points it at a state-free directory so the live `.agent/` never decides test outcomes. | `tests/unit/repl/tool-active-isolation.test.ts` |
 
 ## 2026-11-20 — Round 2 Standards cleanup (plan section 11.3)
 
@@ -2179,3 +2180,7 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-ASYNC-15** | `ReplSession.persistSnapshot` refuses inside a promoted turn and leaves the snapshot bytes unchanged. | `tests/integration/async-mode-wiring.test.ts` |
 | **RF-ASYNC-16** | Selecting shell, Julia or SBCL (any path that writes the language hint) turns async mode OFF when it was on and tells the user why; Lua/Python/JS keep it; no key is written when async was never on; leaving those languages never turns it back on. | `tests/integration/async-mode-auto-off.test.ts` |
 | **RNF-ASYNC-01** | 200 idle drains plus `[QUEUE]` views complete in under 200 ms. | `tests/unit/repl/async-mode.test.ts` |
+
+| **RF-CLM-WIRE-01** | The CLM `turn_end` hook resolves its mirror directory and debug-log path from `ctx.cwd` (falling back to `process.cwd()`), exactly like the `context` hook. | `tests/integration/clm/turn-end-compact-wiring.test.ts` |
+| **RF-CLM-WIRE-02** | `/polyrepl clm compact` compacts the session snapshot and reports `before -> after` block counts; with no snapshot it reports so and changes nothing. | `tests/integration/clm/turn-end-compact-wiring.test.ts` |
+| **RF-CLM-WIRE-03** | The per-turn auto-compact reads the session snapshot when the `turn_end` event carries none, and leaves non-overflowing snapshots untouched. | `tests/integration/clm/turn-end-compact-wiring.test.ts` |

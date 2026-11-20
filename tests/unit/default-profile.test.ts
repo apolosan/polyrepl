@@ -44,7 +44,7 @@ describe("RF-NARR-REG §5.5: the shipped default profile", () => {
   });
 
   it("RF-NARR-REG-T17: the default backend is js", () => {
-    expect(DEFAULT_REPL).toBe("js");
+    expect(DEFAULT_REPL).toBe("lua");
   });
 
   it("RF-NARR-REG-T18: the tool families ship as builtin OFF / extension ON", () => {

@@ -30,6 +30,8 @@ let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-strict-follow-"));
+  // 2026-11-20 (user decision): fresh installs ship strict-follow ON; these tests pin the OFF baseline explicitly.
+  rememberStrictFollow("all", false, root);
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -101,8 +103,13 @@ describe("RF-SF-03: the strict-follow parser routes every documented form", () =
 });
 
 describe("RF-SF-07: the mode is persisted per project in the shared state file", () => {
-  it("RF-SF-07: the default for an absent file is OFF for both switches", () => {
-    expect(recallStrictFollow(root)).toEqual({ reflection: false, recommended_actions: false });
+  it("RF-SF-07: the default for an absent file is ON for both switches (fresh install, amended 2026-11-20)", () => {
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-strict-fresh-"));
+    try {
+      expect(recallStrictFollow(fresh)).toEqual({ reflection: true, recommended_actions: true });
+    } finally {
+      rmrf(fresh);
+    }
   });
 
   it("RF-SF-01: turning the 'all' target on flips BOTH switches in one write", () => {
@@ -124,7 +131,7 @@ describe("RF-SF-07: the mode is persisted per project in the shared state file",
     fs.mkdirSync(path.join(root, ".agent"), { recursive: true });
     fs.writeFileSync(
       statePath(),
-      JSON.stringify({ __polyrepl_language__: "python", other: 1 }),
+      JSON.stringify({ __polyrepl_language__: "python", other: 1, [STRICT_FOLLOW_KEY]: { reflection: false, recommended_actions: false } }),
       "utf8",
     );
     rememberStrictFollow("reflection", true, root);

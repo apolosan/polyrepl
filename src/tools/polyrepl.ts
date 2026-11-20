@@ -8,7 +8,7 @@
 // callers that still pass it get a silent ignore — agents and sub-agents
 // MUST NOT execute Lua when the persisted hint is Python, and MUST NOT
 // execute Python when the hint is Lua. The fallback when no hint exists
-// is DEFAULT_REPL (SHREPL on Linux, RF-140 amended 2026-10-15). There is NO
+// is DEFAULT_REPL (lua, user decision 2026-11-20). There is NO
 // content-based detection: sending Lua syntax to a Python-active REPL is the
 // agent's mistake and
 // returns a syntax error from the Python kernel, by design.
@@ -484,7 +484,7 @@ export const polyreplTool = {
     // Python REPL returns a syntax error (which is correct). The
     // priority chain is:
     //   1. persisted hint  (set by /polyrepl <lang> on)
-    //   2. DEFAULT_REPL    (SHREPL on Linux per RF-140; python elsewhere)
+    //   2. DEFAULT_REPL    (lua on every platform)
     const language: PolyreplLanguage = hinted ?? DEFAULT_REPL;
     // RF-184 (strict revision, 2026-08-31): the /polyrepl toggle is the
     // SOLE writer of the persisted hint. The per-call `language` parameter

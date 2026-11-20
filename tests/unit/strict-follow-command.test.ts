@@ -25,6 +25,8 @@ let originalCwd: string;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-strict-cmd-"));
+  // 2026-11-20 (user decision): fresh installs ship strict-follow ON; these tests pin the OFF baseline explicitly.
+  rememberStrictFollow("all", false, root);
   originalCwd = process.cwd();
   process.chdir(root);
   resetLiveLanguageForTests();

@@ -51,7 +51,7 @@ describe("ensureDefaultRepl (RF-140 + RF-99 + RF-186)", () => {
   });
 
   it("RF-NARR-REG: DEFAULT_REPL is js on every platform (the shipped profile)", () => {
-    expect(DEFAULT_REPL).toBe("js");
+    expect(DEFAULT_REPL).toBe("lua");
   });
 
   it("RF-140 (RF-99): neither polyrepl active -> activates polyrepl (the default)", () => {

@@ -25,7 +25,7 @@ export const STRICT_FOLLOW_KEY = "__polyrepl_strict_follow__";
 /** The two sections whose closing notice the mode can harden. */
 export type StrictFollowTarget = "reflection" | "recommended_actions";
 
-/** The persisted state: both switches default to OFF (the advisory notices). */
+/** The persisted state: both switches default to ON on a fresh install (user decision 2026-11-20). */
 export interface StrictFollowState {
   reflection: boolean;
   recommended_actions: boolean;
@@ -35,7 +35,10 @@ export type StrictFollowToggle =
   | { kind: "strict-follow"; state: "on" | "off" | "status" | "invalid"; target: StrictFollowTarget | "all" }
   | { kind: "none" };
 
+/** Corrupt state fails SAFE: advisory. */
 const ADVISORY_STATE: StrictFollowState = { reflection: false, recommended_actions: false };
+/** Fresh install (absent file or key): strict-follow ON by user decision 2026-11-20. */
+const FRESH_STATE: StrictFollowState = { reflection: true, recommended_actions: true };
 
 /**
  * Pure router for the strict-follow subdomain:
@@ -72,7 +75,7 @@ export function parseStrictFollowToggle(raw: string | undefined): StrictFollowTo
 
 function readStrictFollowFrom(state: Record<string, unknown>): StrictFollowState {
   const raw = state[STRICT_FOLLOW_KEY];
-  if (!raw || typeof raw !== "object") return { ...ADVISORY_STATE };
+  if (!raw || typeof raw !== "object") return { ...FRESH_STATE };
   const switches = raw as Record<string, unknown>;
   return {
     reflection: switches["reflection"] === true,
@@ -87,7 +90,7 @@ export function rememberStrictFollow(
   projectRoot?: string,
 ): void {
   const existing = readStateFile(projectRoot);
-  const current = existing.status === "ok" ? readStrictFollowFrom(existing.state) : { ...ADVISORY_STATE };
+  const current = existing.status === "corrupt" ? { ...ADVISORY_STATE } : readStrictFollowFrom(existing.state);
   const next: StrictFollowState =
     target === "all"
       ? { reflection: enabled, recommended_actions: enabled }
@@ -110,9 +113,9 @@ export function effectiveStrictFollow(projectRoot?: string): StrictFollowState {
   };
 }
 
-/** Read the persisted state. A missing or corrupt file fails SAFE (advisory). */
+/** Read the persisted state. A corrupt file fails SAFE (advisory); a missing one is a fresh install (ON). */
 export function recallStrictFollow(projectRoot?: string): StrictFollowState {
   const read = readStateFile(projectRoot);
-  if (read.status !== "ok") return { ...ADVISORY_STATE };
+  if (read.status === "corrupt") return { ...ADVISORY_STATE };
   return readStrictFollowFrom(read.state);
 }

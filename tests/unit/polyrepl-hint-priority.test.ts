@@ -114,7 +114,8 @@ describe("RF-99.override: persisted hint takes precedence over strong signals", 
     else expect(shellSpy, "no hint + non-Linux default -> shell must NOT be auto-selected").not.toHaveBeenCalled();
     if (DEFAULT_REPL === "python") expect(pySpy, "no hint -> python (DEFAULT_REPL off Linux)").toHaveBeenCalledTimes(1);
     else expect(pySpy, "no hint + non-python default -> python must NOT be auto-selected").not.toHaveBeenCalled();
-    expect(luaSpy, "no hint + lua-syntax script must NOT auto-route to lua (no detection)").not.toHaveBeenCalled();
+    if (DEFAULT_REPL === "lua") expect(luaSpy, "no hint -> lua (DEFAULT_REPL)").toHaveBeenCalledTimes(1);
+    else expect(luaSpy, "no hint + lua-syntax script must NOT auto-route to lua (no detection)").not.toHaveBeenCalled();
   });
   it("RF-99.override.5: with NO hint and an ambiguous script (print only), polyrepl defaults to DEFAULT_REPL (no detection)", async () => {
     // Pure-prose script with no Python or Lua signal: with no persisted
@@ -140,6 +141,7 @@ describe("RF-99.override: persisted hint takes precedence over strong signals", 
     else expect(shellSpy).not.toHaveBeenCalled();
     if (DEFAULT_REPL === "python") expect(pySpy, "no hint + ambiguous script -> python (DEFAULT_REPL off Linux)").toHaveBeenCalledTimes(1);
     else expect(pySpy).not.toHaveBeenCalled();
-    expect(luaSpy).not.toHaveBeenCalled();
+    if (DEFAULT_REPL === "lua") expect(luaSpy, "no hint + ambiguous script -> lua (DEFAULT_REPL)").toHaveBeenCalledTimes(1);
+    else expect(luaSpy).not.toHaveBeenCalled();
   });
 });

@@ -38,5 +38,6 @@ export const GOAL_OFF_NOTICE = "polyrepl is off — GOAL processing skipped";
 
 /** True only when the user has not explicitly deactivated the polyrepl tool. */
 export function isPolyreplActive(projectRoot?: string): boolean {
-  return recallToolActive(projectRoot);
+  // RF-GOAL-OFF-06: the env root keeps tests from reading the developer's live state.
+  return recallToolActive(projectRoot ?? process.env.POLYREPL_STATE_ROOT);
 }

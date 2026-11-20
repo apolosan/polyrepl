@@ -10,6 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { rememberStrictFollow } from "../../src/repl/strict-follow-flag.js";
 import {
   buildLearningV3Lines,
   buildRecommendedActionsBody,
@@ -99,6 +100,7 @@ describe("RF-2008/RF-2009 [RECOMMENDED_ACTIONS] body", () => {
   });
 
   it("RF-2009: the body closes with the advisory notice", () => {
+    rememberStrictFollow("all", false, root); // fresh installs ship strict-follow ON (2026-11-20); this test covers the advisory notice
     writeJson(root, REC, { active: true, lines: [{ rank: 1, score: 5, freq: 2, text: "do the thing" }] });
     const body = buildRecommendedActionsBody(root)!;
     const last = body.split("\n").at(-1)!;
