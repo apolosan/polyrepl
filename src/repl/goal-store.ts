@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { isPolyreplActive } from "./goal-guard.js";
+import { isPolyreplActive } from "./tool-active-state.js";
 import {
   clearGoalPatch,
   goalAgentFileName,

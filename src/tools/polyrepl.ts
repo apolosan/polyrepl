@@ -46,7 +46,8 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { buildCollapsedPreview, envelopeSectionText, insertGoalSection, insertSectionBeforeEnd } from "../repl/envelope.js";
+import { buildCollapsedPreview, envelopeSectionText, insertGoalSection, insertQueueSection, insertSectionBeforeEnd } from "../repl/envelope.js";
+
 import { goalSectionBody } from "../repl/goal-state.js";
 import { appendGoalEvent, clearGoal, recallGoal, resolveAgentKey } from "../repl/goal-store.js";
 import { finalizeGoalTurn } from "../repl/goal-runtime.js";
@@ -101,7 +102,7 @@ import { t } from "../i18n/index.js";
 // (the project is `"type": "module"`), so the old lazy require() pattern was
 // a silent no-op under Node (the runtime that hosts the polyrepl extension).
 import * as fs from "node:fs";
-import { readStateFile, writeStatePatch } from "../repl/state-file.js";
+import { ASYNC_MODE_KEY, readStateFile, writeStatePatch } from "../repl/state-file.js";
 import { recallToolActive, rememberToolActive } from "../repl/tool-active-state.js";
 export { recallToolActive, rememberToolActive } from "../repl/tool-active-state.js";
 import * as path from "node:path";
@@ -136,7 +137,11 @@ export function resetLiveLanguageForTests(): void {
   liveLanguageByRoot.clear();
 }
 
-export function rememberLanguage(language: PolyreplLanguage, projectRoot?: string): void {
+/** RF-ASYNC-16: backends that write AGENT_STATE inside the turn, so a promoted job could not be fenced. */
+const IN_TURN_DUMP_LANGUAGES: ReadonlySet<PolyreplLanguage> = new Set(["shell", "julia", "lisp"]);
+
+/** Persist the language hint. Returns true when the switch also turned async mode off (RF-ASYNC-16). */
+export function rememberLanguage(language: PolyreplLanguage, projectRoot?: string): boolean {
   // RF-CACHE: update cache FIRST so callers see the new value even if the
   // disk write throws. Caller-side consistency takes priority over durability.
   const root = projectRoot ?? process.cwd();
@@ -148,9 +153,14 @@ export function rememberLanguage(language: PolyreplLanguage, projectRoot?: strin
   // RF-SH-005: the shell backend is opt-in. Switching to it flips the flag ON;
   // switching to any other language flips it OFF only when the project has
   // already opted in at least once (no new key noise for projects that never used shell).
+  const state = readStateFile(root).state;
   if (language === "shell") patch[SHELL_ACTIVE_KEY] = true;
-  else if (SHELL_ACTIVE_KEY in readStateFile(root).state) patch[SHELL_ACTIVE_KEY] = false;
+  else if (SHELL_ACTIVE_KEY in state) patch[SHELL_ACTIVE_KEY] = false;
+  // RF-ASYNC-16: written only when async was on, so projects that never used it get no new key.
+  const asyncOff = IN_TURN_DUMP_LANGUAGES.has(language) && state[ASYNC_MODE_KEY] === true;
+  if (asyncOff) patch[ASYNC_MODE_KEY] = false;
   writeStatePatch(root, patch, `language hint "${language}"`);
+  return asyncOff;
 }
 /** RF-SH-005: read the persisted shell opt-in flag (absent → false). */
 export function recallShellActive(projectRoot?: string): boolean {
@@ -447,6 +457,17 @@ export const polyreplTool = {
     // anchors the wall clock; the ceiling is resolved BEFORE the script runs,
     // so the journal shows what the turn was bound to (and whether it carried
     // the timeout-tolerance label).
+    // RF-ASYNC-10..14 (PLAN_ASYNC_MODE): read fresh each call; OFF = byte-identical legacy path.
+    // Lazy (RF-WASM-01): the job lane stays out of the extension's static graph.
+    const { SYNC_WINDOW_MS, drainJobRequests, jobManagerFor, notePendingProbe, queueView, raceSyncWindow, recallAsyncMode } =
+      await import("../repl/async-mode.js");
+    const asyncOn = recallAsyncMode(projectRoot);
+    if (asyncOn) {
+      const { findTestExecutorCall } = await import("../repl/test-guard.js");
+      notePendingProbe((ctx as { hasPendingMessages?: unknown } | undefined)?.hasPendingMessages);
+      const caught = findTestExecutorCall(params.code ?? "");
+      if (caught) throw new Error(t("queue.refused_test", { detected: caught }));
+    }
     const turnArrivalMs = Date.now();
     const turnCeiling = resolveTurnCeilingMs({ timeoutMs: params.timeout_ms });
     const turnJournalPath = journalPathFor(projectRoot);
@@ -531,22 +552,35 @@ export const polyreplTool = {
     // closed in a finally block, so a failed/timed-out turn cannot leak it.
     let delegateResult: { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
     let thrownEnvelope: Error | undefined;
+    // RF-ASYNC-12/14: only backends whose AGENT_STATE dump the host controls (ReplSession) are
+    // promoted; shell/julia/lisp dump inside the turn, so a late job would overwrite newer state.
+    const promotable = asyncOn && (language === "lua" || language === "python" || language === "js");
+    const windowMs = Math.max(50, Number(process.env.POLYREPL_SYNC_WINDOW_MS) || SYNC_WINDOW_MS);
+    let promotedJobId: string | null = null;
     try {
       delegateResult = (await serializeSession(
         projectRoot,
         async () => {
           const turn = beginMcpTurn({ projectRoot });
-          try {
-            return await (delegate.execute as any)(
-              _toolCallId,
-              delegateParams,
-              signal,
-              _onUpdate,
-              ctx as any,
-            );
-          } finally {
-            endMcpTurn(turn);
-          }
+          // The MCP budget closes when the turn really ends, also when it ends as a job.
+          const runTurn = async () => {
+            try {
+              return await (delegate.execute as any)(
+                _toolCallId,
+                delegateParams,
+                signal,
+                _onUpdate,
+                ctx as any,
+              );
+            } finally {
+              endMcpTurn(turn);
+            }
+          };
+          if (!promotable) return await runTurn();
+          const outcome = await raceSyncWindow(jobManagerFor(projectRoot), runTurn, { windowMs, timeoutMs: scriptTimeoutMs });
+          if (!outcome.promoted) return outcome.value;
+          promotedJobId = outcome.job.id;
+          return { content: [], details: { ok: true, asyncJob: outcome.job.id } };
         },
         {
           signal,
@@ -574,6 +608,28 @@ export const polyreplTool = {
         queueWaitMs: turnQueueWaitMs,
         status: turnStatus,
       });
+    }
+    if (asyncOn) {
+      const jm = jobManagerFor(projectRoot);
+      const notes = await drainJobRequests(jm, projectRoot);
+      const view = { ...(await queueView(jm)), notes };
+      if (promotedJobId !== null) {
+        // RF-ASYNC-12: the agent gets the job id now; memory/goal run when it reads the result.
+        const message = t("queue.promoted", { id: promotedJobId, seconds: Number((windowMs / 1000).toFixed(1)) });
+        const text = insertQueueSection(insertSectionBeforeEnd("## [" + t("env.section.END") + "]\n", "OUTPUT", message), view);
+        return {
+          content: [{ type: "text", text }],
+          details: { ok: true, asyncJob: promotedJobId, envelope: text, polyreplLanguage: language },
+        };
+      }
+      const withQueue = (text: string) => insertQueueSection(text, view);
+      delegateResult = {
+        ...delegateResult,
+        content: delegateResult.content.map((c, i) => (i === 0 ? { ...c, text: withQueue(c.text) } : c)),
+        details: typeof delegateResult.details?.envelope === "string"
+          ? { ...delegateResult.details, envelope: withQueue(delegateResult.details.envelope) }
+          : delegateResult.details,
+      };
     }
     // Thread the chosen language into result.details so renderResult can
     // render the correct collapsed preview header WITHOUT any detection:

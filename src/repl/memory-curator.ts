@@ -9,7 +9,7 @@
 // + Specification (validateMemoryKey is the single naming spec, enforced in code,
 // never trusted to the prompt). Rejected: a second recall call (user choice:
 // one call per turn) and per-language registration (six copies of one rule).
-import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./tool-active-state.js";
 
 export const MEMORY_MARK = "__memory__";
 /** Closed vocabulary for the LAST key segment: what kind of fact is remembered. */

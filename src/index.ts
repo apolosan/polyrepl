@@ -18,7 +18,7 @@ import {
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
 import { setToolRegistryApi } from "./repl/builtin-guard.js";
-import { isPolyreplActive } from "./repl/goal-guard.js";
+import { isPolyreplActive } from "./repl/tool-active-state.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
 import { installClmEarlyHooks, registerClmSurface } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
@@ -104,6 +104,9 @@ function applyRf12Baseline(api: ToolToggleApi, projectRoot?: string): void {
 export default function polyreplExtension(pi: ExtensionAPI): void {
   // RF-99: the single registered tool — see ./tools/polyrepl.ts.
   pi.registerTool(polyreplTool);
+  // RF-ASYNC-08: finished async jobs may wake the agent (best effort; the ledger is the truth).
+  // Lazy (RF-WASM-01): the job lane stays out of the extension's static graph.
+  void import("./repl/async-mode.js").then((m) => m.setJobPushHost(m.piJobPushHost(pi as never)));
 
 
 

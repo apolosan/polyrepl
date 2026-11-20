@@ -2,7 +2,8 @@
 // RF-3275..RF-3279, RNF-3271 — [QUEUE] envelope section on EVERY turn.
 //
 // The envelope gains a [QUEUE] section rendered between [STATE] and [INPUT].
-// It is ALWAYS present (even when empty: "running: J1,J2  test: none").
+// It is present on every turn while async mode is on (callers pass `queue`, even empty),
+// and absent when `queue` is undefined (async off: legacy envelopes stay byte-identical).
 // i18n: en-US and pt-BR via t("queue.*").
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
@@ -10,15 +11,21 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { rmrf } from "../../helpers/tmpdir.js";
 import { buildEnvelope, type EnvelopeInput } from "../../../src/repl/envelope.js";
-import { rememberLocale, recallLocale } from "../../../src/i18n/index.js";
+import { rememberLocale } from "../../../src/i18n/index.js";
 
 let root = "";
+let originalCwd = "";
 
+// The envelope resolves its locale from the process cwd, so each case runs inside its tmp root
+// (the previous `rememberLocale(root, locale)` had the arguments swapped and wrote ./pt-br/.agent).
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "polyrepl-queue-env-"));
-  rememberLocale(root, "en-us");
+  originalCwd = process.cwd();
+  process.chdir(root);
+  rememberLocale("en-us", root);
 });
 afterEach(() => {
+  process.chdir(originalCwd);
   rmrf(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
 });
 
@@ -58,9 +65,9 @@ function queueBody(env: string): string {
   return out.join("\n").trim();
 }
 
-describe("RF-3275: [QUEUE] section is present on every envelope", () => {
+describe("RF-3275: [QUEUE] section is present on every async-mode envelope", () => {
   it("RF-3275: empty queue renders 'running: none  test: none'", () => {
-    const env = buildEnvelope(baseInput());
+    const env = buildEnvelope(baseInput({ queue: {} }));
     expect(hasQueueSection(env)).toBe(true);
     expect(queueBody(env)).toContain("running: none");
     expect(queueBody(env)).toContain("test: none");
@@ -88,7 +95,8 @@ describe("RF-3275: [QUEUE] section is present on every envelope", () => {
 
 describe("RF-3276: [QUEUE] section order is between [STATE] and [INPUT]", () => {
   it("RF-3276: section order is ENV MCP HELPERS SITUATION LEARNING STATE QUEUE INPUT ...", () => {
-    const env = buildEnvelope(baseInput());
+    const env = buildEnvelope(baseInput({ queue: {} }));
+    expect(env).toContain("## [QUEUE]");
     const stateIdx = env.indexOf("## [STATE]");
     const queueIdx = env.indexOf("## [QUEUE]");
     const inputIdx = env.indexOf("## [INPUT]");
@@ -99,7 +107,7 @@ describe("RF-3276: [QUEUE] section order is between [STATE] and [INPUT]", () => 
 
 describe("RF-3277: i18n — pt-BR labels and body", () => {
   it("RF-3277: pt-BR renders 'FILA' and translated body", () => {
-    rememberLocale(root, "pt-br");
+    rememberLocale("pt-br", root);
     const env = buildEnvelope(baseInput({ queue: { running: ["J1"], test: null } }));
     expect(env).toContain("## [FILA]");
     expect(queueBody(env)).toContain("em execução: J1");
@@ -107,12 +115,12 @@ describe("RF-3277: i18n — pt-BR labels and body", () => {
   });
 
   it("RF-3277: locale switch does not require process restart", () => {
-    rememberLocale(root, "en-us");
+    rememberLocale("en-us", root);
     const en = buildEnvelope(baseInput({ queue: { running: ["J1"], test: null } }));
     expect(en).toContain("## [QUEUE]");
     expect(queueBody(en)).toContain("running: J1");
 
-    rememberLocale(root, "pt-br");
+    rememberLocale("pt-br", root);
     const pt = buildEnvelope(baseInput({ queue: { running: ["J1"], test: null } }));
     expect(pt).toContain("## [FILA]");
     expect(queueBody(pt)).toContain("em execução: J1");
@@ -138,14 +146,14 @@ describe("RF-3278: completed jobs persist in [QUEUE] until acked", () => {
   });
 });
 
-describe("RF-3279: the queue object is optional and defaults to empty", () => {
-  it("RF-3279: missing queue renders empty state", () => {
+describe("RF-3279: the queue object is optional; absent means async off", () => {
+  it("RF-3279: missing queue omits [QUEUE] and leaves STATE adjacent to INPUT", () => {
     const input = baseInput();
-    delete (input as Record<string, unknown>).queue;
+    delete (input as unknown as Record<string, unknown>).queue;
     const env = buildEnvelope(input);
-    expect(hasQueueSection(env)).toBe(true);
-    expect(queueBody(env)).toContain("running: none");
-    expect(queueBody(env)).toContain("test: none");
+    expect(hasQueueSection(env)).toBe(false);
+    expect(env.slice(env.indexOf("## [STATE]") + 1, env.indexOf("## [INPUT]"))).not.toContain("## [");
+    expect(env).toBe(buildEnvelope({ ...input, queue: undefined }));
   });
 
   it("RF-3279: queue with only running array works", () => {

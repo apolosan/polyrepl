@@ -2100,7 +2100,7 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §5 (promotion, queue rules), §6 item 4 (`src
 | **RF-GOAL-LEGACY-06** | A pre-existing global goal seeds an agent file once and is never rewritten by agent-scoped operations. | `tests/unit/repl/goal-agent-isolation.test.ts` |
 | **RF-GOAL-TTL-07** | Agent files older than seven days are pruned at session open; fresh files survive. | `tests/unit/repl/goal-agent-isolation.test.ts` |
 
-## 2026-11-20 — Async mode Phase 3 (RF-3270..RF-3297, RNF-3270..RNF-3282)
+## 2026-11-20 — Async mode Phase 3 (RF-3270..RF-3296, RNF-3270..RNF-3282)
 
 Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 
@@ -2111,7 +2111,7 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-3272** | `jobs.output(id)` returns the full record plus accumulated `out.log` content; works on running and terminal jobs; unknown id returns null. | `tests/unit/repl/jobs-ack-notified.test.ts` |
 | **RF-3273** | `jobs.wait(id)` resolves when the job reaches a terminal state; immediate resolve for already-terminal jobs; multiple concurrent waits all resolve; unknown id rejects. | `tests/unit/repl/jobs-ack-notified.test.ts` |
 | **RF-3274** | The `acked` flag gates the merge: an acked job never merges its dump; a non-acked terminal job merges. | `tests/unit/repl/jobs-ack-notified.test.ts` |
-| **RF-3275** | The envelope gains a `[QUEUE]` section rendered on EVERY turn (even empty: "running: none  test: none"); running jobs listed by id; test job shown as "test: J2"; completed unacked jobs shown with status. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RF-3275** | (amended 2026-11-20, user-authorized Restriction 15 exception (b): "always" contradicted plan §1 "flag nasce desligada") While `/polyrepl async` is on the envelope carries a `[QUEUE]` section on every turn (even empty: "running: none  test: none"); with `queue` absent (async off) the section is absent and the envelope is byte-identical to the legacy one. Running jobs listed by id; test job shown as "test: J2"; each unacked completion on its own `completed:` line. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
 | **RF-3276** | `[QUEUE]` section order is between `[STATE]` and `[INPUT]`. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
 | **RF-3277** | i18n: en-US (`QUEUE`, `running`, `test`, `completed`) and pt-BR (`FILA`, `em execução`, `teste`, `concluídos`) via `t("queue.*")`. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
 | **RF-3278** | Completed jobs (done/failed/killed/evicted) persist in `[QUEUE]` until `acked`; failed and killed also persist. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
@@ -2133,12 +2133,11 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-3294** | `jobs.output(id)` returns `{ record, output }` with accumulated `out.log`. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
 | **RF-3295** | `jobs.wait(id)` resolves when terminal (shell polls meta.json, JS returns Promise). | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
 | **RF-3296** | `jobs.list()` and `jobs.kill(id, reason?)` present in both languages. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
-| **RF-3297** | Lua/Python/Julia/SBCL do NOT receive these helpers in Phase 3 (Phase 4). | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
 | **RNF-3270** | `ack`, `output`, `wait` are non-blocking and complete in <50 ms. | `tests/unit/repl/jobs-ack-notified.test.ts` |
 | **RNF-3271** | `[QUEUE]` section renders 50 running jobs in <5 ms; completed list capped at 20 in display. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
 | **RNF-3280** | `notifyCompletedJobs` processes 20 records in <10 ms. | `tests/unit/repl/job-notify.test.ts` |
 | **RNF-3281** | Test executor check runs 100 times in <5 ms. | `tests/unit/repl/test-executor-guard.test.ts` |
-| **RNF-3282** | Shell and JS helper source generates in <2 ms each. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RNF-3282** | `helpers.jobs.list()` over a 30-record ledger answers in one bridge turn under 300 ms. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
 
 ## 2026-11-20 — Phase 7: `/polyrepl off` disables GOAL (plan section 13)
 
@@ -2158,3 +2157,25 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-CLM-STD-10** | Annotation id generation and session identity have one shared implementation; the delegating middle-man wrappers are gone. | `tests/unit/clm/clm-standards-round2.test.ts` |
 | **RF-CLM-STD-11** | Sync and async CLM debug-log rotation both delegate to one implementation with the same cap and backup semantics. | `tests/unit/clm/clm-standards-round2.test.ts` |
 | **RF-CLM-STD-12** | The CLM hook registry exposes only events with real handlers; speculative no-op events are removed. | `tests/unit/clm/clm-standards-round2.test.ts` |
+
+## 2026-11-20 — Phase 4: async mode host wiring (PLAN_ASYNC_MODE §1, §4, §5)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-ASYNC-01** | `__polyrepl_async__` in `.agent/polyrepl-state.json` is the async switch; absent file, absent key, non-boolean or corrupt state all mean OFF; writes preserve sibling keys; the parser recognises only `async [on\|off]`. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-02** | The synchronous window is 20 s; a turn that settles inside it returns (or throws) unchanged and writes nothing to the ledger. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-03** | A turn still running at the window becomes a running task job; its later result is written to `out.log` and ends the job `done` (ok) or `failed` (ok:false or throw, message kept); the job budget is the turn timeout clamped to 30 min. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-04** | `isTurnPromoted()` is true only inside the promoted turn's own async context, after the window; concurrent synchronous turns never see it. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-05** | A 4th promotion evicts the oldest non-test job; an evicted job's late result never changes its status or output. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-06** | After each async turn the host drains `.agent/jobs/requests/*.json`: `test` runs `sh -c <command>` in its own process group as the single test job (identical command+revision joins, different one is refused naming the running id), `kill` terminates the job's group; malformed, unknown-op, invalid-id and invalid-argument requests are discarded with an "ignored" note; `.tmp` files are left for the next drain. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-07** | `[QUEUE]` lists running ids, the running test id and unacked completions, folds helper `acked` sentinels into the ledger (ignored on running jobs), and host insertion equals the envelope renderer's own `[QUEUE]` placement. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-08** | Push is at most once per finished job (`notified` persisted before the send, survives reload); tests use followUp+triggerTurn, tasks nextTurn; pending or unknown pending state suppresses the push; a failing send never touches the ledger; promoted turns push by themselves when they settle. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-09** | `findTestExecutorCall` returns the matched raw runner invocation and null for helper calls and quoted literals. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-10** | `/polyrepl async on\|off` toggles the flag, bare `async` reports it, invalid usage prints usage without changing it; the bare menu lists `async on\|off`. | `tests/integration/async-mode-wiring.test.ts` |
+| **RF-ASYNC-11** | With async off a turn longer than the window returns its own output synchronously, without `[QUEUE]` and without a ledger. | `tests/integration/async-mode-wiring.test.ts` |
+| **RF-ASYNC-12** | With async on a slow JS turn answers early with its job id and `[QUEUE]`, the next turn runs on a fresh session meanwhile, the job's late AGENT_STATE never overwrites the newer snapshot, completions show in `[QUEUE]` until `helpers.jobs.ack`; a raw test runner is refused with a message naming `helpers.test.run`. | `tests/integration/async-mode-wiring.test.ts` |
+| **RF-ASYNC-13** | A `test.run` request is drained at the end of the turn that wrote it, so that turn's `[QUEUE]` already shows the test job. | `tests/integration/async-mode-wiring.test.ts` |
+| **RF-ASYNC-14** | Shell turns stay synchronous under async mode (their AGENT_STATE dump runs inside the turn), while still carrying `[QUEUE]`. | `tests/integration/async-mode-wiring.test.ts` |
+| **RF-ASYNC-15** | `ReplSession.persistSnapshot` refuses inside a promoted turn and leaves the snapshot bytes unchanged. | `tests/integration/async-mode-wiring.test.ts` |
+| **RF-ASYNC-16** | Selecting shell, Julia or SBCL (any path that writes the language hint) turns async mode OFF when it was on and tells the user why; Lua/Python/JS keep it; no key is written when async was never on; leaving those languages never turns it back on. | `tests/integration/async-mode-auto-off.test.ts` |
+| **RNF-ASYNC-01** | 200 idle drains plus `[QUEUE]` views complete in under 200 ms. | `tests/unit/repl/async-mode.test.ts` |

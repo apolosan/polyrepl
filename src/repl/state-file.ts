@@ -48,6 +48,10 @@ function describeShape(value: unknown): string {
   return `a ${typeof value}`;
 }
 
+/** RF-ASYNC-01: persisted async-mode intent; absent/invalid means OFF. Lives here so the language
+ * switch can clear it without pulling the job lane into the static graph (RF-WASM-01). */
+export const ASYNC_MODE_KEY = "__polyrepl_async__";
+
 /** Read the shared state object. Corruption is reported and degrades to `{}`. */
 export function readStateFile(projectRoot?: string): StateFileRead {
   const root = projectRoot ?? process.cwd();

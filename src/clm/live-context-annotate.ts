@@ -3,7 +3,7 @@
 // blocks of the mirrored conversation context.
 import { Type } from "@sinclair/typebox";
 import { isClmEnabled } from "./config.js";
-import { makeClmAnnotationId, resolveClmAnnotationSession } from "./annotation-identity.js";
+import { makeClmAnnotationId, resolveClmAnnotationSession } from "./session-id.js";
 import type { ClmSessionContext } from "./session-id.js";
 import {
   addAnnotation,

@@ -58,7 +58,7 @@ describe("RF-3271: jobs.ack(id) marks acked=true idempotently", () => {
     if (!res.accepted) throw new Error("unreachable");
     await m.complete(res.job.id, { exitCode: 0 });
     const acked = await m.ack(res.job.id);
-    expect(acked.acked).toBe(true);
+    expect(acked!.acked).toBe(true);
     expect(meta(res.job.id).acked).toBe(true);
   });
 
@@ -70,7 +70,7 @@ describe("RF-3271: jobs.ack(id) marks acked=true idempotently", () => {
     const first = await m.ack(res.job.id);
     const second = await m.ack(res.job.id);
     expect(second).toEqual(first);
-    expect(meta(res.job.id).seq).toBe(first.seq);
+    expect(meta(res.job.id).seq).toBe(first!.seq);
   });
 
   it("RF-3271: ack on unknown id returns null and does not throw", async () => {
@@ -124,7 +124,7 @@ describe("RF-3272: jobs.output(id) returns the full record with out.log content"
 
 describe("RF-3273: jobs.wait(id) resolves when the job reaches a terminal state", () => {
   it("RF-3273: wait on a running job resolves when it completes", async () => {
-    const m = mgr({ now: () => 1_000_000, sleep: async (ms) => { if (ms > 100) return; await new Promise(r => setTimeout(r, ms)); } });
+    const m = mgr({ now: () => 1_000_000, sleep: async (ms: number) => { if (ms > 100) return; await new Promise(r => setTimeout(r, ms)); } });
     const res = await m.admit({ kind: "task" });
     if (!res.accepted) throw new Error("unreachable");
     const waitPromise = m.wait(res.job.id);
@@ -149,10 +149,12 @@ describe("RF-3273: jobs.wait(id) resolves when the job reaches a terminal state"
   });
 
   it("RF-3273: multiple concurrent waits on the same job all resolve", async () => {
-    const m = mgr({ now: () => 1_000_000, sleep: async (ms) => { if (ms > 100) return; await new Promise(r => setTimeout(r, ms)); } });
+    const m = mgr({ now: () => 1_000_000, sleep: async (ms: number) => { if (ms > 100) return; await new Promise(r => setTimeout(r, ms)); } });
     const res = await m.admit({ kind: "task" });
     if (!res.accepted) throw new Error("unreachable");
-    const [r1, r2, r3] = await Promise.all([m.wait(res.job.id), m.wait(res.job.id), m.wait(res.job.id)]);
+    const waits = Promise.all([m.wait(res.job.id), m.wait(res.job.id), m.wait(res.job.id)]);
+    await m.complete(res.job.id, { exitCode: 0 });
+    const [r1, r2, r3] = await waits;
     expect([r1, r2, r3].every(r => r.status === "done")).toBe(true);
   });
 });

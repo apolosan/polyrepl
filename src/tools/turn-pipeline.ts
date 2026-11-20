@@ -107,7 +107,7 @@ export interface BackendTurnAdapter {
    * still owns its own literals.
    */
   prepare(projectRoot: string): Promise<void>;
-  resolveTimeout(raw: number | undefined): number;
+  resolveTimeout(raw: number | undefined, params: { timeout_ms?: number }): number;
   timeoutHint: string;
   abortGuard(signal?: AbortSignal): void;
   toolTurn(payload: { tool: { isError: boolean; outputText: string } }): { ok: boolean; value: string; error?: string };
@@ -186,7 +186,7 @@ export async function runBackendTurn(
   const projectRoot = ctx?.cwd ?? process.cwd();
   // RF-12 + RF-CONF-12/RF-NMCP-029: the guard, then the broker, before the spawn.
   await adapter.prepare(projectRoot);
-  const timeoutMs = adapter.resolveTimeout(params.timeout_ms);
+  const timeoutMs = adapter.resolveTimeout(params.timeout_ms, params);
   // RF-1103: the turn payload — a script (default) or an executed tool call.
   const payload = readTurnPayload(params);
   const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;

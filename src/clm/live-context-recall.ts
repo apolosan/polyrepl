@@ -2,7 +2,7 @@
 // RF-CLM-021: live_context_recall tool. Retrieves annotations by id or filter.
 import { Type } from "@sinclair/typebox";
 import { isClmEnabled } from "./config.js";
-import { resolveClmAnnotationSession } from "./annotation-identity.js";
+import { resolveClmAnnotationSession } from "./session-id.js";
 import type { ClmSessionContext } from "./session-id.js";
 import {
   getAnnotation,

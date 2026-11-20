@@ -121,6 +121,7 @@ const PANEL_COMMANDS: ReadonlyArray<{ id: string; key: string }> = [
   { id: "cmd.language", key: "menu.cmd.language" },
   { id: "cmd.learning", key: "menu.cmd.learning" },
   { id: "cmd.reflection", key: "menu.cmd.reflection" },
+  { id: "cmd.async", key: "menu.cmd.async" },
   { id: "cmd.strictFollow", key: "menu.cmd.strictFollow" },
   { id: "cmd.goal", key: "menu.cmd.goal" },
   { id: "cmd.learning.knobs", key: "menu.cmd.learning.knobs" },

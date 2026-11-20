@@ -60,6 +60,7 @@ import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import { buildToolText, type TruncationShape } from "./format.js";
 import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
+import { onTurnPromoted } from "../repl/async-mode.js";
 
 const extensionRootPath = resolveExtensionRoot();
 // RF-96 alias: no external importer (verified by repo-wide -w grep); used only by the [ENV] line below.
@@ -178,6 +179,11 @@ export const jsreplTool = {
     const journalPath = journalPathFor(projectRoot);
     try {
       const session = await getSession(projectRoot);
+      // RF-ASYNC-12: a promoted turn keeps this process as its job lane; the next turn gets a fresh one.
+      onTurnPromoted(() => {
+        if (sessionByRoot.get(projectRoot) === session) sessionByRoot.delete(projectRoot);
+        return () => session.kill();
+      });
       // RF-XLANG-03: pooled session — merge keys other REPLs wrote since boot
       // (the JSREPL session is NOT respawned between turns). Degrades silently.
       try {

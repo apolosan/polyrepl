@@ -35,3 +35,16 @@ export function resolveClmSessionId(
 export function resetClmSessionIdentityForTests(): void {
   activeSessionId = undefined;
 }
+
+// RF-CLM-STD-10: one annotation id/session implementation (here to keep the static graph small, RF-WASM-01).
+
+export function makeClmAnnotationId(): string {
+  return "a-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36);
+}
+
+export function resolveClmAnnotationSession(
+  ctx?: ClmSessionContext | null,
+  explicitSessionId?: unknown,
+): string {
+  return resolveClmSessionId(ctx, explicitSessionId);
+}

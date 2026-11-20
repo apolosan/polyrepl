@@ -4,7 +4,7 @@
 // RF-MEM-10 — each memory index reaches the main agent at most once per (session, GOAL) scope.
 import * as path from "node:path";
 import { mergeSharedStateJson, readSharedState } from "../shell/bridge.mjs";
-import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./tool-active-state.js";
 import { answerMemoryQuery, curateTurn, type Curation, type CuratorQuery, type MemoryAnswer } from "./memory-curator.js";
 
 export function sharedStatePath(projectRoot: string): string {

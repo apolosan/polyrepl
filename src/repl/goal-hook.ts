@@ -1,6 +1,6 @@
 // src/repl/goal-hook.ts
 // RF-3224 / RNF-3206 — before_agent_start boundary for GOAL inference.
-import { isPolyreplActive } from "./goal-guard.js";
+import { isPolyreplActive } from "./tool-active-state.js";
 import { inferGoal, type GoalLlmQuery } from "./goal-inference.js";
 import { transitionGoal, type GoalState } from "./goal-state.js";
 

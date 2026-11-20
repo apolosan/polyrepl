@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { rmrf } from "../../helpers/tmpdir.js";
-import { JobManager, notifyCompletedJobs } from "../../../src/repl/job-notify.js";
+import { notifyCompletedJobs } from "../../../src/repl/job-notify.js";
 import type { JobRecord } from "../../../src/repl/jobs.js";
 
 let root = "";
@@ -66,8 +66,8 @@ describe("RF-3280: notifyCompletedJobs writes notified=true BEFORE sendMessage",
     const rec = records.get("J1")!;
     expect(rec.notified).toBe(true);
     expect(sent.length).toBe(1);
-    expect(sent[0].deliverAs).toBe("followUp");
-    expect(sent[0].triggerTurn).toBe(true);
+    expect(sent[0]!.deliverAs).toBe("followUp");
+    expect(sent[0]!.triggerTurn).toBe(true);
   });
 
   it("RF-3280: a record already notified is not pushed again", async () => {
@@ -84,35 +84,35 @@ describe("RF-3281: test jobs use followUp + triggerTurn; others use nextTurn", (
     const records = new Map<string, JobRecord>([["J1", makeRecord({ kind: "test" })]]);
     const sent: Array<{ deliverAs: string; triggerTurn: boolean }> = [];
     const pi = {
-      sendMessage: async (msg) => sent.push({ deliverAs: msg.deliverAs, triggerTurn: msg.triggerTurn }),
+      sendMessage: async (msg: { deliverAs: string; triggerTurn: boolean }) => sent.push({ deliverAs: msg.deliverAs, triggerTurn: msg.triggerTurn }),
       isIdle: () => true,
       hasPendingMessages: () => false,
     };
     await notifyCompletedJobs(records, pi as never, root);
-    expect(sent[0].deliverAs).toBe("followUp");
-    expect(sent[0].triggerTurn).toBe(true);
+    expect(sent[0]!.deliverAs).toBe("followUp");
+    expect(sent[0]!.triggerTurn).toBe(true);
   });
 
   it("RF-3281: a task job pushes with deliverAs:nextTurn and triggerTurn:false", async () => {
     const records = new Map<string, JobRecord>([["J1", makeRecord({ kind: "task" })]]);
     const sent: Array<{ deliverAs: string; triggerTurn: boolean }> = [];
     const pi = {
-      sendMessage: async (msg) => sent.push({ deliverAs: msg.deliverAs, triggerTurn: msg.triggerTurn }),
+      sendMessage: async (msg: { deliverAs: string; triggerTurn: boolean }) => sent.push({ deliverAs: msg.deliverAs, triggerTurn: msg.triggerTurn }),
       isIdle: () => true,
       hasPendingMessages: () => false,
     };
     await notifyCompletedJobs(records, pi as never, root);
-    expect(sent[0].deliverAs).toBe("nextTurn");
-    expect(sent[0].triggerTurn).toBe(false);
+    expect(sent[0]!.deliverAs).toBe("nextTurn");
+    expect(sent[0]!.triggerTurn).toBe(false);
   });
 
   it("RF-3281: a killed/evicted task still uses nextTurn", async () => {
     for (const reason of ["shutdown", "evicted", "ttl", "orphan", "signal"] as const) {
       const records = new Map<string, JobRecord>([["J1", makeRecord({ kind: "task", reason, status: "killed" })]]);
       const sent: Array<{ deliverAs: string }> = [];
-      const pi = { sendMessage: async (msg) => sent.push({ deliverAs: msg.deliverAs }), isIdle: () => true, hasPendingMessages: () => false };
+      const pi = { sendMessage: async (msg: { deliverAs: string; triggerTurn: boolean }) => sent.push({ deliverAs: msg.deliverAs }), isIdle: () => true, hasPendingMessages: () => false };
       await notifyCompletedJobs(records, pi as never, root);
-      expect(sent[0].deliverAs).toBe("nextTurn");
+      expect(sent[0]!.deliverAs).toBe("nextTurn");
     }
   });
 });
@@ -175,7 +175,7 @@ describe("RF-3285: the function is synchronous in the event loop (no await betwe
     ]);
     const order: string[] = [];
     const pi = {
-      sendMessage: async (msg) => { order.push(`send:${msg.deliverAs}`); },
+      sendMessage: async (msg: { deliverAs: string; triggerTurn: boolean }) => { order.push(`send:${msg.deliverAs}`); },
       isIdle: () => true,
       hasPendingMessages: () => false,
     };

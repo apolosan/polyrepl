@@ -31,3 +31,12 @@ export function recallToolActive(projectRoot?: string): boolean {
     return true;
   }
 }
+
+// RF-GOAL-OFF-01..05 kill switch (lives here to keep the extension's static graph small, RF-WASM-01).
+
+export const GOAL_OFF_NOTICE = "polyrepl is off — GOAL processing skipped";
+
+/** True only when the user has not explicitly deactivated the polyrepl tool. */
+export function isPolyreplActive(projectRoot?: string): boolean {
+  return recallToolActive(projectRoot);
+}

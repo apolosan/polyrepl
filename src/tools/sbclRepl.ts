@@ -103,7 +103,7 @@ const SBCL_TURN: BackendTurnAdapter = {
     runBuiltinGuard(projectRoot);
     await waitForMcpBrokerReady(ensureMcpBroker(projectRoot));
   },
-  resolveTimeout: (raw: number | undefined) => clampTurnTimeoutMs(raw ?? 120_000),
+  resolveTimeout: (_raw: number | undefined, params: { timeout_ms?: number }) => clampTurnTimeoutMs(params.timeout_ms ?? 120_000),
   timeoutHint: "Execution timeout in milliseconds (default 120000).",
   abortGuard: (signal?: AbortSignal) => {
     if (signal?.aborted) throw new Error(`[CANCELLED] sbcl turn aborted before start`);

@@ -2823,144 +2823,118 @@
 })();
 
 // jobs.js
+// helpers/jobs.js — async job lane facade (RF-3292..RF-3296, PLAN_ASYNC_MODE §5).
+// Reads go straight to the durable ledger (meta.json / out.log are written by the
+// host via temp file + rename, so a read never sees a torn record). Mutations are
+// REQUESTS the host drains after the turn: the host's JobManager stays the only
+// writer of meta.json. `ack` is a sentinel file, so it needs no host round trip.
 (function () {
   const helpers = globalThis.helpers;
+  const nodeRequire = globalThis.require;
+  const fs = nodeRequire("node:fs");
+  const path = nodeRequire("node:path");
+  const ID = /^J[0-9]+$/;
 
-  /** Read the ledger dir from the project root (injected at session start). */
-  function ledgerDir() {
-    return helpers.__ledgerDir || ".agent/jobs";
+  function dir() {
+    return process.env.POLYREPL_JOBS_DIR || path.join(process.cwd(), ".agent", "jobs");
   }
 
-  function metaPath(id) {
-    return `${ledgerDir()}/${id}/meta.json`;
+  function checkId(id) {
+    if (typeof id !== "string" || !ID.test(id)) throw new Error("jobs: invalid job id " + JSON.stringify(id));
+    return id;
   }
 
-  function logPath(id) {
-    return `${ledgerDir()}/${id}/out.log`;
-  }
-
-  async function readJSON(path) {
+  function readRecord(id) {
+    const base = path.join(dir(), checkId(id));
+    let record;
     try {
-      const res = await fetch(path);
-      if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
+      record = JSON.parse(fs.readFileSync(path.join(base, "meta.json"), "utf8"));
+    } catch (e) {
+      throw new Error("jobs: unknown job " + id);
     }
+    if (!record.acked && fs.existsSync(path.join(base, "acked"))) record.acked = true;
+    return record;
   }
 
-  async function writeJSON(path, data) {
-    try {
-      await fetch(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-      return true;
-    } catch {
-      return false;
-    }
+  function request(payload) {
+    const reqDir = path.join(dir(), "requests");
+    fs.mkdirSync(reqDir, { recursive: true });
+    const name = Date.now() + "-" + process.pid + "-" + Math.random().toString(16).slice(2, 10) + ".json";
+    const tmp = path.join(reqDir, "." + name + ".tmp");
+    fs.writeFileSync(tmp, JSON.stringify(payload) + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, path.join(reqDir, name));
+    return name;
   }
+  helpers.__jobsRequest = request;
 
-  helpers.def("jobs", "read", "Read a job's meta.json.",
+  helpers.def("jobs", "list", "All job records in the ledger, oldest first.", [], function () {
+    let ids;
+    try { ids = fs.readdirSync(dir()).filter((n) => ID.test(n)); } catch (e) { return []; }
+    const out = [];
+    for (const id of ids) {
+      try { out.push(readRecord(id)); } catch (e) { /* record still being created */ }
+    }
+    return out.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  });
+
+  helpers.def("jobs", "output", "{ record, output } of a job; output is its out.log so far.",
     [{ name: "id", type: "string", required: true }],
-    async function (a) {
-      return await readJSON(metaPath(a.id));
-    });
-
-  helpers.def("jobs", "list", "List running jobs.",
-    [],
-    async function () {
-      const dir = ledgerDir();
-      try {
-        const res = await fetch(dir);
-        if (!res.ok) return [];
-        const listing = await res.json();
-        const out = [];
-        for (const entry of listing) {
-          if (entry.name.endsWith("/meta.json")) {
-            const meta = await readJSON(`${dir}/${entry.name}`);
-            if (meta) out.push(meta);
-          }
-        }
-        return out;
-      } catch {
-        return [];
-      }
-    });
-
-  helpers.def("jobs", "ack", "Mark a completed job as acked (idempotent).",
-    [{ name: "id", type: "string", required: true }],
-    async function (a) {
-      const path = metaPath(a.id);
-      const meta = await readJSON(path);
-      if (!meta) throw new Error("not found");
-      if (meta.acked) return meta;
-      meta.acked = true;
-      meta.seq = (meta.seq || 0) + 1;
-      await writeJSON(path, meta);
-      return meta;
-    });
-
-  helpers.def("jobs", "output", "Return { record, output } with accumulated out.log.",
-    [{ name: "id", type: "string", required: true }],
-    async function (a) {
-      const path = metaPath(a.id);
-      const meta = await readJSON(path);
-      if (!meta) throw new Error("not found");
+    function (a) {
+      const record = readRecord(a.id);
       let output = "";
-      try {
-        const res = await fetch(logPath(a.id));
-        if (res.ok) output = await res.text();
-      } catch { /* ignore */ }
-      return { record: meta, output };
+      try { output = fs.readFileSync(path.join(dir(), a.id, "out.log"), "utf8"); } catch (e) { /* no output yet */ }
+      return { record: record, output: output };
     });
 
-  helpers.def("jobs", "wait", "Wait until the job reaches a terminal state (returns the final record).",
+  helpers.def("jobs", "wait", "Promise of the job's record once it is no longer running (rejects after timeout_ms).",
+    [{ name: "id", type: "string", required: true }, { name: "timeout_ms", type: "number", required: false }],
+    function (a) {
+      const limit = Number.isFinite(a.timeout_ms) ? a.timeout_ms : 60000;
+      const deadline = Date.now() + limit;
+      return new Promise(function (resolve, reject) {
+        (function poll() {
+          let record;
+          try { record = readRecord(a.id); } catch (e) { reject(e); return; }
+          if (record.status !== "running") { resolve(record); return; }
+          if (Date.now() >= deadline) { reject(new Error("jobs.wait: " + a.id + " still running after " + limit + " ms")); return; }
+          setTimeout(poll, 100);
+        })();
+      });
+    });
+
+  helpers.def("jobs", "ack", "Mark a finished job as consumed so [QUEUE] stops listing it (idempotent).",
     [{ name: "id", type: "string", required: true }],
-    async function (a) {
-      const path = metaPath(a.id);
-      while (true) {
-        const meta = await readJSON(path);
-        if (!meta) throw new Error("not found");
-        if (meta.status !== "running") return meta;
-        await new Promise((r) => setTimeout(r, 200));
-      }
+    function (a) {
+      const record = readRecord(a.id);
+      if (record.status === "running") throw new Error("jobs.ack: " + a.id + " is still running");
+      fs.writeFileSync(path.join(dir(), a.id, "acked"), "", { mode: 0o600 });
+      record.acked = true;
+      return record;
     });
 
-  helpers.def("jobs", "kill", "Kill a job with an optional reason.",
-    [{ name: "id", type: "string", required: true }, { name: "reason", type: "string", required: false }],
-    async function (a) {
-      const path = metaPath(a.id);
-      const meta = await readJSON(path);
-      if (!meta) throw new Error("not found");
-      meta.status = "killed";
-      meta.reason = a.reason || "shutdown";
-      meta.seq = (meta.seq || 0) + 1;
-      meta.finishedAt = new Date().toISOString();
-      meta.mergeState = "discarded";
-      await writeJSON(path, meta);
-      return meta;
+  helpers.def("jobs", "kill", "Ask the host to kill a running job (applied when this turn ends).",
+    [{ name: "id", type: "string", required: true }],
+    function (a) {
+      readRecord(a.id);
+      request({ op: "kill", id: a.id });
+      return true;
     });
 })();
 
 // test.js
+// helpers/test.js — test.run (RF-3291/RF-3292): tests ALWAYS run in the async test lane.
+// The host drains the request after the turn, admits it as the queue's single test job
+// and reports it in [QUEUE]; read the result with helpers.jobs.output(id).
 (function () {
   const helpers = globalThis.helpers;
 
-  /** Run a test command asynchronously via the test lane.
-   * Returns a Promise that resolves to the admission summary:
-   * { jobId, command, accepted, deduped, evicted }. */
-  async function testRun(command, revision) {
-    // Emit the special marker that the turn pipeline recognizes.
-    const marker = `POLYREPL_TEST_RUN:${JSON.stringify(command)}`;
-    const revMarker = revision ? `POLYREPL_TEST_REV:${JSON.stringify(revision)}` : "";
-    return { marker, revMarker, command, revision };
-  }
-
-  helpers.def("test", "run", "Run a test command in the async test lane.",
-    [
-      { name: "command", type: "string", required: true },
-      { name: "revision", type: "string", required: false },
-    ],
-    async function (a) {
-      return await testRun(a.command, a.revision);
+  helpers.def("test", "run", "Queue a test command in the async test lane; the job id appears in [QUEUE].",
+    [{ name: "command", type: "string", required: true }, { name: "revision", type: "string", required: false }],
+    function (a) {
+      if (typeof a.command !== "string" || a.command.trim() === "") throw new Error("test.run: command must be a non-empty string");
+      const revision = typeof a.revision === "string" ? a.revision : null;
+      helpers.__jobsRequest({ op: "test", command: a.command, revision: revision });
+      return { queued: true, command: a.command, revision: revision };
     });
 })();
 

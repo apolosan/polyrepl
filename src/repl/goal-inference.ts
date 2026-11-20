@@ -2,7 +2,7 @@
 // RF-3215..RF-3218 / RNF-3206 — bounded inference + completion gate.
 // Pure prompt/parser with an injected llmQuery (Strategy); failure is an explicit
 // notice, never an invented objective or silent completion.
-import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./tool-active-state.js";
 import { validateCriteria, validateGoalText } from "./goal-state.js";
 
 export const GOAL_PROMPT_EVIDENCE_CAP = 1500;

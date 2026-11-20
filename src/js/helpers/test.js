@@ -1,22 +1,15 @@
+// helpers/test.js — test.run (RF-3291/RF-3292): tests ALWAYS run in the async test lane.
+// The host drains the request after the turn, admits it as the queue's single test job
+// and reports it in [QUEUE]; read the result with helpers.jobs.output(id).
 (function () {
   const helpers = globalThis.helpers;
 
-  /** Run a test command asynchronously via the test lane.
-   * Returns a Promise that resolves to the admission summary:
-   * { jobId, command, accepted, deduped, evicted }. */
-  async function testRun(command, revision) {
-    // Emit the special marker that the turn pipeline recognizes.
-    const marker = `POLYREPL_TEST_RUN:${JSON.stringify(command)}`;
-    const revMarker = revision ? `POLYREPL_TEST_REV:${JSON.stringify(revision)}` : "";
-    return { marker, revMarker, command, revision };
-  }
-
-  helpers.def("test", "run", "Run a test command in the async test lane.",
-    [
-      { name: "command", type: "string", required: true },
-      { name: "revision", type: "string", required: false },
-    ],
-    async function (a) {
-      return await testRun(a.command, a.revision);
+  helpers.def("test", "run", "Queue a test command in the async test lane; the job id appears in [QUEUE].",
+    [{ name: "command", type: "string", required: true }, { name: "revision", type: "string", required: false }],
+    function (a) {
+      if (typeof a.command !== "string" || a.command.trim() === "") throw new Error("test.run: command must be a non-empty string");
+      const revision = typeof a.revision === "string" ? a.revision : null;
+      helpers.__jobsRequest({ op: "test", command: a.command, revision: revision });
+      return { queued: true, command: a.command, revision: revision };
     });
 })();

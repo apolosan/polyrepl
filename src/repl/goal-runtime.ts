@@ -1,6 +1,6 @@
 // src/repl/goal-runtime.ts
 // RF-3222/RF-3223 — model-visible GOAL block and completion release.
-import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./tool-active-state.js";
 import { evaluateCompletion, type GoalLlmQuery } from "./goal-inference.js";
 import { goalResultBlock, type GoalState } from "./goal-state.js";
 

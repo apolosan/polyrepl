@@ -65,11 +65,13 @@ export interface EnvelopeInput {
    * ENVELOPE_CANONICAL_LABELS so legacy envelopes still parse).
    */
   dump?: EnvelopeDump;
-  /** RF-3275: queue status — always rendered on every turn. */
+  /** RF-3275: queue status — rendered on every turn while async mode is on; absent = no [QUEUE]. */
   queue?: {
-    running: string[];
-    test: string | null;
-    completed: Array<{ id: string; status: string; acked: boolean }>;
+    running?: string[];
+    test?: string | null;
+    completed?: Array<{ id: string; status: string; acked?: boolean }>;
+    /** RF-ASYNC-06: outcomes of the helper requests drained after the previous turn. */
+    notes?: string[];
   };
 }
 interface EnvelopeSection {
@@ -79,7 +81,7 @@ interface EnvelopeSection {
    * vocabulary. The READER (ParsedSection.label: string) still accepts a
    * legacy `## [DUMP]` header from envelopes built before the section retired.
    */
-  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "LEARNING" | "STATE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "END";
+  label: "ENV" | "MCP" | "HELPERS" | "SITUATION" | "LEARNING" | "STATE" | "QUEUE" | "INPUT" | "RECOMMENDED_ACTIONS" | "OUTPUT" | "REFLECTION" | "CONTEXT" | "END";
   /** Markdown body for this section (no surrounding fence). */
   body: string;
   /** Optional syntax hint for fenced code blocks (e.g. "lua", "text"). */
@@ -116,7 +118,7 @@ export const ENVELOPE_CANONICAL_LABELS = [
   // every RENDERED section (RF-CONF-06). A legacy `## [DUMP]` header still
   // resolves at parse time through parseEnvelopeSections' `?? bareLabel`
   // fallback, so pre-change envelopes remain readable.
-  "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "QUEUE", "INPUT",
+  "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "INPUT",
   "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "END",
 ] as const;
 
@@ -200,22 +202,35 @@ function resolveStrictFollow(input: EnvelopeInput, opts: { projectRoot?: string 
 
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
 
-/** RF-3275: builds the [QUEUE] body — always rendered, even when empty. */
-function buildQueueBody(queue: EnvelopeInput["queue"]): string {
+/** RNF-3271: at most this many unacked completions are listed. */
+const MAX_QUEUE_COMPLETED = 20;
+
+/** RF-3275/RF-3278: [QUEUE] body — one summary line, then one line per unacked completion. */
+export function buildQueueBody(queue: NonNullable<EnvelopeInput["queue"]>): string {
   const locale = recallLocale();
   const t = (key: string) => {
     const catalogs = _CATALOGS_LABELS as unknown as Record<string, Record<string, string>>;
     return catalogs[locale]?.[key] ?? key;
   };
-  const running = queue?.running?.length ? queue.running.join(", ") : t("queue.none");
-  const test = queue?.test ?? t("queue.none");
-  const completed = queue?.completed?.length
-    ? queue.completed
-        .filter((c) => !c.acked)
-        .map((c) => `${c.id}(${c.status})`)
-        .join(", ")
-    : t("queue.none");
-  return `${t("queue.running")}: ${running}  ${t("queue.test")}: ${test}  ${t("queue.completed")}: ${completed}`;
+  const running = queue.running?.length ? queue.running.join(", ") : t("queue.none");
+  const test = queue.test ?? t("queue.none");
+  const pending = (queue.completed ?? []).filter((c) => c.acked !== true).slice(0, MAX_QUEUE_COMPLETED);
+  const completed = pending.length
+    ? pending.map((c) => `${t("queue.completed")}: ${c.id}(${c.status})`)
+    : [`${t("queue.completed")}: ${t("queue.none")}`];
+  return [`${t("queue.running")}: ${running}  ${t("queue.test")}: ${test}`, ...completed, ...(queue.notes ?? [])].join("\n");
+}
+
+/** RF-3276/RF-ASYNC-07: host-side [QUEUE] insertion right after [STATE] (before [END] when [STATE] is absent). */
+export function insertQueueSection(envelope: string, queue: NonNullable<EnvelopeInput["queue"]>): string {
+  const block = renderSection({ label: "QUEUE", body: buildQueueBody(queue), lang: "text" });
+  const stateAt = envelope.indexOf(`## [${t("env.section.STATE")}]`);
+  const nextAt = stateAt < 0 ? -1 : envelope.indexOf("\n## [", stateAt + 1);
+  if (nextAt < 0) {
+    const endAt = envelope.lastIndexOf(`## [${t("env.section.END")}]`);
+    return endAt < 0 ? `${envelope}\n\n${block}` : `${envelope.slice(0, endAt)}${block}\n\n${envelope.slice(endAt)}`;
+  }
+  return `${envelope.slice(0, nextAt + 1)}${block}\n\n${envelope.slice(nextAt + 1)}`;
 }
 
 export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
@@ -283,19 +298,13 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   }
   sections.push(
     { label: "STATE", body: stateBody, lang: "text" },
-  // RF-3275: [QUEUE] section between [STATE] and [INPUT] — always present.
-  sections.push({
-    label: "QUEUE",
-    body: buildQueueBody(input.queue),
-    lang: "text",
-  });
-
+    // RF-3275: [QUEUE] between [STATE] and [INPUT] on every turn while async mode is on;
+    // absent with the flag off so legacy envelopes stay byte-identical.
+    ...(input.queue !== undefined ? [{ label: "QUEUE" as const, body: buildQueueBody(input.queue), lang: "text" as const }] : []),
     // RF-202: the fence language MUST follow the active backend — a hardcoded
     // "lua" here made every Python turn render as Lua (the recurring "invokes
     // the Lua REPL" complaint was this lie; routing was already correct).
-    sections.push({
-      label: "INPUT",
-      body: input.input,
+    { label: "INPUT", body: input.input,
       // RF-SH-025 + SHREPL_PLAN: shell/bash REPL maps to the "bash" fence language
       // (Markdown convention) so snippets render with bash syntax highlighting in TUI / logs.
       lang: "lua" in input.env ? "lua"
@@ -303,11 +312,10 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
         : input.env.lang === "julia" ? "julia"
         : input.env.lang === "lisp" ? "lisp"
         : input.env.lang === "shell" ? "bash"
-        : "python",
-    }),
-    if (input.recommendedActions !== undefined && input.recommendedActions !== "") {
-      sections.push({ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const });
-    },
+        : "python" },
+    ...(input.recommendedActions !== undefined && input.recommendedActions !== ""
+      ? [{ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const }]
+      : []),
     { label: "OUTPUT", body: input.output, lang: "text" },
     ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice({ strict: input.strictFollowReflection === true })}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),
@@ -354,7 +362,7 @@ export function insertGoalSection(envelope: string, body: string): string {
 }
 
 /** RF-3222 / RF-MEM-06: insert a host-side section (canonical label, localized header) before `## [END]`. */
-export function insertSectionBeforeEnd(envelope: string, label: "GOAL" | "MEMORY", body: string): string {
+export function insertSectionBeforeEnd(envelope: string, label: "GOAL" | "MEMORY" | "OUTPUT", body: string): string {
   const block = renderSection({ label: label as EnvelopeSection["label"], body, lang: "text" });
   const endHeader = `## [${t("env.section.END")}]`;
   const at = envelope.lastIndexOf(endHeader);

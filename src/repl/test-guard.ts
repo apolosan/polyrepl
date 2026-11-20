@@ -59,14 +59,13 @@ function stripCommentsAndStrings(code: string): string {
       if (ch === "*" && next === "/") { inBlockComment = false; i += 2; continue; }
       i += 1; continue;
     }
+    // Quoted literals are data: blank their contents. Templates stay, since $`...` runs a command.
     if (inSingleQuote) {
-      out += ch;
-      if (ch === "\'" && code[i - 1] !== "\\") inSingleQuote = false;
+      if (ch === "\'" && code[i - 1] !== "\\") { inSingleQuote = false; out += ch; } else out += " ";
       i += 1; continue;
     }
     if (inDoubleQuote) {
-      out += ch;
-      if (ch === "\"" && code[i - 1] !== "\\") inDoubleQuote = false;
+      if (ch === "\"" && code[i - 1] !== "\\") { inDoubleQuote = false; out += ch; } else out += " ";
       i += 1; continue;
     }
     if (inTemplate) {
@@ -89,18 +88,24 @@ function stripCommentsAndStrings(code: string): string {
  * NOT wrapped in helpers.test.run.
  */
 export function isTestExecutorCall(code: string): boolean {
-  if (!code || typeof code !== "string") return false;
+  return findTestExecutorCall(code) !== null;
+}
+
+/** RF-ASYNC-09: the matched raw test-runner invocation, or null (feeds the refusal message). */
+export function findTestExecutorCall(code: string): string | null {
+  if (!code || typeof code !== "string") return null;
   const stripped = stripCommentsAndStrings(code);
-  if (HELPER_TEST_RUN.test(stripped)) return false;
+  if (HELPER_TEST_RUN.test(stripped)) return null;
   for (const pattern of TEST_EXECUTOR_PATTERNS) {
-    if (pattern.test(stripped)) return true;
+    const match = pattern.exec(stripped);
+    if (match) return match[0].replace(/^\$`/, "");
   }
-  return false;
+  return null;
 }
 
 /**
  * Builds the teaching refusal message.
  */
 export function buildRefusalMessage(detected: string): string {
-  return `Test executor detected (${detected}). Use helpers.test.run(command) to run tests asynchronously.`;
+  return `Test executor detected (${detected}); use helpers.test.run(command) to run tests asynchronously.`;
 }

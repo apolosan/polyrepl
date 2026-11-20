@@ -2,8 +2,8 @@
 // RF-CLM-033 (extended): /polyrepl clm annotations <action> command surface.
 // RF-CLM-STD-09: every user-facing string goes through the locale catalogs.
 import { t } from "../i18n/index.js";
-import { makeClmAnnotationId, resolveClmAnnotationSession } from "./annotation-identity.js";
-export { makeClmAnnotationId, resolveClmAnnotationSession } from "./annotation-identity.js";
+import { makeClmAnnotationId, resolveClmAnnotationSession } from "./session-id.js";
+export { makeClmAnnotationId, resolveClmAnnotationSession } from "./session-id.js";
 import {
   addAnnotation,
   archiveAnnotation,
@@ -21,7 +21,7 @@ export interface CommandResult {
   text: string;
 }
 
-export const ANNOTATIONS_HELP = t("clm.annotations.help");
+export let ANNOTATIONS_HELP = t("clm.annotations.help");
 
 function parseFlags(rest: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -37,7 +37,9 @@ function parseFlags(rest: string): Record<string, string> {
 export function runAnnotationsCommand(args: string, explicitSessionId?: string): CommandResult {
   const trimmed = (args ?? "").trim();
   if (trimmed === "") {
-    return { ok: true, text: t("clm.annotations.help") };
+    // Live binding: the exported help always equals the text this call returns (locale may change).
+    ANNOTATIONS_HELP = t("clm.annotations.help");
+    return { ok: true, text: ANNOTATIONS_HELP };
   }
   const parts = trimmed.split(/\s+/);
   const action = parts[0]!;

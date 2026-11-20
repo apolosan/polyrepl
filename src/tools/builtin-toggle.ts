@@ -9,6 +9,7 @@
 //   - locale     [<id>]                           (list or switch UI locale — RF-322/323)
 //   - learning   on|off | top-k <N> | min-samples <N> | mode <knn|xmeans>   (RF-630/633/636, RF-785, RF-2005/2007)
 //   - reflection on|off                           (the [REFLECTION] section — RF-NARR-REG §5.4)
+//   - async      on|off                           (20 s window + job lane — PLAN_ASYNC_MODE, RF-ASYNC-10)
 //   - strict-follow [reflection|recommended_actions] on|off                   (RF-SF-01..04)
 //   - libraries  install|status                   (synchronous provisioning — RF-902/RF-903)
 //   - binaries   install|status                   (toolchain provisioning — RF-BIN-01..07)
@@ -493,6 +494,7 @@ export function buildMenu(api: BuiltinToggleApi, projectRoot?: string): string {
     { token: t("menu.cmd.language"), detail: t("menu.cmd.language.detail") },
     { token: t("menu.cmd.learning"), detail: t("menu.cmd.learning.detail") },
     { token: t("menu.cmd.reflection"), detail: t("menu.cmd.reflection.detail") },
+    { token: t("menu.cmd.async"), detail: t("menu.cmd.async.detail") },
     { token: t("menu.cmd.strictFollow"), detail: t("menu.cmd.strictFollow.detail") },
     { token: t("menu.cmd.goal"), detail: t("menu.cmd.goal.detail") },
     { token: t("menu.cmd.learning.knobs"), detail: t("menu.cmd.learning.knobs.detail") },
@@ -713,6 +715,21 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           recallReflectionActive(reflectionRoot) ? t("notice.reflection.on") : t("notice.reflection.off"),
           "info",
         );
+        return;
+      }
+      // RF-ASYNC-10 (PLAN_ASYNC_MODE §1): `/polyrepl async on|off`, born OFF.
+      const asyncCmd = /^\s*async(\s|$)/i.test(args ?? "")
+        ? (await import("../repl/async-mode.js")).parseAsyncToggle(args ?? "")
+        : { kind: "none" as const };
+      if (asyncCmd.kind === "async") {
+        const { recallAsyncMode, rememberAsyncMode } = await import("../repl/async-mode.js");
+        const asyncRoot = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
+        if (asyncCmd.state === "invalid") {
+          notify(t("notice.async.invalid"), "info");
+          return;
+        }
+        if (asyncCmd.state !== "status") rememberAsyncMode(asyncCmd.state === "on", asyncRoot);
+        notify(recallAsyncMode(asyncRoot) ? t("notice.async.on") : t("notice.async.off"), "info");
         return;
       }
       // RF-SF-01..04: /polyrepl strict-follow [reflection|recommended_actions] on|off

@@ -184,9 +184,11 @@ export function mergeJobNamespace(
   parent: Record<string, unknown>,
   jobId: string,
   laneState: Record<string, unknown>,
-  opts: { status: JobStatus },
+  opts: { status: JobStatus; acked?: boolean },
 ): { state: Record<string, unknown>; merged: boolean; reason?: "not-running" | "no-namespace" } {
-  if (opts.status !== "running") {
+  // RF-3274: a `done` lane merges only while its outcome is explicitly still unconsumed.
+  const mergeable = opts.status === "running" || (opts.status === "done" && opts.acked === false);
+  if (!mergeable) {
     return { state: parent, merged: false, reason: "not-running" };
   }
   const laneJobs = isPlainObject(laneState.jobs) ? laneState.jobs : null;
@@ -394,6 +396,8 @@ export class JobManager {
         outputBytes: 0,
         command: typeof req.command === "string" ? req.command : null,
         revision: typeof req.revision === "string" ? req.revision : null,
+        acked: false,
+        notified: false,
       };
       this.records.set(id, record);
       this.writeMeta(record);
@@ -493,6 +497,18 @@ export class JobManager {
     });
   }
 
+  /** RF-ASYNC-08: persist `notified` once for a terminal job; null when not applicable or already set. */
+  async markNotified(id: string): Promise<JobRecord | null> {
+    return this.locked(() => {
+      const record = this.records.get(id);
+      if (!record || record.status === "running" || record.notified) return null;
+      const next: JobRecord = { ...record, notified: true, seq: record.seq + 1 };
+      this.records.set(id, next);
+      this.writeMeta(next);
+      return { ...next };
+    });
+  }
+
   /** RF-3272: return the record plus accumulated out.log content. */
   async output(id: string): Promise<{ record: JobRecord; output: string } | null> {
     return this.locked(() => {
@@ -515,7 +531,8 @@ export class JobManager {
         const r = this.records.get(id);
         if (!r) return reject(new Error("unknown job " + id));
         if (r.status !== "running") return resolve({ ...r });
-        setImmediate(check);
+        // setImmediate here spun a core for the whole job budget (up to 30 min).
+        setTimeout(check, 25);
       };
       check();
     });

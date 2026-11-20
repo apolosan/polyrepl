@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# SHREPL test helper (RF-3291) — runs a test command in the async test lane.
-# Loaded at session start from src/shell/helpers/*.sh (glob order).
+# SHREPL test helper (RF-3291) — tests ALWAYS run in the async test lane: the host drains
+# the request after the turn and lists the job in [QUEUE]; read it with jobs_output.
 
-# Run a test command asynchronously via the test lane.
-# Returns a JSON summary: { jobId, command, accepted, deduped, evicted }.
+# test_run <command> [revision]
 test_run() {
-  local cmd="$1"
-  local rev="${2:-}"
-  # The bridge will intercept this and route to the test lane.
-  # We emit a special marker that the turn-pipeline recognizes.
-  printf 'POLYREPL_TEST_RUN:%s\n' "$(printf '%s' "$cmd" | jq -Rs .)"
-  if [[ -n "$rev" ]]; then
-    printf 'POLYREPL_TEST_REV:%s\n' "$(printf '%s' "$rev" | jq -Rs .)"
-  fi
+  [[ -n "${1:-}" ]] || { echo "test_run: command must be non-empty" >&2; return 1; }
+  local cmd rev="null"
+  cmd="$(_jobs_json_str "$1")" || return 1
+  if [[ -n "${2:-}" ]]; then rev="$(_jobs_json_str "$2")" || return 1; fi
+  _jobs_request "{\"op\":\"test\",\"command\":$cmd,\"revision\":$rev}" && echo "test_run: queued"
 }

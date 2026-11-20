@@ -74,18 +74,10 @@ export function activateRepl(
   // active toolset to the model is invalidated.
   const next = hadTarget ? before : [...before, target];
   api.setActiveTools(next);
-  rememberLanguage(lang, projectRoot);
-  return hadTarget
-    ? {
-        changed: false,
-        message: t("repl.selected", { label: BACKEND_LABELS[lang] }),
-        activeRepl: lang,
-      }
-    : {
-        changed: true,
-        message: t("repl.selected", { label: BACKEND_LABELS[lang] }),
-        activeRepl: lang,
-      };
+  const asyncOff = rememberLanguage(lang, projectRoot);
+  const message = t("repl.selected", { label: BACKEND_LABELS[lang] })
+    + (asyncOff ? "\n" + t("notice.async.auto_off", { label: BACKEND_LABELS[lang] }) : "");
+  return { changed: !hadTarget, message, activeRepl: lang };
 }
 
 /**

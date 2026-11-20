@@ -24,6 +24,7 @@ import {
 import { classifyMessage, renderTurn } from "./jupyter-parser.js";
 import { MirrorStore } from "../clm/mirror-store.js";
 import { isClmEnabled } from "../clm/config.js";
+import { isTurnPromoted } from "./async-mode.js";
 export interface SessionOptions {
   projectRoot: string;
   luaBin?: string;
@@ -350,6 +351,8 @@ export class ReplSession {
 
   /** RNF-03/RF-03: serialises AGENT_STATE to disk; returns dump metadata. */
   async persistSnapshot(opts: ExecuteOptions): Promise<SnapshotInfo> {
+    // RF-ASYNC-15: turns that ran after this one already persisted newer state.
+    if (isTurnPromoted()) throw new Error("AGENT_STATE dump skipped: turn was promoted to an async job (its state is not merged)");
     await this.ensureAlive();
     fs.mkdirSync(path.dirname(this.snapshotPath), { recursive: true });
     const nonce = randomNonce();

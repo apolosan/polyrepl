@@ -1,11 +1,31 @@
 // src/clm/debug.ts
-// P-08: CLM debug-log path and rotation facade. RF-CLM-STD-11: the rotation
-// algorithm itself lives in debug-rotation.ts; the sync and async surfaces are
-// both thin wrappers over that single implementation.
+// P-08: CLM debug-log path and rotation facade. RF-CLM-STD-11: ONE rotation
+// implementation (rotateDebugLogAt, below; debug-rotation.ts re-exports it) behind
+// both the sync and async surfaces.
+import * as fs from "node:fs";
 import * as path from "node:path";
-import { MAX_DEBUG_LOG_BYTES, rotateDebugLogAt } from "./debug-rotation.js";
 
-export { MAX_DEBUG_LOG_BYTES } from "./debug-rotation.js";
+export const MAX_DEBUG_LOG_BYTES = 1024 * 1024;
+
+export function rotateDebugLogAt(logPath: string): void {
+  try {
+    const stat = fs.statSync(logPath);
+    if (!stat.isFile() || stat.size < MAX_DEBUG_LOG_BYTES) return;
+  } catch {
+    return;
+  }
+  const backup = `${logPath}.1`;
+  try {
+    fs.unlinkSync(backup);
+  } catch {
+    /* no previous backup */
+  }
+  try {
+    fs.renameSync(logPath, backup);
+  } catch (e) {
+    console.warn(`polyrepl: failed to rotate CLM debug log at ${logPath}`, e);
+  }
+}
 
 export async function rotateDebugLog(logPath: string): Promise<void> {
   rotateDebugLogAt(logPath);
