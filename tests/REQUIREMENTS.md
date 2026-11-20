@@ -2099,3 +2099,43 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §5 (promotion, queue rules), §6 item 4 (`src
 | **RF-GOAL-ENVELOPE-05** | The `[GOAL]`/`[OBJETIVO]` result block for an agent without a goal is empty even when another agent has an active one. | `tests/unit/repl/goal-agent-isolation.test.ts` |
 | **RF-GOAL-LEGACY-06** | A pre-existing global goal seeds an agent file once and is never rewritten by agent-scoped operations. | `tests/unit/repl/goal-agent-isolation.test.ts` |
 | **RF-GOAL-TTL-07** | Agent files older than seven days are pruned at session open; fresh files survive. | `tests/unit/repl/goal-agent-isolation.test.ts` |
+
+## 2026-11-20 — Async mode Phase 3 (RF-3270..RF-3297, RNF-3270..RNF-3282)
+
+Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-3270** | The job record gains `acked` and `notified` booleans defaulting to false; present on running and terminal records. | `tests/unit/repl/jobs-ack-notified.test.ts` |
+| **RF-3271** | `jobs.ack(id)` marks `acked=true` idempotently; second ack is a no-op; ack on unknown id returns null; ack on running job is refused. | `tests/unit/repl/jobs-ack-notified.test.ts` |
+| **RF-3272** | `jobs.output(id)` returns the full record plus accumulated `out.log` content; works on running and terminal jobs; unknown id returns null. | `tests/unit/repl/jobs-ack-notified.test.ts` |
+| **RF-3273** | `jobs.wait(id)` resolves when the job reaches a terminal state; immediate resolve for already-terminal jobs; multiple concurrent waits all resolve; unknown id rejects. | `tests/unit/repl/jobs-ack-notified.test.ts` |
+| **RF-3274** | The `acked` flag gates the merge: an acked job never merges its dump; a non-acked terminal job merges. | `tests/unit/repl/jobs-ack-notified.test.ts` |
+| **RF-3275** | The envelope gains a `[QUEUE]` section rendered on EVERY turn (even empty: "running: none  test: none"); running jobs listed by id; test job shown as "test: J2"; completed unacked jobs shown with status. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RF-3276** | `[QUEUE]` section order is between `[STATE]` and `[INPUT]`. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RF-3277** | i18n: en-US (`QUEUE`, `running`, `test`, `completed`) and pt-BR (`FILA`, `em execução`, `teste`, `concluídos`) via `t("queue.*")`. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RF-3278** | Completed jobs (done/failed/killed/evicted) persist in `[QUEUE]` until `acked`; failed and killed also persist. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RF-3279** | The `queue` input object is optional and defaults to empty; partial objects work. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RF-3280** | `notifyCompletedJobs` writes `notified=true` on the record BEFORE calling `sendMessage`; a record already notified is not pushed again. | `tests/unit/repl/job-notify.test.ts` |
+| **RF-3281** | Test jobs push with `deliverAs: "followUp"` + `triggerTurn: true`; all others (task, killed, evicted) push with `deliverAs: "nextTurn"` + `triggerTurn: false`. | `tests/unit/repl/job-notify.test.ts` |
+| **RF-3282** | `hasPendingMessages() === true` suppresses push and leaves `notified=false`; `isIdle() === false` does NOT suppress. | `tests/unit/repl/job-notify.test.ts` |
+| **RF-3283** | `waitForIdle()` is NEVER called from the notify handler. | `tests/unit/repl/job-notify.test.ts` |
+| **RF-3284** | `sendMessage` errors are caught, `notified` stays true, and the loop continues. | `tests/unit/repl/job-notify.test.ts` |
+| **RF-3285** | `notified` is written for all completed records before any `sendMessage` (atomic in the event loop). | `tests/unit/repl/job-notify.test.ts` |
+| **RF-3286** | Known test runners detected: vitest, bun test, pytest, cargo test, go test, jest (direct calls, template literals, await). | `tests/unit/repl/test-executor-guard.test.ts` |
+| **RF-3287** | `helpers.test.run("...")` is NOT detected as a raw executor (the safe path). | `tests/unit/repl/test-executor-guard.test.ts` |
+| **RF-3288** | False positives rejected: bare words, comments, strings, imports, variable refs (plan table). | `tests/unit/repl/test-executor-guard.test.ts` |
+| **RF-3289** | False negatives caught: `vitest.run()`, `$`vitest run``, `bun.test()`, `pytest.main()`, `cargo.test()`, `go.test()`, `jest.run()` (plan table). | `tests/unit/repl/test-executor-guard.test.ts` |
+| **RF-3290** | Refusal message teaches `helpers.test.run` and names the detected runner. | `tests/unit/repl/test-executor-guard.test.ts` |
+| **RF-3291** | Shell helpers expose `jobs.ack`, `jobs.output`, `jobs.wait`, `jobs.list`, `jobs.kill`, `test.run`. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RF-3292** | JS helpers expose `jobs.ack`, `jobs.output`, `jobs.wait`, `jobs.list`, `jobs.kill`, `test.run`. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RF-3293** | `jobs.ack(id)` returns the record with `acked=true` (shell via jq, JS via JSON.parse). | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RF-3294** | `jobs.output(id)` returns `{ record, output }` with accumulated `out.log`. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RF-3295** | `jobs.wait(id)` resolves when terminal (shell polls meta.json, JS returns Promise). | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RF-3296** | `jobs.list()` and `jobs.kill(id, reason?)` present in both languages. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RF-3297** | Lua/Python/Julia/SBCL do NOT receive these helpers in Phase 3 (Phase 4). | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+| **RNF-3270** | `ack`, `output`, `wait` are non-blocking and complete in <50 ms. | `tests/unit/repl/jobs-ack-notified.test.ts` |
+| **RNF-3271** | `[QUEUE]` section renders 50 running jobs in <5 ms; completed list capped at 20 in display. | `tests/unit/repl/jobs-queue-envelope.test.ts` |
+| **RNF-3280** | `notifyCompletedJobs` processes 20 records in <10 ms. | `tests/unit/repl/job-notify.test.ts` |
+| **RNF-3281** | Test executor check runs 100 times in <5 ms. | `tests/unit/repl/test-executor-guard.test.ts` |
+| **RNF-3282** | Shell and JS helper source generates in <2 ms each. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |

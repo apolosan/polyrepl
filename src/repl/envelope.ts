@@ -23,14 +23,26 @@ import { buildEnvelopeViaCoreSync } from "../wasm/sync-ops.js";
 /** S14 (RF-736): hard budget for the [ENV] body, measured in bytes. */
 export const ENV_MAX_BYTES = 240;
 
+/** RF-3275: envelope environment payload — one variant per language. */
+export type EnvelopeEnv =
+  | { /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */ libs?: string; lua: string; rep: string; polyrepl: string }
+  | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string }
+  | { lang: "js"; node: string; rep: string; polyrepl: string }
+  | { lang: "julia"; node: string; rep: string; polyrepl: string }
+  | { lang: "lisp"; node: string; rep: string; polyrepl: string }
+  | { lang: "shell"; bash: string; node: string; rep: string; polyrepl: string };
+
+/*** RF-UX-NODUMP: snapshot bookkeeping type. */
+export type EnvelopeDump =
+  | { ok: true; path: string; bytes: number; keyCount: number; shared?: { path: string; keys: number; removed?: number } | { path: string; error: string } }
+  | { ok: false; reason: string };
+
 export interface EnvelopeInput {
   /** RF-2003: [SITUATION] body (RLM interpretation of the execution environment, <= 2000 chars). */
   situation?: string;
   /** RF-2008: [RECOMMENDED_ACTIONS] body (top-K pairs + advisory notice). */
   recommendedActions?: string;
-  env: {
-    /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */
-    libs?: string; lua: string; rep: string; polyrepl: string } | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string } | { lang: "js"; node: string; rep: string; polyrepl: string } | { lang: "julia"; node: string; rep: string; polyrepl: string } | { lang: "lisp"; node: string; rep: string; polyrepl: string } | { lang: "shell"; bash: string; node: string; rep: string; polyrepl: string };
+  env: EnvelopeEnv;
   stateKeys: string[];
   agentVersion: number;
   input: string;
@@ -52,16 +64,13 @@ export interface EnvelopeInput {
    * since RF-UX-NODUMP — the [DUMP] section was retired (kept in
    * ENVELOPE_CANONICAL_LABELS so legacy envelopes still parse).
    */
-  dump?: 
-    | {
-      ok: true;
-      path: string;
-      bytes: number;
-      keyCount: number;
-      /** RF-XLANG-04: canonical cross-REPL merge report (absent when unused). */
-      shared?: { path: string; keys: number; removed?: number } | { path: string; error: string };
-    }
-    | { ok: false; reason: string };
+  dump?: EnvelopeDump;
+  /** RF-3275: queue status — always rendered on every turn. */
+  queue?: {
+    running: string[];
+    test: string | null;
+    completed: Array<{ id: string; status: string; acked: boolean }>;
+  };
 }
 interface EnvelopeSection {
   /**
@@ -107,7 +116,7 @@ export const ENVELOPE_CANONICAL_LABELS = [
   // every RENDERED section (RF-CONF-06). A legacy `## [DUMP]` header still
   // resolves at parse time through parseEnvelopeSections' `?? bareLabel`
   // fallback, so pre-change envelopes remain readable.
-  "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "INPUT",
+  "ENV", "MCP", "HELPERS", "SITUATION", "LEARNING", "STATE", "QUEUE", "INPUT",
   "RECOMMENDED_ACTIONS", "OUTPUT", "REFLECTION", "CONTEXT", "END",
 ] as const;
 
@@ -190,6 +199,25 @@ function resolveStrictFollow(input: EnvelopeInput, opts: { projectRoot?: string 
 }
 
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
+
+/** RF-3275: builds the [QUEUE] body — always rendered, even when empty. */
+function buildQueueBody(queue: EnvelopeInput["queue"]): string {
+  const locale = recallLocale();
+  const t = (key: string) => {
+    const catalogs = _CATALOGS_LABELS as unknown as Record<string, Record<string, string>>;
+    return catalogs[locale]?.[key] ?? key;
+  };
+  const running = queue?.running?.length ? queue.running.join(", ") : t("queue.none");
+  const test = queue?.test ?? t("queue.none");
+  const completed = queue?.completed?.length
+    ? queue.completed
+        .filter((c) => !c.acked)
+        .map((c) => `${c.id}(${c.status})`)
+        .join(", ")
+    : t("queue.none");
+  return `${t("queue.running")}: ${running}  ${t("queue.test")}: ${test}  ${t("queue.completed")}: ${completed}`;
+}
+
 export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   // RF-320: cap the displayed key list at MAX_DISPLAY_KEYS so a large AGENT_STATE
   // does not pollute the [PYREPL] / [LUAREPL] envelope output. The total
@@ -255,10 +283,19 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
   }
   sections.push(
     { label: "STATE", body: stateBody, lang: "text" },
+  // RF-3275: [QUEUE] section between [STATE] and [INPUT] — always present.
+  sections.push({
+    label: "QUEUE",
+    body: buildQueueBody(input.queue),
+    lang: "text",
+  });
+
     // RF-202: the fence language MUST follow the active backend — a hardcoded
     // "lua" here made every Python turn render as Lua (the recurring "invokes
     // the Lua REPL" complaint was this lie; routing was already correct).
-    { label: "INPUT", body: input.input,
+    sections.push({
+      label: "INPUT",
+      body: input.input,
       // RF-SH-025 + SHREPL_PLAN: shell/bash REPL maps to the "bash" fence language
       // (Markdown convention) so snippets render with bash syntax highlighting in TUI / logs.
       lang: "lua" in input.env ? "lua"
@@ -266,10 +303,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
         : input.env.lang === "julia" ? "julia"
         : input.env.lang === "lisp" ? "lisp"
         : input.env.lang === "shell" ? "bash"
-        : "python" },
-    ...(input.recommendedActions !== undefined && input.recommendedActions !== ""
-      ? [{ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const }]
-      : []),
+        : "python",
+    }),
+    if (input.recommendedActions !== undefined && input.recommendedActions !== "") {
+      sections.push({ label: "RECOMMENDED_ACTIONS" as const, body: input.recommendedActions, lang: "text" as const });
+    },
     { label: "OUTPUT", body: input.output, lang: "text" },
     ...(input.reflection !== undefined ? [{ label: "REFLECTION" as const, body: `${input.reflection}\n\n${getReflectionNotice({ strict: input.strictFollowReflection === true })}`, lang: "text" as const }] : []),
     ...(input.context !== undefined ? [{ label: "CONTEXT" as const, body: input.context, lang: "text" as const }] : []),

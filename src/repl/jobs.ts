@@ -65,6 +65,10 @@ export interface JobRecord {
   /** Test-lane identity: command + revision make an admission idempotent. */
   command: string | null;
   revision: string | null;
+  /** RF-3270: agent has consumed this job's outcome (idempotent ack). */
+  acked: boolean;
+  /** RF-3280: a push notification has been attempted for this job. */
+  notified: boolean;
 }
 
 export interface AdmitRequest {
@@ -475,6 +479,48 @@ export class JobManager {
       return { ...next };
     });
   }
+  /** RF-3271: mark a job as acked — idempotent, only for terminal jobs. */
+  async ack(id: string): Promise<JobRecord | null> {
+    return this.locked(() => {
+      const record = this.records.get(id);
+      if (!record) return null;
+      if (record.status === "running") return null;
+      if (record.acked) return { ...record };
+      const next: JobRecord = { ...record, acked: true, seq: record.seq + 1 };
+      this.records.set(id, next);
+      this.writeMeta(next);
+      return { ...next };
+    });
+  }
+
+  /** RF-3272: return the record plus accumulated out.log content. */
+  async output(id: string): Promise<{ record: JobRecord; output: string } | null> {
+    return this.locked(() => {
+      const record = this.records.get(id);
+      if (!record) return null;
+      const logPath = path.join(this.ledgerPath(id), "out.log");
+      let output = "";
+      try { output = fs.readFileSync(logPath, "utf8"); } catch { /* no log yet */ }
+      return { record: { ...record }, output };
+    });
+  }
+
+  /** RF-3273: wait until the job reaches a terminal state. */
+  async wait(id: string): Promise<JobRecord> {
+    const record = this.records.get(id);
+    if (!record) throw new Error("unknown job " + id);
+    if (record.status !== "running") return { ...record };
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        const r = this.records.get(id);
+        if (!r) return reject(new Error("unknown job " + id));
+        if (r.status !== "running") return resolve({ ...r });
+        setImmediate(check);
+      };
+      check();
+    });
+  }
+
 
   async sweepExpired(): Promise<JobRecord[]> {
     return this.locked(() => this.reapExpiredLocked(this.now()));
@@ -669,6 +715,8 @@ export class JobManager {
         continue;
       }
       maxId = Math.max(maxId, Number(match[1]));
+      record.acked = record.acked ?? false;
+      record.notified = record.notified ?? false;
       this.records.set(entry, record);
     }
     this.nextIdNumber = maxId + 1;
@@ -689,6 +737,8 @@ export class JobManager {
         mergeState: "discarded",
         finishedAt: new Date(this.now()).toISOString(),
         seq: record.seq + 1,
+        acked: record.acked ?? false,
+        notified: record.notified ?? false,
       };
       this.records.set(record.id, next);
       try {

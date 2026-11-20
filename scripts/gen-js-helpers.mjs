@@ -54,6 +54,8 @@ export const PACK_ORDER = [
   "learn",
   "skills",
   "libs",
+  "jobs",
+  "test",
   "watch",
   "df",
   "duck",
