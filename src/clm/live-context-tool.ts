@@ -9,7 +9,8 @@ import { redactBody, validateBodySafety } from './redact-body.js';
 import { makeMirrorSnapshot } from './mirror-snapshot.js';
 import { renderContextDocument, applyContextDocument } from './context-document.js';
 import type { ContextDocumentSnapshot } from './types.js';
-import { resolveClmSessionId, type ClmSessionContext } from './session-id.js';
+import { resolveClmAnnotationSession } from './annotation-identity.js';
+import type { ClmSessionContext } from './session-id.js';
 
 const sessionBuffer = new Map<string, ClmEditBuffer>();
 const sessionSnapshot = new Map<string, ContextDocumentSnapshot>();
@@ -21,10 +22,6 @@ export function _resetClmSessionForTests(sessionId: string): void {
 
 export function _setClmSnapshotForTests(sessionId: string, snap: ContextDocumentSnapshot): void {
   sessionSnapshot.set(sessionId, snap);
-}
-
-function currentSessionId(ctx?: ClmSessionContext): string {
-  return resolveClmSessionId(ctx);
 }
 
 function getBuffer(sessionId: string): ClmEditBuffer {
@@ -59,7 +56,7 @@ export const liveContextTool = {
     if (!isClmEnabled()) {
       return { content: [{ type: 'text' as const, text: 'POLYREPL_CLM is off.' }] };
     }
-    const sessionId = currentSessionId(ctx);
+    const sessionId = resolveClmAnnotationSession(ctx);
     const snap = sessionSnapshot.get(sessionId);
     switch (params.op) {
       case 'headers': {
@@ -152,7 +149,7 @@ export function getClmBufferSize(sessionId: string): number {
 
 /** Canonical sessionId resolver — same rule as the tool. */
 export function clmSessionId(ctx?: ClmSessionContext, explicitSessionId?: unknown): string {
-  return resolveClmSessionId(ctx, explicitSessionId);
+  return resolveClmAnnotationSession(ctx, explicitSessionId);
 }
 
 /** Apply a sequence of buffered edit ops to the current snapshot and write

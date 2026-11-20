@@ -3,7 +3,8 @@
 // blocks of the mirrored conversation context.
 import { Type } from "@sinclair/typebox";
 import { isClmEnabled } from "./config.js";
-import { resolveClmSessionId, type ClmSessionContext } from "./session-id.js";
+import { makeClmAnnotationId, resolveClmAnnotationSession } from "./annotation-identity.js";
+import type { ClmSessionContext } from "./session-id.js";
 import {
   addAnnotation,
   listAnnotations,
@@ -31,14 +32,6 @@ export interface LiveContextAnnotateResult {
   details?: Record<string, unknown>;
 }
 
-function currentSessionId(ctx?: ClmSessionContext): string {
-  return resolveClmSessionId(ctx);
-}
-
-function makeId(): string {
-  return "a-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36);
-}
-
 export const liveContextAnnotateTool = {
   name: "live_context_annotate",
   label: "Live Context Annotate",
@@ -52,12 +45,12 @@ export const liveContextAnnotateTool = {
     if (!isClmEnabled()) {
       return { content: [{ type: "text" as const, text: "POLYREPL_CLM is off." }] };
     }
-    const sessionId = currentSessionId(ctx);
+    const sessionId = resolveClmAnnotationSession(ctx);
     if (params.action === "create") {
       if (!params.block_id) throw new Error("create requires block_id");
       const type = params.type as AnnotationType;
       const annotation: Annotation = {
-        id: makeId(),
+        id: makeClmAnnotationId(),
         sessionId,
         blockId: params.block_id,
         type,
