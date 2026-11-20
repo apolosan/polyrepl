@@ -9,6 +9,7 @@
 // + Specification (validateMemoryKey is the single naming spec, enforced in code,
 // never trusted to the prompt). Rejected: a second recall call (user choice:
 // one call per turn) and per-language registration (six copies of one rule).
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
 
 export const MEMORY_MARK = "__memory__";
 /** Closed vocabulary for the LAST key segment: what kind of fact is remembered. */
@@ -86,7 +87,15 @@ export function memoryCatalog(state: Record<string, unknown>): CatalogItem[] {
 }
 
 /** RF-MEM-10: `known` = keys the main agent already saw under the current (session, GOAL); never recalled again. */
-export interface CuratorInput { goal: string; script: string; output: string; now?: () => string; known?: ReadonlySet<string> }
+export interface CuratorInput {
+  goal: string;
+  script: string;
+  output: string;
+  now?: () => string;
+  known?: ReadonlySet<string>;
+  /** RF-GOAL-OFF-04: root for the single GOAL kill-switch evaluator. */
+  projectRoot?: string;
+}
 
 /** RF-MEM-04: one bounded prompt for naming + recall. */
 export function buildCuratorPrompt(input: CuratorInput & { catalog: CatalogItem[] }): string {
@@ -166,6 +175,9 @@ function entryFor(state: Record<string, unknown>, key: string, summary: string, 
 
 /** RF-MEM-02/06/07 + RNF-MEM-01: one provider call; never throws. */
 export async function curateTurn(input: CuratorInput & { state: Record<string, unknown> }, query?: CuratorQuery): Promise<Curation> {
+  if (!isPolyreplActive(input.projectRoot)) {
+    return { saved: null, recall: [], degraded: GOAL_OFF_NOTICE };
+  }
   const { state } = input;
   const catalog = memoryCatalog(state);
   if (!query) return fallback(input, state, catalog, "sub-LLM unavailable — memory named by fallback rule");
@@ -238,7 +250,15 @@ function overlap(question: string, catalog: CatalogItem[]): Array<{ key: string;
 }
 
 /** RF-MEM-11: one provider call; never throws; degrades to term overlap with a notice. */
-export async function answerMemoryQuery(question: string, state: Record<string, unknown>, query?: CuratorQuery): Promise<MemoryAnswer> {
+export async function answerMemoryQuery(
+  question: string,
+  state: Record<string, unknown>,
+  query?: CuratorQuery,
+  projectRoot?: string,
+): Promise<MemoryAnswer> {
+  if (!isPolyreplActive(projectRoot)) {
+    return { question: clip(neutralize(question), MEMORY_QUERY_MAX), answer: "", cited: [], degraded: GOAL_OFF_NOTICE };
+  }
   const q = clip(neutralize(question), MEMORY_QUERY_MAX);
   // The full stored summary, not the catalog's preview: an explicit question always gets the current fact.
   const catalog = memoryCatalog(state).map((c) => ({ ...c, summary: (state[c.key] as MemoryEntry).summary }));

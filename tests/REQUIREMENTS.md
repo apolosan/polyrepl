@@ -2139,3 +2139,22 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RNF-3280** | `notifyCompletedJobs` processes 20 records in <10 ms. | `tests/unit/repl/job-notify.test.ts` |
 | **RNF-3281** | Test executor check runs 100 times in <5 ms. | `tests/unit/repl/test-executor-guard.test.ts` |
 | **RNF-3282** | Shell and JS helper source generates in <2 ms each. | `tests/unit/repl/helpers-jobs-test-shell-js.test.ts` |
+
+## 2026-11-20 — Phase 7: `/polyrepl off` disables GOAL (plan section 13)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-GOAL-OFF-01** | `__polyrepl_tool_active__=false` makes goal inference and completion evaluation return without any provider call; absent state means active. | `tests/unit/repl/goal-off-guard.test.ts` |
+| **RF-GOAL-OFF-02** | While off, goal files and goal events are never written and the persisted goal is unchanged; turning the tool back on restores the same objective. | `tests/unit/repl/goal-off-guard.test.ts` |
+| **RF-GOAL-OFF-03** | `before_agent_start` does not infer, clear or append a goal when the tool is inactive. | `tests/unit/repl/goal-off-guard.test.ts` |
+| **RF-GOAL-OFF-04** | Completion bookkeeping and memory curation/query paths make no provider call and emit no write while off. | `tests/unit/repl/goal-off-guard.test.ts` |
+| **RF-GOAL-OFF-05** | The RF-189 lockout guard may re-add the tool but leaves user intent false; GOAL processing stays off after the re-add. | `tests/unit/repl/goal-off-guard.test.ts` |
+
+## 2026-11-20 — Round 2 Standards cleanup (plan section 11.3)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-CLM-STD-09** | `/polyrepl clm annotations` help, usage and error strings are rendered through the en-us and pt-br catalogs with identical placeholder sets. | `tests/unit/clm/clm-standards-round2.test.ts` |
+| **RF-CLM-STD-10** | Annotation id generation and session identity have one shared implementation; the delegating middle-man wrappers are gone. | `tests/unit/clm/clm-standards-round2.test.ts` |
+| **RF-CLM-STD-11** | Sync and async CLM debug-log rotation both delegate to one implementation with the same cap and backup semantics. | `tests/unit/clm/clm-standards-round2.test.ts` |
+| **RF-CLM-STD-12** | The CLM hook registry exposes only events with real handlers; speculative no-op events are removed. | `tests/unit/clm/clm-standards-round2.test.ts` |

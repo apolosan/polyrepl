@@ -188,6 +188,20 @@ export const ptBr: Record<string, string> = {
 // NOTICE_NO_LLM messages
 "notice.noLlm.reflection": "[no-llm] reflexão indisponível — sintético",
 "notice.clm.delegated": "Provedor do CLM: pi-clm (delegado). O CLM do polyrepl está desativado.",
+  // RF-CLM-STD-09: /polyrepl clm annotations surface (Brazilian Portuguese).
+  "clm.annotations.help": "uso: /polyrepl clm annotations <ação> [args]\n\nações:\n  list                 lista todas as anotações da sessão atual\n  show <id>            mostra uma anotação em detalhes\n  create --block <b> --type <pin|continuity|archive> --title <t> [--body <text>]\n  resolve --id <id>    marca uma anotação como resolvida\n  archive --id <id>    marca uma anotação como arquivada (mantida no histórico)\n  clear                remove todas as anotações da sessão atual",
+  "clm.annotations.usagePrefix": "uso: ",
+  "clm.annotations.showUsage": "uso: show <id>",
+  "clm.annotations.notFound": "anotação não encontrada: {id}",
+  "clm.annotations.createRequiresBlock": "criar exige --block <b>",
+  "clm.annotations.createRequiresType": "criar exige --type em {types}",
+  "clm.annotations.createRequiresTitle": "criar exige --title <t>",
+  "clm.annotations.created": "criada {id} ({type}) no bloco {block}",
+  "clm.annotations.resolveRequiresId": "resolve exige --id <id>",
+  "clm.annotations.resolved": "resolvida {id}",
+  "clm.annotations.archiveRequiresId": "arquivar exige --id <id>",
+  "clm.annotations.archived": "arquivada {id}",
+  "clm.annotations.removed": "removidas {n} anotação(ões)",
   "notice.learning.on": "aprendizado: ativado",
 "notice.learning.off": "aprendizado: desativado",
   // RF-SH-020: confirmação one-shot para comando destrutivo do shell.

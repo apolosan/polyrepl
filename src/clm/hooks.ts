@@ -1,22 +1,18 @@
 // src/clm/hooks.ts
-// RF-CLM-029: register and dispatch CLM hooks. 12 events supported:
-//   resources_discover, session_start, session_end, turn_start, turn_end,
-//   before_agent_start, agent_start, agent_end, tool_call, tool_result,
-//   session_before_compact, session_compact, input.
-export type HookEvent =
-  | "resources_discover"
-  | "session_start"
-  | "session_end"
-  | "turn_start"
-  | "turn_end"
-  | "before_agent_start"
-  | "agent_start"
-  | "agent_end"
-  | "tool_call"
-  | "tool_result"
-  | "session_before_compact"
-  | "session_compact"
-  | "input";
+// RF-CLM-029 / RF-CLM-STD-12: only events used by CLM wiring or its tests.
+// Speculative no-op events were removed; add one back with a real handler.
+export const CLM_HOOK_EVENTS = [
+  "session_start",
+  "session_end",
+  "turn_end",
+  "before_agent_start",
+  "agent_start",
+  "agent_end",
+  "tool_call",
+  "session_before_compact",
+] as const;
+
+export type HookEvent = (typeof CLM_HOOK_EVENTS)[number];
 
 export type HookHandler = (payload: any) => void | { cancel: boolean } | Promise<void | { cancel: boolean }>;
 

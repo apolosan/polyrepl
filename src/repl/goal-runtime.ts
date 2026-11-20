@@ -1,5 +1,6 @@
 // src/repl/goal-runtime.ts
 // RF-3222/RF-3223 — model-visible GOAL block and completion release.
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
 import { evaluateCompletion, type GoalLlmQuery } from "./goal-inference.js";
 import { goalResultBlock, type GoalState } from "./goal-state.js";
 
@@ -15,6 +16,8 @@ export function attachGoalToResult(content: Content, goal: GoalState | null, lab
 }
 
 export interface FinalizeDeps {
+  /** RF-GOAL-OFF-04: root used by the single GOAL kill-switch evaluator. */
+  projectRoot?: string;
   query?: GoalLlmQuery;
   clear: () => void;
   append: (event: string, text: string, meta?: Record<string, unknown>) => void;
@@ -27,6 +30,7 @@ export async function finalizeGoalTurn(
   deps: FinalizeDeps,
 ): Promise<{ released: boolean; notice: string }> {
   if (!goal) return { released: false, notice: "" };
+  if (!isPolyreplActive(deps.projectRoot)) return { released: false, notice: GOAL_OFF_NOTICE };
   let verdict: Awaited<ReturnType<typeof evaluateCompletion>>;
   try {
     verdict = await evaluateCompletion(goal.text, goal.criteria, turnEvidence, deps.query);

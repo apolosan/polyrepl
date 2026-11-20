@@ -186,6 +186,20 @@ export const enUs: Record<string, string> = {
 // NOTICE_NO_LLM messages
 "notice.noLlm.reflection": "[no-llm] reflection unavailable — synthetic",
 "notice.clm.delegated": "CLM provider: pi-clm (delegated). polyrepl's CLM is disabled.",
+  // RF-CLM-STD-09: /polyrepl clm annotations surface (baseline locale).
+  "clm.annotations.help": "usage: /polyrepl clm annotations <action> [args]\n\nactions:\n  list                 list all annotations in the current session\n  show <id>            show one annotation in detail\n  create --block <b> --type <pin|continuity|archive> --title <t> [--body <text>]\n  resolve --id <id>    mark an annotation as resolved\n  archive --id <id>    mark an annotation as archived (kept for history)\n  clear                remove all annotations for the current session",
+  "clm.annotations.usagePrefix": "usage: ",
+  "clm.annotations.showUsage": "usage: show <id>",
+  "clm.annotations.notFound": "annotation not found: {id}",
+  "clm.annotations.createRequiresBlock": "create requires --block <b>",
+  "clm.annotations.createRequiresType": "create requires --type in {types}",
+  "clm.annotations.createRequiresTitle": "create requires --title <t>",
+  "clm.annotations.created": "created {id} ({type}) on block {block}",
+  "clm.annotations.resolveRequiresId": "resolve requires --id <id>",
+  "clm.annotations.resolved": "resolved {id}",
+  "clm.annotations.archiveRequiresId": "archive requires --id <id>",
+  "clm.annotations.archived": "archived {id}",
+  "clm.annotations.removed": "removed {n} annotation(s)",
   "notice.learning.on": "learning: on",
 "notice.learning.off": "learning: off",
   // RF-SH-020: one-shot shell destructive-command approval.

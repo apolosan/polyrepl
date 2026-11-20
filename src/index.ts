@@ -18,6 +18,7 @@ import {
   setBuiltinGuard,
 } from "./tools/builtin-toggle.js";
 import { setToolRegistryApi } from "./repl/builtin-guard.js";
+import { isPolyreplActive } from "./repl/goal-guard.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
 import { installClmEarlyHooks, registerClmSurface } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
@@ -232,7 +233,9 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
       (ctx as { ui?: { notify?: (m: string, l?: string) => void } } | undefined)?.ui?.notify?.(lockoutNotice, "warning");
     }
     const goalEvent = event as { messageType?: string; prompt?: string; sessionId?: unknown };
-    if (typeof goalEvent.prompt === "string") {
+    // RF-GOAL-OFF-01: with `/polyrepl off` the entire GOAL path is inert; the
+    // lockout guard may re-add the tool but never changes user intent.
+    if (typeof goalEvent.prompt === "string" && isPolyreplActive(turnRoot)) {
       // Awaited so the goal is persisted before the turn's first polyrepl call; failures never break the turn.
       try {
         const [{ applyGoalBeforeAgentStart }, { appendGoalEvent, clearGoal, recallGoal, rememberGoal, resolveAgentKey }, { buildSessionRlm }, { goalResultBlock }, { t }] = await Promise.all([
@@ -248,6 +251,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
           pid: process.pid,
         });
         await applyGoalBeforeAgentStart(goalEvent, {
+          projectRoot: turnRoot,
           agentKey: goalAgentKey,
           recall: () => recallGoal(turnRoot, goalAgentKey),
           remember: (g) => {

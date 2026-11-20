@@ -2,7 +2,8 @@
 // RF-CLM-021: live_context_recall tool. Retrieves annotations by id or filter.
 import { Type } from "@sinclair/typebox";
 import { isClmEnabled } from "./config.js";
-import { resolveClmSessionId, type ClmSessionContext } from "./session-id.js";
+import { resolveClmAnnotationSession } from "./annotation-identity.js";
+import type { ClmSessionContext } from "./session-id.js";
 import {
   getAnnotation,
   listAnnotations,
@@ -24,10 +25,6 @@ export interface LiveContextRecallResult {
   details?: Record<string, unknown>;
 }
 
-function currentSessionId(ctx?: ClmSessionContext): string {
-  return resolveClmSessionId(ctx);
-}
-
 export const liveContextRecallTool = {
   name: "live_context_recall",
   label: "Live Context Recall",
@@ -39,7 +36,7 @@ export const liveContextRecallTool = {
     if (!isClmEnabled()) {
       return { content: [{ type: "text" as const, text: "POLYREPL_CLM is off." }] };
     }
-    const sessionId = currentSessionId(ctx);
+    const sessionId = resolveClmAnnotationSession(ctx);
     if (params.action === "get") {
       const a = getAnnotation(params.id);
       if (!a) {

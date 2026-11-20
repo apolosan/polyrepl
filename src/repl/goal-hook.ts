@@ -1,9 +1,12 @@
 // src/repl/goal-hook.ts
 // RF-3224 / RNF-3206 — before_agent_start boundary for GOAL inference.
+import { isPolyreplActive } from "./goal-guard.js";
 import { inferGoal, type GoalLlmQuery } from "./goal-inference.js";
 import { transitionGoal, type GoalState } from "./goal-state.js";
 
 export interface GoalHookDeps {
+  /** RF-GOAL-OFF-03: root for the single GOAL kill-switch evaluator. */
+  projectRoot?: string;
   /** RF-GOAL-KEY-01: scope inference/degradation to one agent. */
   agentKey?: string;
   recall: () => GoalState | null;
@@ -32,6 +35,9 @@ export async function applyGoalBeforeAgentStart(
   event: { messageType?: string; prompt?: string },
   deps: GoalHookDeps,
 ): Promise<void> {
+  // RF-GOAL-OFF-03: with the tool off, skip the entire GOAL path; the persisted
+  // objective is neither read, inferred, cleared nor written.
+  if (!isPolyreplActive(deps.projectRoot)) return;
   // pi's BeforeAgentStartEvent carries no messageType; only an explicit non-user type is skipped.
   if (event.messageType !== undefined && event.messageType !== "user") return;
   if (typeof event.prompt !== "string" || event.prompt.trim().length === 0) return;
@@ -43,7 +49,7 @@ export async function applyGoalBeforeAgentStart(
     logDegraded(deps, event.prompt, "sub-LLM unavailable");
     return;
   }
-  const inferred = await inferGoal(event.prompt, query);
+  const inferred = await inferGoal(event.prompt, query, deps.projectRoot);
   if (!inferred.ok) {
     deps.clear?.();
     logDegraded(deps, event.prompt, inferred.notice);

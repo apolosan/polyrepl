@@ -1,6 +1,9 @@
 // src/clm/annotation-commands.ts
 // RF-CLM-033 (extended): /polyrepl clm annotations <action> command surface.
-import { resolveClmSessionId } from "./session-id.js";
+// RF-CLM-STD-09: every user-facing string goes through the locale catalogs.
+import { t } from "../i18n/index.js";
+import { makeClmAnnotationId, resolveClmAnnotationSession } from "./annotation-identity.js";
+export { makeClmAnnotationId, resolveClmAnnotationSession } from "./annotation-identity.js";
 import {
   addAnnotation,
   archiveAnnotation,
@@ -18,25 +21,7 @@ export interface CommandResult {
   text: string;
 }
 
-export const ANNOTATIONS_HELP = [
-  "usage: /polyrepl clm annotations <action> [args]",
-  "",
-  "actions:",
-  "  list                 list all annotations in the current session",
-  "  show <id>            show one annotation in detail",
-  "  create --block <b> --type <pin|continuity|archive> --title <t> [--body <text>]",
-  "  resolve --id <id>    mark an annotation as resolved",
-  "  archive --id <id>    mark an annotation as archived (kept for history)",
-  "  clear                remove all annotations for the current session",
-].join("\n");
-
-function currentSessionId(explicitSessionId?: string): string {
-  return resolveClmSessionId(undefined, explicitSessionId);
-}
-
-function makeId(): string {
-  return "a-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36);
-}
+export const ANNOTATIONS_HELP = t("clm.annotations.help");
 
 function parseFlags(rest: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -52,37 +37,39 @@ function parseFlags(rest: string): Record<string, string> {
 export function runAnnotationsCommand(args: string, explicitSessionId?: string): CommandResult {
   const trimmed = (args ?? "").trim();
   if (trimmed === "") {
-    return { ok: true, text: ANNOTATIONS_HELP };
+    return { ok: true, text: t("clm.annotations.help") };
   }
   const parts = trimmed.split(/\s+/);
   const action = parts[0]!;
   const rest = trimmed.slice(action.length).trim();
+  const missing = (id: string, vars?: Record<string, string | number>): CommandResult =>
+    ({ ok: false, text: t("clm.annotations." + id, vars) });
 
   if (action === "list") {
-    const sessionId = currentSessionId(explicitSessionId);
+    const sessionId = resolveClmAnnotationSession(undefined, explicitSessionId);
     const items = listAnnotations(sessionId, { includeResolved: true, includeArchived: true });
     return { ok: true, text: JSON.stringify(items, null, 2) };
   }
 
   if (action === "show") {
     const id = parts[1];
-    if (!id) return { ok: false, text: "usage: show <id>" };
+    if (!id) return missing("showUsage");
     const a = getAnnotation(id);
-    if (!a) return { ok: false, text: `annotation not found: ${id}` };
+    if (!a) return missing("notFound", { id });
     return { ok: true, text: JSON.stringify(a, null, 2) };
   }
 
   if (action === "create") {
     const flags = parseFlags(rest);
-    if (!flags.block) return { ok: false, text: "create requires --block <b>" };
+    if (!flags.block) return missing("createRequiresBlock");
     const type = (flags.type ?? "") as AnnotationType;
     if (!ANNOTATION_TYPES.includes(type)) {
-      return { ok: false, text: `create requires --type in ${ANNOTATION_TYPES.join("|")}` };
+      return missing("createRequiresType", { types: ANNOTATION_TYPES.join("|") });
     }
-    if (!flags.title) return { ok: false, text: "create requires --title <t>" };
+    if (!flags.title) return missing("createRequiresTitle");
     const a: Annotation = {
-      id: makeId(),
-      sessionId: currentSessionId(explicitSessionId),
+      id: makeClmAnnotationId(),
+      sessionId: resolveClmAnnotationSession(undefined, explicitSessionId),
       blockId: flags.block,
       type,
       title: flags.title,
@@ -90,29 +77,29 @@ export function runAnnotationsCommand(args: string, explicitSessionId?: string):
       createdAt: Date.now(),
     };
     const stored = addAnnotation(a);
-    return { ok: true, text: `created ${stored.id} (${stored.type}) on block ${stored.blockId}` };
+    return { ok: true, text: t("clm.annotations.created", { id: stored.id, type: stored.type, block: stored.blockId }) };
   }
 
   if (action === "resolve") {
     const flags = parseFlags(rest);
-    if (!flags.id) return { ok: false, text: "resolve requires --id <id>" };
+    if (!flags.id) return missing("resolveRequiresId");
     const ok = resolveAnnotation(flags.id);
-    if (!ok) return { ok: false, text: `annotation not found: ${flags.id}` };
-    return { ok: true, text: `resolved ${flags.id}` };
+    if (!ok) return missing("notFound", { id: flags.id });
+    return { ok: true, text: t("clm.annotations.resolved", { id: flags.id }) };
   }
 
   if (action === "archive") {
     const flags = parseFlags(rest);
-    if (!flags.id) return { ok: false, text: "archive requires --id <id>" };
+    if (!flags.id) return missing("archiveRequiresId");
     const ok = archiveAnnotation(flags.id);
-    if (!ok) return { ok: false, text: `annotation not found: ${flags.id}` };
-    return { ok: true, text: `archived ${flags.id}` };
+    if (!ok) return missing("notFound", { id: flags.id });
+    return { ok: true, text: t("clm.annotations.archived", { id: flags.id }) };
   }
 
   if (action === "clear") {
-    const n = clearAnnotations(currentSessionId(explicitSessionId));
-    return { ok: true, text: `removed ${n} annotation(s)` };
+    const n = clearAnnotations(resolveClmAnnotationSession(undefined, explicitSessionId));
+    return { ok: true, text: t("clm.annotations.removed", { n }) };
   }
 
-  return { ok: false, text: "usage: " + ANNOTATIONS_HELP };
+  return { ok: false, text: t("clm.annotations.usagePrefix") + t("clm.annotations.help") };
 }
