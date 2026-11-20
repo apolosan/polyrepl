@@ -10,6 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { isPolyreplActive } from "./goal-guard.js";
 import {
   clearGoalPatch,
   goalAgentFileName,
@@ -105,11 +106,14 @@ function seedFromLegacy(projectRoot: string | undefined, agentKey: string): Stor
 }
 
 export function recallGoal(projectRoot?: string, agentKey?: string): GoalState | null {
+  // RF-GOAL-OFF-02: an inactive tool never reads (or seeds) a goal.
+  if (!isPolyreplActive(projectRoot)) return null;
   if (!isValidAgentKey(agentKey)) return parseGoalState(readStateFile(projectRoot).state);
   return (readAgentGoal(projectRoot, agentKey) ?? seedFromLegacy(projectRoot, agentKey))?.goal ?? null;
 }
 
 export function rememberGoal(goal: GoalState, projectRoot?: string, agentKey?: string): void {
+  if (!isPolyreplActive(projectRoot)) return;
   if (isValidAgentKey(agentKey)) {
     writeAgentGoal(projectRoot, agentKey, goal);
     return;
@@ -118,6 +122,7 @@ export function rememberGoal(goal: GoalState, projectRoot?: string, agentKey?: s
 }
 
 export function clearGoal(projectRoot?: string, agentKey?: string): void {
+  if (!isPolyreplActive(projectRoot)) return;
   if (isValidAgentKey(agentKey)) {
     try {
       fs.unlinkSync(agentGoalFile(projectRoot, agentKey));
@@ -137,6 +142,7 @@ export function pruneExpiredGoals(
   nowMs: number = Date.now(),
   ttlMs?: number,
 ): number {
+  if (!isPolyreplActive(projectRoot)) return 0;
   let removed = 0;
   let entries: fs.Dirent[];
   try {
@@ -165,6 +171,7 @@ export function appendGoalEvent(
   sensitiveText: string,
   meta: Record<string, unknown> = {},
 ): void {
+  if (!isPolyreplActive(projectRoot)) return;
   const root = projectRoot ?? process.cwd();
   const dir = path.join(root, ".agent");
   fs.mkdirSync(dir, { recursive: true });

@@ -2,6 +2,7 @@
 // RF-3215..RF-3218 / RNF-3206 — bounded inference + completion gate.
 // Pure prompt/parser with an injected llmQuery (Strategy); failure is an explicit
 // notice, never an invented objective or silent completion.
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
 import { validateCriteria, validateGoalText } from "./goal-state.js";
 
 export const GOAL_PROMPT_EVIDENCE_CAP = 1500;
@@ -64,7 +65,8 @@ export function parseGoalInference(raw: string): InferenceResult {
   };
 }
 
-export async function inferGoal(request: string, llmQuery?: GoalLlmQuery): Promise<InferenceResult> {
+export async function inferGoal(request: string, llmQuery?: GoalLlmQuery, projectRoot?: string): Promise<InferenceResult> {
+  if (!isPolyreplActive(projectRoot)) return degraded(GOAL_OFF_NOTICE);
   if (!llmQuery) return degraded("sub-LLM unavailable — goal inference did not run");
   try {
     return parseGoalInference(await llmQuery(buildGoalPrompt(request), { phase: "goal.infer", maxTokens: 512 }));
@@ -80,7 +82,9 @@ export async function evaluateCompletion(
   criteria: readonly string[],
   turnEvidence: string,
   llmQuery?: GoalLlmQuery,
+  projectRoot?: string,
 ): Promise<CompletionResult> {
+  if (!isPolyreplActive(projectRoot)) return { complete: false, notice: GOAL_OFF_NOTICE };
   if (!llmQuery) return { complete: false, notice: "sub-LLM unavailable — goal kept ACTIVE" };
   const prompt = [
     "Decide whether the ACTIVE GOAL is complete from the evidence.",

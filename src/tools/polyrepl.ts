@@ -102,6 +102,8 @@ import { t } from "../i18n/index.js";
 // a silent no-op under Node (the runtime that hosts the polyrepl extension).
 import * as fs from "node:fs";
 import { readStateFile, writeStatePatch } from "../repl/state-file.js";
+import { recallToolActive, rememberToolActive } from "../repl/tool-active-state.js";
+export { recallToolActive, rememberToolActive } from "../repl/tool-active-state.js";
 import * as path from "node:path";
 
 // RF-67 / RF-HELPERS-ONCE: the one-shot [HELPERS] catalog gate is the SHARED
@@ -192,35 +194,8 @@ export function recallLanguage(projectRoot?: string): PolyreplLanguage | null {
 // RF-189: tool activation toggle (5th subdomain of /polyrepl)
 // ============================================================================
 
-/** RF-189: persisted "is the polyrepl tool currently active?" flag. */
-const TOOL_ACTIVE_KEY = "__polyrepl_tool_active__";
-
-/**
- * RF-189: persist the polyrepl tool active flag.
- * Writes to `.agent/polyrepl-state.json`, preserving other keys (e.g. the
- * language hint from `rememberLanguage`). Visible errors (RF-188 contract).
- */
-export function rememberToolActive(active: boolean, projectRoot?: string): void {
-  writeStatePatch(projectRoot, { [TOOL_ACTIVE_KEY]: active }, `tool active state "${active}"`);
-}
-
-/**
- * RF-189: read the persisted tool active flag. Defaults to `true` (active)
- * when the file is missing, unreadable, or the key is absent — the L3
- * guard MUST NOT fire by default; activation must be a deliberate toggle.
- */
-export function recallToolActive(projectRoot?: string): boolean {
-  try {
-    const root = projectRoot ?? process.cwd();
-    const p = path.join(root, ".agent", "polyrepl-state.json");
-    if (!fs.existsSync(p)) return true;
-    const data = JSON.parse(fs.readFileSync(p, "utf8")) as Record<string, unknown>;
-    return data[TOOL_ACTIVE_KEY] !== false;
-  } catch (e) {
-    console.warn("polyrepl: failed to read tool active state", e);
-    return true;
-  }
-}
+// RF-189 state now lives in src/repl/tool-active-state.ts; re-exported above
+// so existing importers of polyrepl.js keep the same public surface.
 
 // ============================================================================
 // RF-309: intelligence v1 flag -- opt-in switch for the entire intelligence layer
@@ -639,6 +614,7 @@ export const polyreplTool = {
       }),
       activeGoal
         ? finalizeGoalTurn(activeGoal, evidence, {
+            projectRoot,
             query,
             clear: () => clearGoal(projectRoot, goalAgentKey),
             append: (ev, text, meta) => appendGoalEvent(projectRoot, ev as never, text, { ...meta, agentKey: goalAgentKey }),

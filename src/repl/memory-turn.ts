@@ -4,6 +4,7 @@
 // RF-MEM-10 — each memory index reaches the main agent at most once per (session, GOAL) scope.
 import * as path from "node:path";
 import { mergeSharedStateJson, readSharedState } from "../shell/bridge.mjs";
+import { GOAL_OFF_NOTICE, isPolyreplActive } from "./goal-guard.js";
 import { answerMemoryQuery, curateTurn, type Curation, type CuratorQuery, type MemoryAnswer } from "./memory-curator.js";
 
 export function sharedStatePath(projectRoot: string): string {
@@ -39,11 +40,14 @@ export async function applyMemoryTurn(
   query?: CuratorQuery,
   scope?: string,
 ): Promise<Curation> {
+  if (!isPolyreplActive(projectRoot)) {
+    return { saved: null, recall: [], degraded: GOAL_OFF_NOTICE };
+  }
   const file = sharedStatePath(projectRoot);
   let state: Record<string, unknown> = {};
   try { state = readSharedState(file); } catch { /* fail-safe: curate against an empty map */ }
   const known = scope === undefined ? undefined : knownFor(scope);
-  const curation = await curateTurn({ ...turn, state, ...(known ? { known } : {}) }, query);
+  const curation = await curateTurn({ ...turn, state, projectRoot, ...(known ? { known } : {}) }, query);
   // Everything rendered in [MEMORY] this turn (saved + recalled) is now in the agent's context.
   if (known) for (const k of [...curation.recall.map((r) => r.key), ...(curation.saved ? [curation.saved.key] : [])]) known.add(k);
   if (!curation.saved) return curation;
@@ -60,5 +64,5 @@ export async function applyMemoryTurn(
 export async function answerMemoryTurn(projectRoot: string, question: string, query?: CuratorQuery): Promise<MemoryAnswer> {
   let state: Record<string, unknown> = {};
   try { state = readSharedState(sharedStatePath(projectRoot)); } catch { /* fail-safe: answer against an empty map */ }
-  return answerMemoryQuery(question, state, query);
+  return answerMemoryQuery(question, state, query, projectRoot);
 }
