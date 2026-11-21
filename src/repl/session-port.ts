@@ -35,6 +35,8 @@ export interface SessionExecOptions {
   timeoutMs: number;
   /** RF-09: aborts the turn and kills the underlying process. */
   signal?: AbortSignal;
+  /** RF-XLANG-02: a pipeline housekeeping turn (context read/write) — no shared-state merge churn. */
+  plumbing?: boolean;
 }
 
 /**
@@ -216,6 +218,7 @@ function shellSessionPort(session: ShellSessionLike, projectRoot: string): Sessi
       const result = await session.execute(code, {
         timeoutMs: opts.timeoutMs,
         ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.plumbing ? { sharedState: false } : {}),
       });
       const value = result.output ?? "";
       if (result.ok) return { ok: true, value };

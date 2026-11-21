@@ -2191,3 +2191,5 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 
 | **RF-SEAM-11** | The turn pipeline hooks (`beforeTurn`, `runScript`, `snapshotTurn`, `envFor`, `helpersFor`, `outputFor`, `rejectFailure`, `buildDetails`, `release`) are optional and fire in one pinned order; an adapter without hooks behaves exactly as before. | `tests/unit/tools/turn-pipeline-hooks.test.ts` |
 | **RF-SEAM-13** | `runScript` receives the turn-entry time and signal so a backend enforces ONE aggregate host-call budget per turn. | `tests/unit/tools/turn-pipeline-hooks.test.ts` |
+
+| **RF-SEAM-15** | The pipeline carries a per-turn `result.meta` channel, a dump before the learner step (`snapshotBeforeLearner`, `remember`), `afterEnvelope`, `toolText`, `extraParams`, an async `toolTurn` that sees the session, and a `plumbing` flag on its own context turns, so the shell backend runs on it unchanged. | `tests/unit/tools/turn-pipeline-shell-hooks.test.ts`, `tests/unit/repl/legacy-turn-shell-content.test.ts` |

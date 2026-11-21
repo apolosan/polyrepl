@@ -1,0 +1,23 @@
+## [ENV]
+```text
+lang=shell bash=? rep=bash polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: (0 entries, AGENT_VERSION=1)
+```
+
+## [INPUT]
+```bash
+echo 42
+```
+
+## [OUTPUT]
+```text
+Shell session error: bash not found
+```
+
+## [END]
+--DETAILS--
+{"backend":"shell","ok":false,"version":"?"}

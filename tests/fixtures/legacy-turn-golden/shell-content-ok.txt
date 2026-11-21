@@ -1,0 +1,23 @@
+## [ENV]
+```text
+lang=shell bash=5.2.0 rep=bash polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: alpha (1 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```bash
+echo 42
+```
+
+## [OUTPUT]
+```text
+<LEARNER-OUTPUT>
+```
+
+## [END]
+--DETAILS--
+{"backend":"shell","exitCode":0,"ok":true,"stateKeys":["alpha"],"version":"5.2.0"}

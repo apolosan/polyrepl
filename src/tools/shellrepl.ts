@@ -18,32 +18,22 @@
 // [RECOMMENDED_ACTIONS]/[LEARNING]/[REFLECTION]/telemetry/pair/consolidation
 // for shell turns too.
 import { Type } from "typebox";
+import { sessionPortFor } from "../repl/session-port.js";
+import { backendTurnTool, resetTurnPipelineForTests, type BackendTurnAdapter, type TurnResult } from "./turn-pipeline.js";
 // RF-WASM-01 (Phase 4): the host runtime is no longer imported for the
 // output cap and the markdown theme — the truncation lives in the WASM
 // core (with this project's port as the specification) and the theme is
 // resolved through the lazy pi-host accessor.
-import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
 // PRE-3: one default and one clamp for the six backends.
 import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
-import { markdownTheme } from "./pi-host.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  AgentToolResult,
-  Theme,
-  ToolRenderResultOptions,
-} from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
-import { buildEnvelope, buildCollapsedPreview } from "../repl/envelope.js";
-// RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
-import { readTurnPayload } from "../repl/turn-payload.js";
+import { buildEnvelope, type EnvelopeInput } from "../repl/envelope.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
-import { currentMcpTurn } from "../mcp/turn-budget.js";
-import { consumeHelpersSection } from "../repl/helpers-gate.js";
 import { ShellBackend } from "../repl/backend-shell.js";
 import { getPolyreplVersion } from "../version.js";
-import { buildToolText, type TruncationShape } from "./format.js";
+import { buildToolText } from "./format.js";
 import { capModelText, describeError } from "./model-text-cap.js";
 import { backendGuidelines } from "./conformance.js";
 import { consumeUnsafeConfirm } from "../repl/unsafe-confirm.js";
@@ -53,12 +43,7 @@ import {
   buildShellContextWriteSnippet,
   parseJsContextReadOutput,
 } from "../repl/context.js";
-import {
-  runLearnerPipeline,
-  recordLearnerTurn,
-  resetLearnerPipelineForTests,
-  type PreScriptNarrative,
-} from "../repl/learner-pipeline.js";
+import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 // ShellSession lives in the Node bridge (ESM) so unit tests and the tool share
 // one implementation. Types come from src/shell/bridge.d.mts.
@@ -80,6 +65,8 @@ export function resetShellSessionsForTests(): void {
   stopConsolidationsForTests();
   resetShellSessionRegistry();
   lastStateKeys.clear();
+  agentVersions.clear();
+  resetTurnPipelineForTests();
   // The fire-and-track recommend worker writes into the project root; stop it
   // so a test teardown never races the background writer (ENOTEMPTY).
   resetLearnerPipelineForTests();
@@ -120,30 +107,79 @@ async function getSession(projectRoot: string): Promise<ShellSession> {
   return getShellSession(projectRoot);
 }
 
-interface ShellTurnDetails {
-  backend: "shell";
-  version: string;
-  ok: boolean;
-  envelope: string;
-  exitCode?: number;
-  stateKeys?: string[];
-  durationMs?: number;
-  truncated?: boolean;
-  fullPath?: string;
-  degraded?: boolean;
-  /** RF-XLANG-04: canonical cross-REPL merge report for this turn. */
-  sharedState?: { path: string; keys: number; removed?: number } | { path: string; error: string };
-}
-
-
 /** RF-CONF-02: live AGENT_VERSION per projectRoot (same semantics as ReplSession.agentVersion). */
 const agentVersions = new Map<string, number>();
 function currentAgentVersion(root: string): number { return agentVersions.get(root) ?? 1; }
 function bumpAgentVersion(root: string): void { agentVersions.set(root, currentAgentVersion(root) + 1); }
 
-export const shellreplTool = {
-  name: "shellrepl",
-  label: "Shell REPL",
+/** What the shell backend carries from `runScript`/`toolTurn` to the later pipeline hooks. */
+interface ShellMeta {
+  /** The raw bridge verdict (a degraded failure is still `rawOk` — the version bump follows it). */
+  rawOk: boolean;
+  exitCode?: number;
+  keys: string[];
+  sharedState?: { path: string; keys: number; removed?: number } | { path: string; error: string };
+  degraded: boolean;
+  degradedReason?: string;
+  discovery: { bin: string; version: string };
+}
+
+type ShellRaw = Awaited<ReturnType<ShellSession["execute"]>>;
+
+/**
+ * RF-SH-026: classify a raw bridge result into the pipeline's TurnResult. A degraded failure
+ * (command not found / path / syntax) is a FAILED turn for the learner even when bash exited 0.
+ */
+type ShellPayload = { kind: "code" } | { kind: "tool"; tool: { outputText: string } };
+
+function toTurnResult(
+  raw: ShellRaw,
+  payload: ShellPayload,
+  discovery: { bin: string; version: string },
+): TurnResult {
+  const rawOutput = raw.ok
+    ? (raw.output ?? "")
+    : payload.kind === "tool"
+      ? // A failed TOOL turn renders its text exactly ONCE — no duplicate join,
+        // no "shell turn failed" noise, no [DUMP][ERROR] echo.
+        payload.tool.outputText
+      : [raw.output ?? "", raw.stderr ?? "", raw.error ?? "", "shell turn failed"]
+          .filter((line) => line.length > 0)
+          .join("\n");
+  const failure = classifyShellFailure(rawOutput, raw.exitCode);
+  const turnOk = raw.ok && !failure.degraded;
+  const turnError = failure.degraded ? (failure.reason ?? "DEGRADED: shell turn failed") : raw.error;
+  const meta: ShellMeta = {
+    rawOk: raw.ok,
+    exitCode: raw.exitCode,
+    keys: raw.keys ?? [],
+    ...(raw.sharedState ? { sharedState: raw.sharedState } : {}),
+    degraded: failure.degraded === true,
+    ...(failure.degraded ? { degradedReason: turnError } : {}),
+    discovery,
+  };
+  return {
+    ok: turnOk,
+    value: rawOutput,
+    // RF-ANY-18: for a tool payload the failure text IS rawOutput; passing it as `error` too would
+    // render it a second time behind the [DUMP][ERROR] header (buildToolText).
+    ...(turnOk ? {} : { error: payload.kind === "tool" ? "" : (turnError ?? "unknown") }),
+    meta: meta as unknown as Record<string, unknown>,
+  };
+}
+
+const metaOf = (result: TurnResult | undefined): ShellMeta | undefined => result?.meta as ShellMeta | undefined;
+
+async function discover(projectRoot: string): Promise<{ bin: string; version: string }> {
+  const fallback = { bin: "bash", version: "0" };
+  return new ShellBackend().discover({ projectRoot }).catch(() => fallback);
+}
+
+/** RF-12 / PRE-3 facts the immutable source contract pins live in this file (RF-SEAM-09). */
+const SHELL_TURN: BackendTurnAdapter = {
+  language: "shell",
+  toolName: "shellrepl",
+  toolLabel: "Shell REPL",
   description:
     "Execute POSIX shell snippets inside the polyrepl SHELL backend (RF-SH-001..047). " +
     "Persistent bash process: plain vars/functions/aliases/cwd survive across turns, AGENT_STATE is snapshotted to .agent/snapshots/agent_state.sh and restored on respawn. " +
@@ -151,20 +187,30 @@ export const shellreplTool = {
     "Parent env is sanitized (no TOKEN/KEY/PASSWORD leak); every turn is wrapped in a monotonic sentinel nonce. " +
     "Destructive commands (rm -rf, dd to raw devices, mkfs, find -delete, shutil.rmtree, awk system()) require unsafe_confirm=true for the turn. " +
     "Prefer the consolidated `polyrepl` tool with the persisted shell hint; this entry exists for direct LLM invocation.",
+  promptSnippet: "Execute POSIX shell code in a persistent bash REPL (direct invocation; prefer polyrepl).",
   // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
   promptGuidelines: backendGuidelines("shell"),
-  language: "shell" as const,
-  parameters: Type.Object({
-    code: Type.String({ description: "POSIX shell snippet to execute on the SHELL backend." }),
-    timeout_ms: Type.Optional(
-      Type.Integer({
-        minimum: 100,
-        maximum: 1_800_000,
-        description:
-          "Per-turn execution timeout in ms (default 120000; min 100; max 1800000 = 30 min). " +
-          "On timeout the whole process group is SIGTERM/SIGKILLed and the next turn respawns with the last snapshot restored.",
-      }),
-    ),
+  versionHint: "?",
+  providerName: "Shell",
+  installHint: "",
+  renderCallLabel: "shell script",
+  env: () => ({ lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() }),
+  envFor: (_session, result) => {
+    const discovery = metaOf(result)?.discovery ?? { bin: "bash", version: "?" };
+    return {
+      lang: "shell",
+      bash: discovery.version || "?",
+      node: process.version.replace(/^v/, ""),
+      rep: discovery.bin || "bash",
+      polyrepl: getPolyreplVersion(),
+    };
+  },
+  // RF-SEAM-06: the job lane and the turn share ONE port factory.
+  openSession: (projectRoot) => sessionPortFor("shell", projectRoot),
+  contextReadSnippet: () => buildShellContextReadSnippet(),
+  contextWriteSnippet: (state) => buildShellContextWriteSnippet(state as never),
+  helpersCatalog: readHelpersCatalog,
+  extraParams: {
     unsafe_confirm: Type.Optional(
       Type.Boolean({
         description:
@@ -173,321 +219,198 @@ export const shellreplTool = {
           "Without it the safety gate blocks the snippet and returns the reason.",
       }),
     ),
-  }),
-  async execute(
-    _toolCallId: string,
-    params: {
-      code: string;
-      timeout_ms?: number;
-      unsafe_confirm?: boolean;
-      preNarrative?: PreScriptNarrative;
-    },
-    signal?: AbortSignal,
-    _onUpdate?: unknown,
-    ctx?: {
-      cwd?: string;
-      sessionManager?: { getSessionId?: () => unknown };
-      modelRegistry?: unknown;
-      model?: unknown;
-    },
-  ): Promise<AgentToolResult<Record<string, unknown>>> {
-    if (signal?.aborted) throw new Error("[CANCELLED] shell turn aborted before start");
-    // D33/D36: turn-entry timestamp anchors the adaptive narrative budget + host-call budget.
-    const turnEntryMs = Date.now();
-    const projectRoot = ctx?.cwd ?? process.cwd();
-    // RF-12: per-turn tool-activation guard (root-aware; idempotent).
+  },
+  // RF-12: per-turn tool-activation guard (root-aware; idempotent).
+  prepare: async (projectRoot: string) => {
     runBuiltinGuard(projectRoot);
-    const timeoutMs = clampTurnTimeoutMs(params.timeout_ms ?? 120_000);
-    // RF-1103: the turn payload — a script (default) or an executed tool call (tool-call payload).
-    const payload = readTurnPayload(params);
-    const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
-
-    // The learner turn is recorded after this turn's telemetry is written: the record
-    // call is idempotent and never breaks the turn.
-    const t0 = Date.now();
-    let result: Awaited<ReturnType<ShellSession["execute"]>>;
-    let discovery = { bin: "bash", version: "0" };
-    try {
-      const session = await getSession(projectRoot);
-      const backend = new ShellBackend();
-      discovery = await backend.discover({ projectRoot }).catch(() => discovery);
-      // RF-SH-020: per-turn explicit approval. The direct tool parameter OR the
-      // one-shot `/polyrepl unsafe` command (consumed here) unlocks a
-      // destructive snippet for THIS turn only.
-      const armed = consumeUnsafeConfirm(projectRoot);
-      const allowUnsafe = params.unsafe_confirm === true || armed;
-      result = payload.kind === "tool"
-        ? {
-            ok: !payload.tool.isError,
-            output: payload.tool.outputText,
-            stderr: "",
-            exitCode: payload.tool.isError ? 1 : 0,
-            keys: [],
-            ...(payload.tool.isError ? { error: payload.tool.outputText } : {}),
-          }
-        : await session.execute(payload.code, {
-            timeoutMs,
-            ...(signal ? { signal } : {}),
-            ...(allowUnsafe ? { allowUnsafe: true } : {}),
-          });
-    } catch (e) {
-      // RF-CONF-07: an infrastructure failure MUST reach the journal (AGENTS.md §12 diagnosis path).
+  },
+  // PRE-3: one default and one clamp for the six backends (default 120000 ms).
+  resolveTimeout: (_raw: number | undefined, params: { timeout_ms?: number }) => clampTurnTimeoutMs(params.timeout_ms ?? 120_000),
+  timeoutHint:
+    "Per-turn execution timeout in ms (default 120000; min 100; max 1800000 = 30 min). " +
+    "On timeout the whole process group is SIGTERM/SIGKILLed and the next turn respawns with the last snapshot restored.",
+  abortGuard: (signal?: AbortSignal) => {
+    if (signal?.aborted) throw new Error("[CANCELLED] shell turn aborted before start");
+  },
+  // RF-SH-020: per-turn explicit approval. The direct tool parameter OR the one-shot
+  // `/polyrepl unsafe` command (consumed here) unlocks a destructive snippet for THIS turn only.
+  runScript: async (_session, c) => {
+    const session = await getSession(c.projectRoot);
+    const discovery = await discover(c.projectRoot);
+    const armed = consumeUnsafeConfirm(c.projectRoot);
+    const allowUnsafe = c.params.unsafe_confirm === true || armed;
+    const raw = await session.execute(c.code, {
+      timeoutMs: c.timeoutMs,
+      ...(c.signal ? { signal: c.signal } : {}),
+      ...(allowUnsafe ? { allowUnsafe: true } : {}),
+    });
+    return toTurnResult(raw, { kind: "code" }, discovery);
+  },
+  toolTurn: async (payload, c) => {
+    // The legacy turn resolved the session, discovery and the one-shot unsafe flag BEFORE the payload split.
+    await getSession(c?.projectRoot ?? process.cwd());
+    const discovery = await discover(c?.projectRoot ?? process.cwd());
+    consumeUnsafeConfirm(c?.projectRoot ?? process.cwd());
+    const isError = payload.tool.isError;
+    return toTurnResult(
+      {
+        ok: !isError,
+        output: payload.tool.outputText,
+        stderr: "",
+        exitCode: isError ? 1 : 0,
+        keys: [],
+        ...(isError ? { error: payload.tool.outputText } : {}),
+      } as ShellRaw,
+      { kind: "tool", tool: payload.tool },
+      discovery,
+    );
+  },
+  // The dump runs BEFORE the learner step for the shell: keys come from the live bash session (not a
+  // re-parse of the snapshot, so a secret never leaks into the envelope) and the journal markers below
+  // keep the legacy order (shared-state merge, then the degraded classification).
+  snapshotBeforeLearner: true,
+  snapshotTurn: async (_session, c) => {
+    const meta = metaOf(c.result)!;
+    const projectRoot = c.projectRoot;
+    // RF-XLANG-04: observable degradation — a failed canonical merge never breaks the turn.
+    if (meta.sharedState && "error" in meta.sharedState) {
       try {
-        appendEvent(journalPathFor(projectRoot), {
-          event: "session_error",
-          backend: "shell",
-          error: e instanceof Error ? e.message : String(e),
-        });
-      } catch { /* journal must never break a turn */ }
-      const envelope = buildEnvelope({
-        mcp: mcpSectionForTurn(projectRoot),
-        env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
-        stateKeys: [],
-        agentVersion: currentAgentVersion(projectRoot),
-        input: turnInput,
-        // F-REPLCORE-07: an OS/interpreter message is clamped to the RF-ANY-11 bound.
-        output: `Shell session error: ${describeError(e)}`,
-        dump: { ok: false as const, reason: "session error" },
-      }, { projectRoot });
-      // F-REPLCORE-06: the infra-failure envelope is model-facing text and goes
-      // through the same 50KB/2000-line gate as every other turn.
-      const capped = capModelText(envelope, projectRoot);
-      return {
-        content: [{ type: "text" as const, text: capped.text }],
-        details: {
-          backend: "shell",
-          version: "?",
-          ok: false,
-          ...(capped.truncated ? { truncated: true } : {}),
-          ...(capped.fullPath ? { fullPath: capped.fullPath } : {}),
-          envelope,
-        } satisfies ShellTurnDetails,
-      };
-    }
-    const durationMs = Date.now() - t0;
-
-    // RF-XLANG-04: observable degradation — a failed canonical merge never
-    // breaks the turn, but it MUST reach the journal (AGENTS.md §10).
-    if (result.sharedState && "error" in result.sharedState) {
-      try {
-        appendEvent(journalPathFor(projectRoot), {
-          event: "shell_shared_state_merge_failed",
-          error: result.sharedState.error,
-        });
+        appendEvent(journalPathFor(projectRoot), { event: "shell_shared_state_merge_failed", error: meta.sharedState.error });
       } catch { /* journal must never break a turn */ }
     }
-
-    // RF-SH-022/029: state keys come from the live bash session (not from a
-    // re-parse of the snapshot) so a secret never leaks into the envelope.
-    const stateKeys = result.keys ?? [];
-    const prevStateKeys = lastStateKeys.get(projectRoot);
+    const stateKeys = meta.keys;
     const statePath = shellStatePath(projectRoot);
     const dumpMeta = fs.existsSync(statePath)
       ? { path: statePath, bytes: fs.statSync(statePath).size, keyCount: stateKeys.length }
       : undefined;
-    const rawOutput = result.ok
-      ? (result.output ?? "")
-      : payload.kind === "tool"
-        ? // A failed TOOL turn renders its text exactly ONCE — no duplicate join,
-          // no "shell turn failed" noise, no [DUMP][ERROR] echo.
-          payload.tool.outputText
-        : [
-            result.output ?? "",
-            result.stderr ?? "",
-            result.error ?? "",
-            "shell turn failed",
-          ]
-            .filter((line) => line.length > 0)
-            .join("\n");
-    if (result.ok) bumpAgentVersion(projectRoot);
-    const dumpSection = dumpMeta && dumpMeta.bytes > 0
+    if (meta.rawOk) bumpAgentVersion(projectRoot);
+    const dump = dumpMeta && dumpMeta.bytes > 0
       ? {
           ok: true as const,
           path: dumpMeta.path,
           bytes: dumpMeta.bytes,
           keyCount: dumpMeta.keyCount,
           // RF-XLANG-04: report the canonical cross-REPL merge next to the native dump.
-          ...(result.sharedState ? { shared: result.sharedState } : {}),
+          ...(meta.sharedState ? { shared: meta.sharedState } : {}),
         }
-      : { ok: false as const, reason: result.ok ? "snapshot not present" : "turn failed before snapshot" };
-
-    // RF-SH-026: classify shell failures (command not found / path / syntax)
-    // as DEGRADED so the learner + JEV surfaces receive the same signal as the
-    // other backends' exceptions. Nonzero exits with a benign message stay OK.
-    const failure = classifyShellFailure(rawOutput, result.exitCode);
-    const turnOk = result.ok && !failure.degraded;
-    const turnError = failure.degraded ? (failure.reason ?? "DEGRADED: shell turn failed") : result.error;
-    if (failure.degraded) {
+      : { ok: false as const, reason: meta.rawOk ? "snapshot not present" : "turn failed before snapshot" };
+    // RF-SH-026: degraded failures reach the journal with the same signal as other backends' exceptions.
+    if (meta.degraded) {
       try {
-        appendEvent(journalPathFor(projectRoot), {
-          event: "shell_degraded",
-          reason: turnError,
-          exitCode: result.exitCode,
-        });
+        appendEvent(journalPathFor(projectRoot), { event: "shell_degraded", reason: meta.degradedReason, exitCode: meta.exitCode });
       } catch { /* journal must never break a turn */ }
     }
-
-    // RF-SH-026 parity: the shared learner pipeline sees the same evidence
-    // as every other backend. [CONTEXT] read/write ride on AGENT_STATE.context
-    // (JSON string in the shell session); degradation is always graceful.
-    const pipeline = await runLearnerPipeline({
-      projectRoot,
-      turnEntryMs,
-      language: "shell",
-      ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
-      code: turnInput,
-      actionKind: payload.kind === "tool" ? "tool" : undefined,
-      ok: turnOk,
-      // RF-ANY-18: for a tool payload the failure text IS rawOutput; passing it
-      // as `error` too would render it a second time behind the [DUMP][ERROR]
-      // header (buildToolText), so the error channel stays empty here.
-      ...(turnOk ? {} : { error: payload.kind === "tool" ? "" : (turnError ?? "unknown") }),
-      durationMs,
-      rawOutput,
-      stateKeys,
-      ...(prevStateKeys ? { prevStateKeys } : {}),
-      dumpOk: dumpSection.ok,
-      ctx: ctx ?? {},
-      ...(signal ? { signal } : {}),
-      readContext: async () => {
-        const session = await getSession(projectRoot);
-        // RF-XLANG-02: plumbing turn — no shared-map injection/merge churn.
-        const read = await session.execute(buildShellContextReadSnippet(), { timeoutMs: 5000, sharedState: false });
-        return read.ok ? parseJsContextReadOutput(read.output) : null;
-      },
-      writeContext: async (state) => {
-        const session = await getSession(projectRoot);
-        // RF-XLANG-02: plumbing turn — the next user turn publishes the new
-        // context to the canonical map in its own merge.
-        await session.execute(buildShellContextWriteSnippet(state), { timeoutMs: 5000, sharedState: false });
-      },
-    });
-    lastStateKeys.set(projectRoot, stateKeys);
-
-    const envelope = buildEnvelope({
-      mcp: mcpSectionForTurn(projectRoot),
-      env: {
-        lang: "shell",
-        bash: discovery.version || "?",
-        node: process.version.replace(/^v/, ""),
-        rep: discovery.bin || "bash",
-        polyrepl: getPolyreplVersion(),
-      },
-      stateKeys,
-      agentVersion: currentAgentVersion(projectRoot),
-      input: turnInput,
-      output: pipeline.turnOutput,
-      // RF-67 / RF-HELPERS-ONCE: the [HELPERS] catalog is offered exactly once
-      // per session (shared gate re-armed on session_start / session_compact).
-      // RF-1114: a tool-mode turn must not consume the one-shot [HELPERS] gate.
-      helpers: payload.kind === "tool" ? undefined : consumeHelpersSection() ? readHelpersCatalog() : undefined,
-      learning: pipeline.learningSections.learning,
-      situation: pipeline.learningSections.situation,
-      recommendedActions: pipeline.learningSections.recommendedActions,
-      context: pipeline.contextSection,
-      reflection: pipeline.reflection,
-      dump: dumpSection,
-    }, { projectRoot });
-
-    await recordLearnerTurn({
-      projectRoot,
-      language: "shell",
-      code: turnInput,
-      ok: turnOk,
-      ...(turnOk ? {} : { error: turnError ?? "unknown" }),
-      durationMs,
-      rawOutput,
-      envelope,
-      reflection: pipeline.reflection,
-      ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
-      ...(pipeline.situationFresh ? { situationSection: pipeline.situationFresh } : {}),
-      learningActive: pipeline.learningActive,
-      signal,
-      learnerPython: pipeline.learnerPython,
-      dumpOk: dumpSection.ok,
-      ctx: ctx ?? {},
-    });
-    // RF-SH observability: a shell-specific journal marker makes the backend
-    // visible in `.agent/events.log` even when the learner pipeline is OFF.
+    return { stateKeys, dump, agentVersion: currentAgentVersion(projectRoot), remember: true };
+  },
+  // RF-SH observability: a shell-specific journal marker makes the backend visible in
+  // `.agent/events.log` even when the learner pipeline is OFF.
+  afterEnvelope: async (c) => {
+    const meta = metaOf(c.result);
     try {
-      appendEvent(journalPathFor(projectRoot), {
+      appendEvent(journalPathFor(c.projectRoot), {
         event: "shell_turn",
-        ok: result.ok,
-        exitCode: result.exitCode,
-        durationMs,
-        stateKeys: stateKeys.length,
+        ok: meta?.rawOk,
+        exitCode: meta?.exitCode,
+        durationMs: c.durationMs,
+        stateKeys: c.stateKeys.length,
       });
     } catch { /* journal must never break a turn */ }
-
-    // RF-04 parity: truncate model-facing text at 50KB / 2000 lines; the full
-    // envelope stays in details.envelope and, when truncated, on disk.
-    const truncation = truncateHead(envelope, {
-      maxLines: DEFAULT_MAX_LINES,
-      maxBytes: DEFAULT_MAX_BYTES,
-    }) as unknown as TruncationShape;
-    let fullPath: string | undefined;
-    if (truncation.truncated) {
-      fullPath = path.join(projectRoot, ".agent", "last-full-output.log");
-      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-      fs.writeFileSync(fullPath, envelope, "utf8");
-    }
-    const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
-    const text = buildToolText(
-      turnOk
-        ? { ok: true as const, output: baseOutput, returns: [] }
+  },
+  toolText: (c) =>
+    buildToolText(
+      c.result.ok
+        ? { ok: true as const, output: c.baseOutput, returns: [] }
         : // RF-ANY-18: a failed TOOL turn must not re-append its own text behind a
           // [DUMP][ERROR] trailer after [END] — the envelope already carries it once.
           {
             ok: false as const,
-            output: baseOutput,
-            error: payload.kind === "tool" ? "" : (turnError ?? "shell turn failed"),
+            output: c.baseOutput,
+            error: c.payloadKind === "tool" ? "" : (c.result.error ?? "shell turn failed"),
           },
-      truncation,
-      fullPath,
-    );
-
+      c.truncation,
+      c.fullPath,
+    ),
+  buildDetails: (c) => {
+    const meta = metaOf(c.result);
     return {
-      content: [{ type: "text" as const, text }],
-      details: {
-        backend: "shell",
-        version: discovery.version || "?",
-        ok: turnOk,
-        exitCode: result.exitCode,
-        stateKeys,
-        durationMs,
-        envelope,
-        ...(result.sharedState ? { sharedState: result.sharedState } : {}),
-        ...(failure.degraded ? { degraded: true } : {}),
-        ...(truncation.truncated ? { truncated: true } : {}),
-        ...(fullPath ? { fullPath } : {}),
-      } satisfies ShellTurnDetails & Record<string, unknown>,
+      backend: "shell",
+      version: meta?.discovery.version || "?",
+      ok: c.ok,
+      exitCode: meta?.exitCode,
+      stateKeys: c.stateKeys,
+      durationMs: c.durationMs,
+      envelope: c.envelope,
+      ...(meta?.sharedState ? { sharedState: meta.sharedState } : {}),
+      ...(meta?.degraded ? { degraded: true } : {}),
+      ...(c.truncated ? { truncated: true } : {}),
+      ...(c.fullPath ? { fullPath: c.fullPath } : {}),
     };
   },
-
-  renderCall(args: { code?: string; nonce?: string }, _theme: Theme): Component {
-    const code = typeof args?.code === "string" ? args.code : "";
-    const bytes = Buffer.byteLength(code, "utf8");
-    return new Text(`shell script (${bytes} bytes)\n`, 0, 0);
+  journalSessionError: (projectRoot: string, error: unknown) => {
+    try {
+      appendEvent(journalPathFor(projectRoot), {
+        event: "session_error",
+        backend: "shell",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } catch { /* journal must never break a turn */ }
   },
-
-  renderResult(
-    result: AgentToolResult<Record<string, unknown>>,
-    options: ToolRenderResultOptions | undefined,
-    _theme: Theme,
-  ): Component {
-    const envelope =
-      (result.details as { envelope?: string } | undefined)?.envelope ??
-      result.content.find((c) => c.type === "text")?.text ??
-      "";
-    const COLLAPSE_MIN_LINES = 25;
-    const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
-    return new Markdown(
-      expanded ? envelope : buildCollapsedPreview(envelope, "shell"),
-      1,
-      1,
-      markdownTheme(),
-    );
+  envelope: (sections: Omit<EnvelopeInput, "env"> & { env: EnvelopeInput["env"] }, ctx: { projectRoot: string }) => buildEnvelope({
+    mcp: sections.mcp,
+    env: sections.env,
+    stateKeys: sections.stateKeys,
+    agentVersion: sections.agentVersion,
+    input: sections.input,
+    output: sections.output,
+    helpers: sections.helpers,
+    learning: sections.learning,
+    situation: sections.situation,
+    recommendedActions: sections.recommendedActions,
+    context: sections.context,
+    reflection: sections.reflection,
+    dump: sections.dump,
+  }, ctx),
+  infraFailure: (projectRoot: string, turnInput: string, e: unknown) => {
+    // RF-CONF-07: an infrastructure failure MUST reach the journal (AGENTS.md §12 diagnosis path).
+    try {
+      appendEvent(journalPathFor(projectRoot), {
+        event: "session_error",
+        backend: "shell",
+        error: e instanceof Error ? e.message : String(e),
+      });
+    } catch { /* journal must never break a turn */ }
+    const envelope = buildEnvelope({
+      mcp: mcpSectionForTurn(projectRoot),
+      env: { lang: "shell", bash: "?", node: process.version.replace(/^v/, ""), rep: "bash", polyrepl: getPolyreplVersion() },
+      stateKeys: [],
+      agentVersion: currentAgentVersion(projectRoot),
+      input: turnInput,
+      // F-REPLCORE-07: an OS/interpreter message is clamped to the RF-ANY-11 bound.
+      helpers: undefined,
+      learning: undefined,
+      situation: undefined,
+      recommendedActions: undefined,
+      context: undefined,
+      reflection: undefined,
+      output: `Shell session error: ${describeError(e)}`,
+      dump: { ok: false as const, reason: "session error" },
+    }, { projectRoot });
+    // F-REPLCORE-06: the infra-failure envelope is model-facing text and goes
+    // through the same 50KB/2000-line gate as every other turn.
+    const capped = capModelText(envelope, projectRoot);
+    return {
+      content: [{ type: "text" as const, text: capped.text }],
+      details: {
+        backend: "shell",
+        version: "?",
+        ok: false,
+        ...(capped.truncated ? { truncated: true } : {}),
+        ...(capped.fullPath ? { fullPath: capped.fullPath } : {}),
+        envelope,
+      },
+    };
   },
+  runLearner: (args: Parameters<typeof runLearnerPipeline>[0]) => runLearnerPipeline(args),
 };
 
-// Reference extension root so parity tests can spot when the tool was loaded.
+export const shellreplTool = { ...backendTurnTool(SHELL_TURN), language: "shell" as const };

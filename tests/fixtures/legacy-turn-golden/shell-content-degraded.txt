@@ -1,0 +1,24 @@
+## [ENV]
+```text
+lang=shell bash=5.2.0 rep=bash polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: (0 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```bash
+echo 42
+```
+
+## [OUTPUT]
+```text
+<LEARNER-OUTPUT>
+```
+
+## [END]
+[DUMP][ERROR] DEGRADED: command not found (nope)
+--DETAILS--
+{"backend":"shell","degraded":true,"exitCode":127,"ok":false,"stateKeys":[],"version":"5.2.0"}

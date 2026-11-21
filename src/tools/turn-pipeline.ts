@@ -23,7 +23,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import type {
   AgentToolResult,
   Theme,
@@ -56,6 +56,16 @@ export interface BackendTurnParams {
   code: string;
   timeout_ms?: number;
   preNarrative?: PreScriptNarrative;
+  /** Backend-specific parameters declared through `extraParams` (e.g. the shell's unsafe_confirm). */
+  [extra: string]: unknown;
+}
+
+/** One turn's outcome. `meta` is an opaque channel from `runScript` to the later hooks. */
+export interface TurnResult {
+  ok: boolean;
+  value: string;
+  error?: string;
+  meta?: Record<string, unknown>;
 }
 
 /** The pi tool-call context this pipeline reads (cwd, session id). */
@@ -110,7 +120,10 @@ export interface BackendTurnAdapter {
   resolveTimeout(raw: number | undefined, params: { timeout_ms?: number }): number;
   timeoutHint: string;
   abortGuard(signal?: AbortSignal): void;
-  toolTurn(payload: { tool: { isError: boolean; outputText: string } }): { ok: boolean; value: string; error?: string };
+  toolTurn(
+    payload: { tool: { isError: boolean; outputText: string } },
+    ctx?: { session: SessionPort; projectRoot: string; params: BackendTurnParams },
+  ): TurnResult | Promise<TurnResult>;
   journalSessionError(projectRoot: string, error: unknown): void;
   envelope(sections: Omit<EnvelopeInput, "env"> & { env: EnvelopeInput["env"] }, ctx: { projectRoot: string }): string;
   infraFailure(projectRoot: string, input: string, error: unknown, agentVersion: number): AgentToolResult<Record<string, unknown>>;
@@ -123,15 +136,23 @@ export interface BackendTurnAdapter {
   /** Runs right after the session opens (shared-state refresh). A throw is journaled, never fatal. */
   beforeTurn?(session: SessionPort, ctx: { projectRoot: string }): Promise<void>;
   /** Replaces the plain `session.execute` for a SCRIPT turn (host-call lane). Tool-call turns bypass it. */
-  runScript?(session: SessionPort, ctx: ScriptTurnContext): Promise<{ ok: boolean; value: string; error?: string }>;
+  runScript?(session: SessionPort, ctx: ScriptTurnContext): Promise<TurnResult>;
   /** Persist AGENT_STATE after the learner step; supplies keys, dump and AGENT_VERSION instead of the snapshot file. */
-  snapshotTurn?(session: SessionPort, ctx: { timeoutMs: number; projectRoot: string }): Promise<TurnSnapshot>;
-  /** [ENV] from the live session (runtime version, interpreter path). */
-  envFor?(session: SessionPort): EnvelopeInput["env"];
+  snapshotTurn?(session: SessionPort, ctx: { timeoutMs: number; projectRoot: string; result: TurnResult }): Promise<TurnSnapshot>;
+  /** Run `snapshotTurn` BEFORE the learner step so the learner sees this turn's real keys and dump outcome (shell). */
+  snapshotBeforeLearner?: boolean;
+  /** [ENV] from the live session and the turn result (runtime version, interpreter path, discovery). */
+  envFor?(session: SessionPort, result?: TurnResult): EnvelopeInput["env"];
+  /** Extra tool parameters merged into the schema next to `code` and `timeout_ms`. */
+  extraParams?: Record<string, TSchema>;
+  /** Runs after the learner record and before a failed script is rejected. A throw is journaled, never fatal. */
+  afterEnvelope?(ctx: { envelope: string; projectRoot: string; result: TurnResult; durationMs: number; stateKeys: string[] }): Promise<void>;
+  /** The model-facing `content[0].text`; defaults to the success framing around the (possibly truncated) envelope. */
+  toolText?(ctx: ToolTextContext): string;
   /** One-shot [HELPERS] text from the live session. A throw omits the section. */
   helpersFor?(session: SessionPort): Promise<string | undefined>;
   /** The [OUTPUT] body; defaults to the learner's `turnOutput`. */
-  outputFor?(result: { ok: boolean; value: string; error?: string }, learner: { turnOutput: string }): string;
+  outputFor?(result: TurnResult, learner: { turnOutput: string }): string;
   /** Reject a FAILED script (Lua/Python contract). The adapter owns the literal, so the capped throw stays in its file. */
   rejectFailure?(envelope: string, projectRoot: string): never;
   /** The `details` object the host and the renderer read. */
@@ -148,6 +169,16 @@ export interface ScriptTurnContext {
   turnEntryMs: number;
   projectRoot: string;
   ctx?: BackendTurnContext;
+  /** The raw tool-call parameters, including every `extraParams` field. */
+  params: BackendTurnParams;
+}
+
+export interface ToolTextContext {
+  baseOutput: string;
+  truncation: TruncationShape;
+  fullPath?: string;
+  payloadKind: "script" | "tool";
+  result: TurnResult;
 }
 
 /** The keys, dump section and live AGENT_VERSION a backend reports after persisting its state. */
@@ -155,6 +186,8 @@ export interface TurnSnapshot {
   stateKeys: string[];
   dump: NonNullable<EnvelopeInput["dump"]>;
   agentVersion: number;
+  /** Store `stateKeys` as the next turn's previous keys even when the dump failed (shell). Default: only when the dump is ok. */
+  remember?: boolean;
 }
 
 export interface TurnDetailsContext {
@@ -164,7 +197,7 @@ export interface TurnDetailsContext {
   durationMs: number;
   truncated: boolean;
   fullPath?: string;
-  result: { ok: boolean; value: string; error?: string };
+  result: TurnResult;
 }
 
 /** Per-language bookkeeping: the copies kept these maps per MODULE. */
@@ -208,6 +241,12 @@ function readSnapshotMeta(snapshotPath: string | null): { bytes: number; keyCoun
 /** The canonical cross-REPL snapshot every protocol-owning bridge writes (RF-93). */
 function snapshotPathFor(projectRoot: string): string {
   return path.join(projectRoot, ".agent", "snapshots", "agent_state.json");
+}
+
+/** Tests: clear the per-language bookkeeping (previous keys, AGENT_VERSION) between temp roots. */
+export function resetTurnPipelineForTests(): void {
+  lastStateKeys.clear();
+  agentVersions.clear();
 }
 
 /** The exact string `renderCall` shows (exported so the formatting rule is testable). */
@@ -255,7 +294,7 @@ export async function runBackendTurn(
 
   async function runOpenedTurn(): Promise<AgentToolResult<Record<string, unknown>>> {
     const startedAt = Date.now();
-    let r: { ok: boolean; value: string; error?: string };
+    let r: TurnResult;
     try {
       // The spawn lives INSIDE the guard: resolving a session is where an
       // infrastructure failure actually happens (missing interpreter, broken
@@ -273,9 +312,9 @@ export async function runBackendTurn(
         }
       }
       r = payload.kind === "tool"
-        ? adapter.toolTurn(payload)
+        ? await adapter.toolTurn(payload, { session: live, projectRoot, params })
         : adapter.runScript
-        ? await adapter.runScript(live, { code: payload.code, timeoutMs, signal, turnEntryMs, projectRoot, ctx })
+        ? await adapter.runScript(live, { code: payload.code, timeoutMs, signal, turnEntryMs, projectRoot, ctx, params })
         : await live.execute(payload.code, { timeoutMs, signal });
     } catch (e) {
       // An infrastructure failure must still render the CORRECT per-language
@@ -302,6 +341,23 @@ export async function runBackendTurn(
           : { ok: false as const, reason: "snapshot not present" })
       : { ok: false as const, reason: r.error || "turn failed before snapshot" };
 
+    let agentVersion = currentAgentVersion(adapter, projectRoot);
+    let remember = false;
+    const takeSnapshot = async (): Promise<void> => {
+      try {
+        const snap = await adapter.snapshotTurn!(session, { timeoutMs, projectRoot, result: r });
+        stateKeys = snap.stateKeys;
+        dumpSection = snap.dump;
+        agentVersion = snap.agentVersion;
+        remember = snap.remember === true;
+      } catch (e) {
+        stateKeys = [];
+        dumpSection = { ok: false as const, reason: e instanceof Error ? e.message : String(e) };
+      }
+      if (dumpSection.ok || remember) lastStateKeys.set(bookkeepingKey(adapter, projectRoot), stateKeys);
+    };
+    if (adapter.snapshotTurn && adapter.snapshotBeforeLearner) await takeSnapshot();
+
     const pipeline = await adapter.runLearner({
       projectRoot,
       turnEntryMs,
@@ -315,31 +371,21 @@ export async function runBackendTurn(
       rawOutput: r.value,
       stateKeys,
       ...(prevStateKeys ? { prevStateKeys } : {}),
-      dumpOk: adapter.snapshotTurn ? true : dumpSection?.ok === true,
+      dumpOk: adapter.snapshotTurn && !adapter.snapshotBeforeLearner ? true : dumpSection?.ok === true,
       ctx: ctx ?? {},
       signal,
       readContext: async () => {
-        const read = await session.execute(adapter.contextReadSnippet(), { timeoutMs: 5_000, signal });
+        const read = await session.execute(adapter.contextReadSnippet(), { timeoutMs: 5_000, signal, plumbing: true });
         return read.ok ? parseJsContextReadOutput(read.value) : null;
       },
       writeContext: async (state) => {
-        await session.execute(adapter.contextWriteSnippet(state), { timeoutMs: 5_000, signal });
+        await session.execute(adapter.contextWriteSnippet(state), { timeoutMs: 5_000, signal, plumbing: true });
       },
     });
 
-    let agentVersion = currentAgentVersion(adapter, projectRoot);
-    if (adapter.snapshotTurn) {
-      try {
-        const snap = await adapter.snapshotTurn(session, { timeoutMs, projectRoot });
-        stateKeys = snap.stateKeys;
-        dumpSection = snap.dump;
-        agentVersion = snap.agentVersion;
-      } catch (e) {
-        stateKeys = [];
-        dumpSection = { ok: false as const, reason: e instanceof Error ? e.message : String(e) };
-      }
-      if (dumpSection.ok) lastStateKeys.set(bookkeepingKey(adapter, projectRoot), stateKeys);
-    } else {
+    if (adapter.snapshotTurn && !adapter.snapshotBeforeLearner) {
+      await takeSnapshot();
+    } else if (!adapter.snapshotTurn) {
       lastStateKeys.set(bookkeepingKey(adapter, projectRoot), stateKeys);
     }
 
@@ -356,7 +402,7 @@ export async function runBackendTurn(
 
     const envelope = adapter.envelope({
       mcp: mcpSectionForTurn(projectRoot),
-      env: adapter.envFor ? adapter.envFor(session) : adapter.env(),
+      env: adapter.envFor ? adapter.envFor(session, r) : adapter.env(),
       stateKeys,
       agentVersion: adapter.snapshotTurn ? agentVersion : currentAgentVersion(adapter, projectRoot),
       input: turnInput,
@@ -389,6 +435,17 @@ export async function runBackendTurn(
       ctx: ctx ?? {},
     });
 
+    if (adapter.afterEnvelope) {
+      try {
+        await adapter.afterEnvelope({ envelope, projectRoot, result: r, durationMs, stateKeys });
+      } catch (e) {
+        appendEvent(journalPathFor(projectRoot), {
+          event: "after_envelope_failed",
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+
     // RF-07: a failed script is REJECTED by the backends that own that contract, after the learner
     // record and BEFORE any truncation bookkeeping, with the capped envelope.
     if (!r.ok && adapter.rejectFailure) adapter.rejectFailure(envelope, projectRoot);
@@ -406,7 +463,9 @@ export async function runBackendTurn(
       fs.writeFileSync(fullPath, envelope, "utf8");
     }
     const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
-    const text = buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
+    const text = adapter.toolText
+      ? adapter.toolText({ baseOutput, truncation, ...(fullPath ? { fullPath } : {}), payloadKind: payload.kind === "tool" ? "tool" : "script", result: r })
+      : buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
 
     return {
       content: [{ type: "text" as const, text }],
@@ -451,6 +510,7 @@ export function backendTurnTool(adapter: BackendTurnAdapter) {
         maximum: 1_800_000,
         description: adapter.timeoutHint,
       })),
+      ...(adapter.extraParams ?? {}),
     }),
     async execute(
       _toolCallId: string,
