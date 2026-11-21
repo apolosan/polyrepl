@@ -115,6 +115,56 @@ export interface BackendTurnAdapter {
   envelope(sections: Omit<EnvelopeInput, "env"> & { env: EnvelopeInput["env"] }, ctx: { projectRoot: string }): string;
   infraFailure(projectRoot: string, input: string, error: unknown, agentVersion: number): AgentToolResult<Record<string, unknown>>;
   runLearner: typeof runLearnerPipeline;
+
+  // ---------------------------------------------------------------------------
+  // RF-SEAM-11 / RF-SEAM-13 (5_STAGE_PLAN stage 2): OPTIONAL hooks. An adapter that omits all of them
+  // gets the sequence above unchanged. Each hook owns one legacy difference, nothing else.
+  // ---------------------------------------------------------------------------
+  /** Runs right after the session opens (shared-state refresh). A throw is journaled, never fatal. */
+  beforeTurn?(session: SessionPort, ctx: { projectRoot: string }): Promise<void>;
+  /** Replaces the plain `session.execute` for a SCRIPT turn (host-call lane). Tool-call turns bypass it. */
+  runScript?(session: SessionPort, ctx: ScriptTurnContext): Promise<{ ok: boolean; value: string; error?: string }>;
+  /** Persist AGENT_STATE after the learner step; supplies keys, dump and AGENT_VERSION instead of the snapshot file. */
+  snapshotTurn?(session: SessionPort, ctx: { timeoutMs: number; projectRoot: string }): Promise<TurnSnapshot>;
+  /** [ENV] from the live session (runtime version, interpreter path). */
+  envFor?(session: SessionPort): EnvelopeInput["env"];
+  /** One-shot [HELPERS] text from the live session. A throw omits the section. */
+  helpersFor?(session: SessionPort): Promise<string | undefined>;
+  /** The [OUTPUT] body; defaults to the learner's `turnOutput`. */
+  outputFor?(result: { ok: boolean; value: string; error?: string }, learner: { turnOutput: string }): string;
+  /** Reject a FAILED script (Lua/Python contract). The adapter owns the literal, so the capped throw stays in its file. */
+  rejectFailure?(envelope: string, projectRoot: string): never;
+  /** The `details` object the host and the renderer read. */
+  buildDetails?(ctx: TurnDetailsContext): Record<string, unknown>;
+  /** Always runs once, with the session or undefined when it never opened. A throw is swallowed. */
+  release?(session: SessionPort | undefined): Promise<void>;
+}
+
+/** What `runScript` needs to enforce ONE aggregate host-call budget per turn (D36). */
+export interface ScriptTurnContext {
+  code: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  turnEntryMs: number;
+  projectRoot: string;
+  ctx?: BackendTurnContext;
+}
+
+/** The keys, dump section and live AGENT_VERSION a backend reports after persisting its state. */
+export interface TurnSnapshot {
+  stateKeys: string[];
+  dump: NonNullable<EnvelopeInput["dump"]>;
+  agentVersion: number;
+}
+
+export interface TurnDetailsContext {
+  ok: boolean;
+  envelope: string;
+  stateKeys: string[];
+  durationMs: number;
+  truncated: boolean;
+  fullPath?: string;
+  result: { ok: boolean; value: string; error?: string };
 }
 
 /** Per-language bookkeeping: the copies kept these maps per MODULE. */
@@ -191,128 +241,195 @@ export async function runBackendTurn(
   const payload = readTurnPayload(params);
   const turnInput = payload.kind === "tool" ? payload.tool.inputText : params.code;
 
-  const startedAt = Date.now();
-  let r: { ok: boolean; value: string; error?: string };
-  // Assigned before the first use inside the guard; the catch branch returns.
-  let live!: SessionPort;
+  // Assigned inside the guard; `release` receives undefined when the session never opened.
+  let live: SessionPort | undefined;
   try {
-    // The spawn lives INSIDE the guard: resolving a session is where an
-    // infrastructure failure actually happens (missing interpreter, broken
-    // bridge), and it must render the language-correct envelope instead of
-    // throwing past the tool boundary.
-    live = await adapter.openSession(projectRoot);
-    r = payload.kind === "tool" ? adapter.toolTurn(payload) : await live.execute(payload.code, { timeoutMs, signal });
-  } catch (e) {
-    // An infrastructure failure must still render the CORRECT per-language
-    // header (otherwise the renderer falls back to raw text and mislabels the
-    // turn) and RF-CONF-07 requires the reason in the journal. The adapter owns
-    // both literals; the recovery path is uniform.
-    return adapter.infraFailure(projectRoot, turnInput, e, currentAgentVersion(adapter, projectRoot));
+    return await runOpenedTurn();
+  } finally {
+    try {
+      await adapter.release?.(live);
+    } catch {
+      /* termination is best-effort; the turn outcome stands */
+    }
   }
-  const durationMs = Date.now() - startedAt;
 
-  const snapshotPath = snapshotPathFor(projectRoot);
-  const stateKeys = readAgentStateKeys(snapshotPath);
-  const prevStateKeys = lastStateKeys.get(bookkeepingKey(adapter, projectRoot));
-  const dumpMeta = readSnapshotMeta(snapshotPath);
-  // RF-UX-NODUMP: the dump payload is still computed and passed every turn
-  // (accepted input across the six backends); buildEnvelope renders no [DUMP].
-  if (r.ok) bumpAgentVersion(adapter, projectRoot);
-  const dumpSection = r.ok
-    ? (dumpMeta && dumpMeta.bytes > 0
-        ? { ok: true as const, path: snapshotPath, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
-        : { ok: false as const, reason: "snapshot not present" })
-    : { ok: false as const, reason: r.error || "turn failed before snapshot" };
+  async function runOpenedTurn(): Promise<AgentToolResult<Record<string, unknown>>> {
+    const startedAt = Date.now();
+    let r: { ok: boolean; value: string; error?: string };
+    try {
+      // The spawn lives INSIDE the guard: resolving a session is where an
+      // infrastructure failure actually happens (missing interpreter, broken
+      // bridge), and it must render the language-correct envelope instead of
+      // throwing past the tool boundary.
+      live = await adapter.openSession(projectRoot);
+      if (adapter.beforeTurn) {
+        try {
+          await adapter.beforeTurn(live, { projectRoot });
+        } catch (e) {
+          appendEvent(journalPathFor(projectRoot), {
+            event: "shared_state_refresh_failed",
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+      r = payload.kind === "tool"
+        ? adapter.toolTurn(payload)
+        : adapter.runScript
+        ? await adapter.runScript(live, { code: payload.code, timeoutMs, signal, turnEntryMs, projectRoot, ctx })
+        : await live.execute(payload.code, { timeoutMs, signal });
+    } catch (e) {
+      // An infrastructure failure must still render the CORRECT per-language
+      // header (otherwise the renderer falls back to raw text and mislabels the
+      // turn) and RF-CONF-07 requires the reason in the journal. The adapter owns
+      // both literals; the recovery path is uniform.
+      return adapter.infraFailure(projectRoot, turnInput, e, currentAgentVersion(adapter, projectRoot));
+    }
+    const session = live;
+    const durationMs = Date.now() - startedAt;
 
-  const pipeline = await adapter.runLearner({
-    projectRoot,
-    turnEntryMs,
-    language: adapter.language,
-    ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
-    code: turnInput,
-    actionKind: payload.kind === "tool" ? "tool" : undefined,
-    ok: r.ok,
-    ...(r.ok ? {} : { error: r.error ?? "unknown" }),
-    durationMs,
-    rawOutput: r.value,
-    stateKeys,
-    ...(prevStateKeys ? { prevStateKeys } : {}),
-    dumpOk: dumpSection?.ok === true,
-    ctx: ctx ?? {},
-    signal,
-    readContext: async () => {
-      const read = await live.execute(adapter.contextReadSnippet(), { timeoutMs: 5_000, signal });
-      return read.ok ? parseJsContextReadOutput(read.value) : null;
-    },
-    writeContext: async (state) => {
-      await live.execute(adapter.contextWriteSnippet(state), { timeoutMs: 5_000, signal });
-    },
-  });
-  lastStateKeys.set(bookkeepingKey(adapter, projectRoot), stateKeys);
+    const snapshotPath = snapshotPathFor(projectRoot);
+    const prevStateKeys = lastStateKeys.get(bookkeepingKey(adapter, projectRoot));
+    // Without `snapshotTurn` the keys come from the canonical snapshot file; with it the learner sees the
+    // PREVIOUS turn's keys because the dump runs after the learner step (legacy Lua/Python/JS order).
+    let stateKeys = adapter.snapshotTurn ? (prevStateKeys ?? []) : readAgentStateKeys(snapshotPath);
+    const dumpMeta = readSnapshotMeta(snapshotPath);
+    // RF-UX-NODUMP: the dump payload is still computed and passed every turn
+    // (accepted input across the six backends); buildEnvelope renders no [DUMP].
+    if (!adapter.snapshotTurn && r.ok) bumpAgentVersion(adapter, projectRoot);
+    let dumpSection: NonNullable<EnvelopeInput["dump"]> = r.ok
+      ? (dumpMeta && dumpMeta.bytes > 0
+          ? { ok: true as const, path: snapshotPath, bytes: dumpMeta.bytes, keyCount: dumpMeta.keyCount }
+          : { ok: false as const, reason: "snapshot not present" })
+      : { ok: false as const, reason: r.error || "turn failed before snapshot" };
 
-  const envelope = adapter.envelope({
-    mcp: mcpSectionForTurn(projectRoot),
-    env: adapter.env(),
-    stateKeys,
-    agentVersion: currentAgentVersion(adapter, projectRoot),
-    input: turnInput,
-    output: pipeline.turnOutput,
-    // RF-67 / RF-HELPERS-ONCE: offered exactly once per session through the
-    // shared gate; RF-1114: a tool-mode turn must not consume it.
-    helpers: payload.kind === "tool" ? undefined : consumeHelpersSection() ? adapter.helpersCatalog() : undefined,
-    learning: pipeline.learningSections.learning,
-    situation: pipeline.learningSections.situation,
-    recommendedActions: pipeline.learningSections.recommendedActions,
-    context: pipeline.contextSection,
-    reflection: pipeline.reflection,
-    dump: dumpSection,
-  }, { projectRoot });
-
-  await recordLearnerTurn({
-    projectRoot,
-    language: adapter.language,
-    code: turnInput,
-    ok: r.ok,
-    ...(r.ok ? {} : { error: r.error ?? "unknown" }),
-    durationMs,
-    rawOutput: r.value,
-    envelope,
-    reflection: pipeline.reflection,
-    ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
-    ...(pipeline.situationFresh ? { situationSection: pipeline.situationFresh } : {}),
-    learningActive: pipeline.learningActive,
-    signal,
-    learnerPython: pipeline.learnerPython,
-    dumpOk: dumpSection?.ok === true,
-    ctx: ctx ?? {},
-  });
-
-  // RF-04: truncate the model-facing text at 50KB / 2000 lines; the full
-  // envelope stays in details.envelope and, when truncated, on disk.
-  const truncation = truncateHead(envelope, {
-    maxLines: DEFAULT_MAX_LINES,
-    maxBytes: DEFAULT_MAX_BYTES,
-  }) as unknown as TruncationShape;
-  let fullPath: string | undefined;
-  if (truncation.truncated) {
-    fullPath = path.join(projectRoot, ".agent", "last-full-output.log");
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    fs.writeFileSync(fullPath, envelope, "utf8");
-  }
-  const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
-  const text = buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
-
-  return {
-    content: [{ type: "text" as const, text }],
-    details: {
-      backend: adapter.language,
-      version: adapter.versionHint,
+    const pipeline = await adapter.runLearner({
+      projectRoot,
+      turnEntryMs,
+      language: adapter.language,
+      ...(params.preNarrative !== undefined ? { preNarrative: params.preNarrative } : {}),
+      code: turnInput,
+      actionKind: payload.kind === "tool" ? "tool" : undefined,
       ok: r.ok,
+      ...(r.ok ? {} : { error: r.error ?? "unknown" }),
+      durationMs,
+      rawOutput: r.value,
+      stateKeys,
+      ...(prevStateKeys ? { prevStateKeys } : {}),
+      dumpOk: adapter.snapshotTurn ? true : dumpSection?.ok === true,
+      ctx: ctx ?? {},
+      signal,
+      readContext: async () => {
+        const read = await session.execute(adapter.contextReadSnippet(), { timeoutMs: 5_000, signal });
+        return read.ok ? parseJsContextReadOutput(read.value) : null;
+      },
+      writeContext: async (state) => {
+        await session.execute(adapter.contextWriteSnippet(state), { timeoutMs: 5_000, signal });
+      },
+    });
+
+    let agentVersion = currentAgentVersion(adapter, projectRoot);
+    if (adapter.snapshotTurn) {
+      try {
+        const snap = await adapter.snapshotTurn(session, { timeoutMs, projectRoot });
+        stateKeys = snap.stateKeys;
+        dumpSection = snap.dump;
+        agentVersion = snap.agentVersion;
+      } catch (e) {
+        stateKeys = [];
+        dumpSection = { ok: false as const, reason: e instanceof Error ? e.message : String(e) };
+      }
+      if (dumpSection.ok) lastStateKeys.set(bookkeepingKey(adapter, projectRoot), stateKeys);
+    } else {
+      lastStateKeys.set(bookkeepingKey(adapter, projectRoot), stateKeys);
+    }
+
+    let helpers: string | undefined;
+    // RF-67 / RF-HELPERS-ONCE: offered exactly once per session through the shared gate;
+    // RF-1114: a tool-mode turn must not consume it.
+    if (payload.kind !== "tool" && consumeHelpersSection()) {
+      try {
+        helpers = adapter.helpersFor ? await adapter.helpersFor(session) : adapter.helpersCatalog();
+      } catch {
+        helpers = undefined;
+      }
+    }
+
+    const envelope = adapter.envelope({
+      mcp: mcpSectionForTurn(projectRoot),
+      env: adapter.envFor ? adapter.envFor(session) : adapter.env(),
+      stateKeys,
+      agentVersion: adapter.snapshotTurn ? agentVersion : currentAgentVersion(adapter, projectRoot),
+      input: turnInput,
+      output: adapter.outputFor ? adapter.outputFor(r, pipeline) : pipeline.turnOutput,
+      helpers,
+      learning: pipeline.learningSections.learning,
+      situation: pipeline.learningSections.situation,
+      recommendedActions: pipeline.learningSections.recommendedActions,
+      context: pipeline.contextSection,
+      reflection: pipeline.reflection,
+      dump: dumpSection,
+    }, { projectRoot });
+
+    await recordLearnerTurn({
+      projectRoot,
+      language: adapter.language,
+      code: turnInput,
+      ok: r.ok,
+      ...(r.ok ? {} : { error: r.error ?? "unknown" }),
+      durationMs,
+      rawOutput: r.value,
       envelope,
-      ...(truncation.truncated ? { truncated: true } : {}),
-      ...(fullPath ? { fullPath } : {}),
-    },
-  };
+      reflection: pipeline.reflection,
+      ...(pipeline.contextGeneral ? { contextGeneral: pipeline.contextGeneral } : {}),
+      ...(pipeline.situationFresh ? { situationSection: pipeline.situationFresh } : {}),
+      learningActive: pipeline.learningActive,
+      signal,
+      learnerPython: pipeline.learnerPython,
+      dumpOk: dumpSection?.ok === true,
+      ctx: ctx ?? {},
+    });
+
+    // RF-07: a failed script is REJECTED by the backends that own that contract, after the learner
+    // record and BEFORE any truncation bookkeeping, with the capped envelope.
+    if (!r.ok && adapter.rejectFailure) adapter.rejectFailure(envelope, projectRoot);
+
+    // RF-04: truncate the model-facing text at 50KB / 2000 lines; the full
+    // envelope stays in details.envelope and, when truncated, on disk.
+    const truncation = truncateHead(envelope, {
+      maxLines: DEFAULT_MAX_LINES,
+      maxBytes: DEFAULT_MAX_BYTES,
+    }) as unknown as TruncationShape;
+    let fullPath: string | undefined;
+    if (truncation.truncated) {
+      fullPath = path.join(projectRoot, ".agent", "last-full-output.log");
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, envelope, "utf8");
+    }
+    const baseOutput = truncation.truncated ? String(truncation.content) : envelope;
+    const text = buildToolText({ ok: true, output: baseOutput, returns: [] }, truncation, fullPath);
+
+    return {
+      content: [{ type: "text" as const, text }],
+      details: adapter.buildDetails
+        ? adapter.buildDetails({
+            ok: r.ok,
+            envelope,
+            stateKeys,
+            durationMs,
+            truncated: truncation.truncated === true,
+            ...(fullPath ? { fullPath } : {}),
+            result: r,
+          })
+        : {
+            backend: adapter.language,
+            version: adapter.versionHint,
+            ok: r.ok,
+            envelope,
+            ...(truncation.truncated ? { truncated: true } : {}),
+            ...(fullPath ? { fullPath } : {}),
+          },
+    };
+  }
 }
 
 /**
