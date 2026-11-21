@@ -1,0 +1,24 @@
+RESOLVED
+## [ENV]
+```text
+lang=shell bash=5.2.0 rep=bash polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: (0 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```bash
+echo 42
+```
+
+## [OUTPUT]
+```text
+<LEARNER-OUTPUT>
+```
+
+## [END]
+--LEARNER-INPUT--
+{"language":"shell","code":"echo 42","ok":false,"error":"DEGRADED: command not found (nope)","rawOutput":"bash: nope: command not found","stateKeys":[],"dumpOk":false}

@@ -1,0 +1,24 @@
+RESOLVED
+## [ENV]
+```text
+lang=shell bash=5.2.0 rep=bash polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: (0 entries, AGENT_VERSION=1)
+```
+
+## [INPUT]
+```bash
+echo 42
+```
+
+## [OUTPUT]
+```text
+<LEARNER-OUTPUT>
+```
+
+## [END]
+--LEARNER-INPUT--
+{"language":"shell","code":"echo 42","ok":false,"error":"boom-xyz","rawOutput":"err-line\nboom-xyz\nshell turn failed","stateKeys":[],"dumpOk":false}

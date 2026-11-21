@@ -1,0 +1,24 @@
+REJECTED
+## [ENV]
+```text
+lua=9.9.9 rep=fakebin -i polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: alpha (1 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```lua
+1 + 1
+```
+
+## [OUTPUT]
+```text
+[DUMP][ERROR] boom-xyz
+```
+
+## [END]
+--LEARNER-INPUT--
+{"language":"lua","code":"1 + 1","ok":false,"error":"boom-xyz","rawOutput":"","stateKeys":[],"prevStateKeys":[],"dumpOk":true}

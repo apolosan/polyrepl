@@ -1,0 +1,24 @@
+RESOLVED
+## [ENV]
+```text
+lang=js node=<V> rep=fakenode bridge.mjs polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: alpha (1 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```javascript
+1 + 1
+```
+
+## [OUTPUT]
+```text
+42
+```
+
+## [END]
+--LEARNER-INPUT--
+{"language":"js","code":"1 + 1","ok":true,"rawOutput":"42","returns":[],"stateKeys":[],"dumpOk":true}

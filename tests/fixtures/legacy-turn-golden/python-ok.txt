@@ -1,0 +1,24 @@
+RESOLVED
+## [ENV]
+```text
+lang=python py=? ipykernel=? jc=? zmq=? rep=python polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: alpha (1 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```python
+1 + 1
+```
+
+## [OUTPUT]
+```text
+42
+```
+
+## [END]
+--LEARNER-INPUT--
+{"language":"python","code":"1 + 1","ok":true,"rawOutput":"42","returns":[],"stateKeys":[],"prevStateKeys":[],"dumpOk":true}
