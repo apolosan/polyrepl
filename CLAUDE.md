@@ -1,7 +1,7 @@
 # AGENTS.md — Agent Directives for polyrepl
 
 > **Version**: 1.8.0 — rev. 2026-11-10 (backend model reconciled to SIX SEPARATE LANGUAGES — Julia and Common Lisp/SBCL are distinct; `/polyrepl` inventory reconciled with `src/tools/builtin-toggle.ts`; test counts and suite SLO remeasured; RF/RNF traceability gate added in §5.7; WASM artifact identity gate). Previous revision 2026-09-25: FAZER MAIS COM MENOS policy adopted (Restriction 16 + §15); §5.6 adds TDD battery invariants 1.1 (brainstorming/maximum) and 1.3 (integral coverage); glossary gains FAZER MAIS COM MENOS / Comunicação Enxuta / Densidade informacional. Skill applied: gerador-diretrizes-agents-md v3.: Restriction 13 carve-out — runtime envelope + reflection prose locale-aware under `__polyrepl_ui_locale__` in `.agent/polyrepl-state.json`; authored project artifacts (code, comments, documentation, commit messages, logs, snapshots, READMEs) remain en-US. Restrictions #2/#4 INVIOLABLE — TDD battery strictly BEFORE any source code; test batteries must be EXHAUSTIVE (brainstormed maximum), BROAD, EXTENSIVE, COMPREHENSIVE, requirement-traceable; mediocre tests expressly rejected. Project at M+ (six backends, RLM, committed WASM core, 420 test files / 3,797 cases).
-> **Project**: pi coding agent extension that defines the custom tool `polyrepl` (six separate languages: POSIX shell, Lua, Python, JavaScript, Julia, and Common Lisp (SBCL)) + the meta-command `/polyrepl` as the **exclusive action surface** for the agent. **SEAM STATUS (measured 2026-11-10):** only shell, Lua, Python and JavaScript implement `InterpreterBackend` (`src/repl/backend.ts`); Julia (`src/repl/julia-session.ts`) and Common Lisp/SBCL (`src/repl/sbcl-session.ts`) still bypass it and reimplement spawn/nonce/kill. Closing that gap is an open structural item — do NOT describe the seam as uniform until it lands. The JavaScript REPL is the default everywhere (RF-140); there is no platform-specific default.
+> **Project**: pi coding agent extension that defines the custom tool `polyrepl` (six separate languages: POSIX shell, Lua, Python, JavaScript, Julia, and Common Lisp (SBCL)) + the meta-command `/polyrepl` as the **exclusive action surface** for the agent. **SEAM STATUS (2026-11-21):** all six backends share ONE turn pipeline (`src/tools/turn-pipeline.ts`) and the `SessionPort` seam (`src/repl/session-port.ts`). Only shell, Lua, Python and JavaScript implement `InterpreterBackend` (`src/repl/backend.ts`); Julia (`src/repl/julia-session.ts`) and Common Lisp/SBCL (`src/repl/sbcl-session.ts`) still bypass it and reimplement spawn/nonce/kill — that gap stays open, do NOT describe `InterpreterBackend` as uniform until it lands. The JavaScript REPL is the default everywhere (RF-140); there is no platform-specific default.
 
 ---
 
@@ -355,9 +355,11 @@ src/tools/polyrepl.ts  # the ONE registered tool: schema + persisted language hi
 #   luarepl.ts (Lua) · pyrepl.ts (Python) · jsrepl.ts (JavaScript) · shellrepl.ts (POSIX shell)
 #   juliaRepl.ts (Julia) · sbclRepl.ts (Common Lisp/SBCL)
 # They are NOT registered with pi (RF-99 superseded them); the file names are kept because 78+ test
-# files and the loader's string map reference them. The turn pipeline is currently COPY-PASTED across
-# the six (323 identical lines luarepl↔pyrepl): any envelope/learning change must be made six times
-# until a shared turn-pipeline module lands.
+# files and the loader's string map reference them. Since 2026-11-21 ALL SIX run ONE turn sequence,
+# `runBackendTurn` in src/tools/turn-pipeline.ts; each backend file is an ADAPTER that supplies language
+# facts and optional hooks (session lifecycle, host calls, snapshot, throw/return contract). An envelope or
+# learning change is made once. Existing suites read the adapter files as TEXT, so the scanned literals
+# stay in them (tests/unit/tools/legacy-backend-source-contract*.test.ts pins them).
 src/tools/{builtin,extension,repl}-toggle.ts  # /polyrepl subcommand handlers
 src/tools/pi-host.ts   # lazy accessor for the pi HOST runtime (never imported statically: ~940 ms)
 src/wasm/              # WASM core bridge: core.ts (loader), abi.ts (ops), ops.ts, sync-ops.ts

@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+### Changed
+- **One turn pipeline for all six backends** — `luarepl`, `pyrepl`, `jsrepl` and `shellrepl` are adapters on
+  `runBackendTurn`, like Julia and SBCL; the 323-line copy between Lua and Python is gone. Envelope, model-facing
+  text and `details` are byte-identical to goldens captured before the migration. Traceability: RF-SEAM-09..17.
+- **Fresh installs ship `lua` as the default REPL and strict-follow ON** (a corrupt state file still fails safe to
+  advisory). The persisted hint and `/polyrepl <lang> on` are unchanged.
+
+### Fixed
+- The committed WASM core is rebuilt for the 20-key `[STATE]` cap (RF-320).
+- The CLM `turn_end` hook resolves its mirror directory from `ctx.cwd`; `/polyrepl clm compact` and the per-turn
+  auto-compact act on the session snapshot. Traceability: RF-CLM-WIRE-01..03.
+- Tests no longer read the developer's live `.agent/polyrepl-state.json` for the GOAL kill switch (RF-GOAL-OFF-06).
+
 ## [0.29.3] - 2026-11-19
 
 ### Added

@@ -158,7 +158,21 @@ export interface BackendTurnAdapter {
   /** One-shot [HELPERS] text from the live session. A throw omits the section. */
   helpersFor?(session: SessionPort): Promise<string | undefined>;
   /** The [OUTPUT] body; defaults to the learner's `turnOutput`. */
-  outputFor?(result: TurnResult, learner: { turnOutput: string }): string;
+  outputFor?(result: TurnResult, learner: { turnOutput: string }, session: SessionPort): string;
+  /** Builds the TUI Markdown component for a rendered envelope; defaults to padding (1, 1) with the host theme. */
+  renderMarkdown?(text: string): Component;
+  /** Decodes the context read-back; defaults to the JSON form (Lua and Python use a base64 two-line form). */
+  parseContextRead?(output: string): ReturnType<typeof parseJsContextReadOutput>;
+  /** Extra / overriding arguments for the learner pipeline (Python's interpreter, Lua's `prevStateKeys: []`). */
+  learnerArgs?(session: SessionPort, ctx: { prevStateKeys: string[] | undefined }): Record<string, unknown>;
+  /**
+   * Like `helpersFor` but called on EVERY turn with the gate state, for a backend whose [HELPERS] section can
+   * render without the one-shot gate (Python's capability index). The pipeline consumes the gate for script
+   * turns only and reports the outcome in `gateOpen`. Takes precedence over `helpersFor`. A throw omits [HELPERS].
+   */
+  helpersAlways?(session: SessionPort, ctx: { gateOpen: boolean; payloadKind: "script" | "tool" }): Promise<string | undefined>;
+  /** Extra facts for the shared turn recorder: telemetry `index_rendered` and journal `turn` fields. A throw is ignored. */
+  recordExtras?(session: SessionPort, result: TurnResult, ctx?: BackendTurnContext): { indexRendered?: boolean; turnEvent?: Record<string, unknown> };
   /** Reject a FAILED script (Lua/Python contract). The adapter owns the literal, so the capped throw stays in its file. */
   rejectFailure?(envelope: string, projectRoot: string): never;
   /** The `details` object the host and the renderer read. */
@@ -379,11 +393,16 @@ export async function runBackendTurn(
       stateKeys,
       ...(prevStateKeys ? { prevStateKeys } : {}),
       dumpOk: adapter.snapshotTurn && !adapter.snapshotBeforeLearner ? true : dumpSection?.ok === true,
+      ...(adapter.learnerArgs ? adapter.learnerArgs(session, { prevStateKeys }) : {}),
       ctx: ctx ?? {},
       signal,
       readContext: async () => {
-        const read = await session.execute(adapter.contextReadSnippet(), { timeoutMs: 5_000, signal, plumbing: true });
-        return read.ok ? parseJsContextReadOutput(read.value) : null;
+        try {
+          const read = await session.execute(adapter.contextReadSnippet(), { timeoutMs: 5_000, signal, plumbing: true });
+          return read.ok ? (adapter.parseContextRead ?? parseJsContextReadOutput)(read.value) : null;
+        } catch {
+          return null;
+        }
       },
       writeContext: async (state) => {
         await session.execute(adapter.contextWriteSnippet(state), { timeoutMs: 5_000, signal, plumbing: true });
@@ -399,7 +418,14 @@ export async function runBackendTurn(
     let helpers: string | undefined;
     // RF-67 / RF-HELPERS-ONCE: offered exactly once per session through the shared gate;
     // RF-1114: a tool-mode turn must not consume it.
-    if (payload.kind !== "tool" && consumeHelpersSection()) {
+    const gateOpen = payload.kind !== "tool" && consumeHelpersSection();
+    if (adapter.helpersAlways) {
+      try {
+        helpers = await adapter.helpersAlways(session, { gateOpen, payloadKind: payload.kind === "tool" ? "tool" : "script" });
+      } catch {
+        helpers = undefined;
+      }
+    } else if (gateOpen) {
       try {
         helpers = adapter.helpersFor ? await adapter.helpersFor(session) : adapter.helpersCatalog();
       } catch {
@@ -413,7 +439,7 @@ export async function runBackendTurn(
       stateKeys,
       agentVersion: adapter.snapshotTurn ? agentVersion : currentAgentVersion(adapter, projectRoot),
       input: turnInput,
-      output: adapter.outputFor ? adapter.outputFor(r, pipeline) : pipeline.turnOutput,
+      output: adapter.outputFor ? adapter.outputFor(r, pipeline, session) : pipeline.turnOutput,
       helpers,
       learning: pipeline.learningSections.learning,
       situation: pipeline.learningSections.situation,
@@ -423,6 +449,12 @@ export async function runBackendTurn(
       dump: dumpSection,
     }, { projectRoot });
 
+    let extras: { indexRendered?: boolean; turnEvent?: Record<string, unknown> } = {};
+    try {
+      extras = adapter.recordExtras?.(session, r, ctx) ?? {};
+    } catch {
+      extras = {};
+    }
     await recordLearnerTurn({
       projectRoot,
       language: adapter.language,
@@ -440,6 +472,8 @@ export async function runBackendTurn(
       learnerPython: pipeline.learnerPython,
       dumpOk: dumpSection?.ok === true,
       ctx: ctx ?? {},
+      ...(extras.indexRendered !== undefined ? { indexRendered: extras.indexRendered } : {}),
+      ...(extras.turnEvent ? { turnEvent: extras.turnEvent } : {}),
     });
 
     if (adapter.afterEnvelope) {
@@ -546,12 +580,8 @@ export function backendTurnTool(adapter: BackendTurnAdapter) {
         ?? "";
       const COLLAPSE_MIN_LINES = 25;
       const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
-      return new Markdown(
-        expanded ? envelope : formatCollapsedPreview(adapter, envelope),
-        1,
-        1,
-        markdownTheme(),
-      );
+      const text = expanded ? envelope : formatCollapsedPreview(adapter, envelope);
+      return adapter.renderMarkdown ? adapter.renderMarkdown(text) : new Markdown(text, 1, 1, markdownTheme());
     },
   };
 }

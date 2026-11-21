@@ -1234,6 +1234,10 @@ export interface LearnerTurnRecordInput {
   learnerPython: { pythonBin?: string; argvPrefix?: string[] };
   dumpOk: boolean;
   ctx: LearnerPipelineContext;
+  /** RF-SEAM-17: whether the helper catalog was rendered this turn (telemetry `index_rendered`). Default false. */
+  indexRendered?: boolean;
+  /** RF-SEAM-17: backend-specific fields for the journal `turn` event (Python's capability fingerprint). Standard fields win. */
+  turnEvent?: Record<string, unknown>;
 }
 
 /**
@@ -1289,7 +1293,7 @@ export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<
         durationMs: input.durationMs,
         outputBytes: Buffer.byteLength(input.rawOutput),
         envelopeBytes,
-        indexRendered: false,
+        indexRendered: input.indexRendered ?? false,
       }),
     );
     triggerConsolidationIfLearning({ projectRoot: input.projectRoot, extensionRoot: extensionRootPath() });
@@ -1298,6 +1302,7 @@ export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<
   }
 
   appendEvent(journalPath, {
+    ...(input.turnEvent ?? {}),
     event: "turn",
     status: input.ok ? "ok" : (input.error ?? "").includes("timed out") ? "timeout" : "err",
     durationMs: input.durationMs,

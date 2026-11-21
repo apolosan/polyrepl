@@ -1,0 +1,23 @@
+## [ENV]
+```text
+lang=python py=? ipykernel=? jc=? zmq=? rep=python polyrepl=<V>
+```
+
+## [STATE]
+```text
+AGENT_STATE keys: alpha (1 entries, AGENT_VERSION=2)
+```
+
+## [INPUT]
+```python
+1 + 1
+```
+
+## [OUTPUT]
+```text
+42
+```
+
+## [END]
+--DETAILS--
+{"returns":[],"stateKeys":["alpha"],"status":"ok","truncated":false}
