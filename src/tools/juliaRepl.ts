@@ -25,6 +25,7 @@ import { runLearnerPipeline } from "../repl/learner-pipeline.js";
 import { capModelText, describeError } from "./model-text-cap.js";
 
 import { getPolyreplVersion } from "../version.js";
+import { interpreterVersion } from "../repl/interpreter-version.js";
 import { backendGuidelines } from "./conformance.js";
 import { backendTurnTool, type BackendTurnAdapter } from "./turn-pipeline.js";
 
@@ -63,7 +64,7 @@ function readHelpersCatalog(): string {
 function ENV(): EnvelopeInput["env"] {
   return {
     lang: "julia",
-    node: process.version.replace(/^v/, ""),
+    julia: interpreterVersion("julia", "julia"),
     rep: "julia",
     polyrepl: getPolyreplVersion(),
   };

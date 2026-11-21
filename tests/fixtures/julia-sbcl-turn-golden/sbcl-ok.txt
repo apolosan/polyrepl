@@ -1,6 +1,6 @@
 ## [ENV]
 ```text
-lang=lisp node=<V> rep=sbcl polyrepl=<V>
+lang=lisp sbcl=<V> rep=sbcl polyrepl=<V>
 ```
 
 ## [STATE]

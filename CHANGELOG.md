@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-21
+
 ### Changed
 - **One turn pipeline for all six backends** — `luarepl`, `pyrepl`, `jsrepl` and `shellrepl` are adapters on
   `runBackendTurn`, like Julia and SBCL; the 323-line copy between Lua and Python is gone. Envelope, model-facing
@@ -7,7 +9,14 @@
 - **Fresh installs ship `lua` as the default REPL and strict-follow ON** (a corrupt state file still fails safe to
   advisory). The persisted hint and `/polyrepl <lang> on` are unchanged.
 
+### Added
+- **`JINA_API_KEY` (optional) for `web.search`** — authenticates the jina request so rate limits are per key, and a
+  blocked keyless upstream (403/429) now says how to recover. README documents the third-party terms.
+  Traceability: RF-WEBSEARCH-01/02.
+
 ### Fixed
+- The Julia and Common Lisp `[ENV]` line names its interpreter (`julia=`, `sbcl=`, read from `--version`) instead
+  of `node=`; the TypeScript and WASM renderers agree. Traceability: RF-ENV-LABEL.
 - The committed WASM core is rebuilt for the 20-key `[STATE]` cap (RF-320).
 - The CLM `turn_end` hook resolves its mirror directory from `ctx.cwd`; `/polyrepl clm compact` and the per-turn
   auto-compact act on the session snapshot. Traceability: RF-CLM-WIRE-01..03.

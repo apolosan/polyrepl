@@ -129,6 +129,25 @@ The native symbol per backend and the per-helper guarantees are recorded in **`d
 
 Every backend also exposes runtime discovery: `helpers.catalog` / `helpers.list [pack]` / `helpers.search <keyword>` / `helpers.help <name>` (Lua, Python, JS and Julia return values; SBCL and the POSIX shell print text). In SHREPL the discovery functions introspect the loaded `*.sh` packs at runtime — no host round trip.
 
+## Web search (`web.search`, Lua helper)
+
+`web.search(query, n)` needs **no installation and no key**: it fetches DuckDuckGo's HTML results through the
+[Jina Reader](https://jina.ai/reader) proxy (`r.jina.ai`) with `curl`. Both are remote third-party services —
+nothing of theirs is bundled or redistributed by polyrepl.
+
+| Setting | Effect |
+|---|---|
+| *(nothing)* | Anonymous access. Jina documents ~20 requests/minute per IP without a key, and a keyless IP can be blocked for a while (the helper then answers `403`/`429` and says so). |
+| `JINA_API_KEY=<key>` | Sent as `Authorization: Bearer <key>`; Jina then rate-limits per key instead of per IP. Create a key on jina.ai. |
+
+Third-party terms (checked 2026-11-21, not legal advice — read the current texts before relying on them):
+Jina states the Reader is free and keyless, and that its *free trial key* is for non-commercial use only; DuckDuckGo
+has no official web-search API (its Instant Answer API is not a SERP), its Acceptable Use Policy applies, and its HTML
+endpoint is unofficial and actively rate-limited. Use `web.search` for interactive agent work, keep volume low, and
+use a paid search API (e.g. Brave Search API, which no longer offers a free tier to new users) for production or
+commercial automation. The integration test `helpers-web-relevance` calls these services live, so it can fail while
+they block your IP.
+
 ## The `/polyrepl` meta-command
 
 | Subcommand | Effect |
@@ -258,7 +277,7 @@ Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Projec
 
 Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `git` is the user's tool.
 
-Current release: **0.29.3** — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
+Current release: **0.30.0** — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
 
 ## Language
 

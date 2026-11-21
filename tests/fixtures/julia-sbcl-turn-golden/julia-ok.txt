@@ -1,6 +1,6 @@
 ## [ENV]
 ```text
-lang=julia node=<V> rep=julia polyrepl=<V>
+lang=julia julia=<V> rep=julia polyrepl=<V>
 ```
 
 ## [STATE]

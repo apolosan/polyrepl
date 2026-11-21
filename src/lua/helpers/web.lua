@@ -122,8 +122,20 @@ helpers.def("web", "search", "Search the web: returns {title,url,snippet}[]. Use
   end))
   -- RF-52: jina fetches server-side (their IPs), so the SERP is real even from
   -- datacenter hosts; output is markdown, parsed in pure Lua.
-  local html, err = _G.web.fetch("https://r.jina.ai/https://html.duckduckgo.com/html/?q=" .. encoded, { timeout = 40 })
-  if err then return nil, "web.search failed: " .. err end
+  -- RF-WEBSEARCH-01: an OPTIONAL JINA_API_KEY authenticates the request (jina rate-limits per key instead of
+  -- per IP once one is sent; keyless access keeps working, rate-limited per IP).
+  local opts = { timeout = 40 }
+  local jina_key = (os.getenv("JINA_API_KEY") or ""):match("^%s*(.-)%s*$")
+  if jina_key ~= "" then opts.headers = { Authorization = "Bearer " .. jina_key } end
+  local html, err = _G.web.fetch("https://r.jina.ai/https://html.duckduckgo.com/html/?q=" .. encoded, opts)
+  if err then
+    -- RF-WEBSEARCH-02: a 403/429 means the keyless upstream throttled or blocked this IP; say how to get out.
+    local hint = ""
+    if tostring(err):find("403", 1, true) or tostring(err):find("429", 1, true) then
+      hint = " (keyless jina access is rate-limited per IP and can be blocked; set JINA_API_KEY to authenticate, or retry later)"
+    end
+    return nil, "web.search failed: " .. err .. hint
+  end
   local results = {}
   local seen = {}
   local last = nil

@@ -44,6 +44,8 @@ struct EnvSpec {
     jc: Option<String>,
     zmq: Option<String>,
     node: Option<String>,
+    julia: Option<String>,
+    sbcl: Option<String>,
     bash: Option<String>,
     rep: Option<String>,
     polyrepl: Option<String>,
@@ -61,6 +63,8 @@ impl EnvSpec {
             jc: s("jc"),
             zmq: s("zmq"),
             node: s("node"),
+            julia: s("julia"),
+            sbcl: s("sbcl"),
             bash: s("bash"),
             rep: s("rep"),
             polyrepl: s("polyrepl"),
@@ -82,12 +86,12 @@ fn env_body(env: &EnvSpec) -> String {
                 env.node.clone().unwrap_or_default()
             ),
             Some("julia") => format!(
-                "lang=julia node={} rep={rep} polyrepl={polyrepl}",
-                env.node.clone().unwrap_or_default()
+                "lang=julia julia={} rep={rep} polyrepl={polyrepl}",
+                env.julia.clone().or_else(|| env.node.clone()).unwrap_or_else(|| "?".to_string())
             ),
             Some("lisp") => format!(
-                "lang=lisp node={} rep={rep} polyrepl={polyrepl}",
-                env.node.clone().unwrap_or_default()
+                "lang=lisp sbcl={} rep={rep} polyrepl={polyrepl}",
+                env.sbcl.clone().or_else(|| env.node.clone()).unwrap_or_else(|| "?".to_string())
             ),
             Some("shell") => format!(
                 "lang=shell bash={} rep={rep} polyrepl={polyrepl}",

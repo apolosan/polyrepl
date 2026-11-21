@@ -1,6 +1,6 @@
 {
   "name": "polyrepl",
-  "version": "0.29.3",
+  "version": "0.30.0",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; the JavaScript REPL is the default everywhere (RF-140).",
   "keywords": [

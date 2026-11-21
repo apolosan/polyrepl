@@ -64,7 +64,10 @@ const golden = (name: string): string => readFileSync(join(GOLDEN_DIR, `${name}.
 /** Host facts only: a Node/polyrepl upgrade must not fail the characterization. */
 const normalize = (text: string): string => text
   .replace(/polyrepl=\d+\.\d+\.\d+/g, "polyrepl=<V>")
-  .replace(/node=\d+\.\d+\.\d+/g, "node=<V>");
+  .replace(/node=\d+\.\d+\.\d+/g, "node=<V>")
+  // RF-ENV-LABEL: the interpreter version ("?" when the interpreter is absent) is a host fact too.
+  .replace(/julia=\S+/g, "julia=<V>")
+  .replace(/sbcl=\S+/g, "sbcl=<V>");
 
 let root = "";
 beforeEach(() => {

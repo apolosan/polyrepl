@@ -492,7 +492,7 @@
         "output": "2",
         "locale": "en-us"
       },
-      "expected": "## [ENV]\n```text\nlang=julia node=1.10.0 rep=/tmp/jl polyrepl=0.26.0\n```\n\n## [STATE]\n```text\nAGENT_STATE keys: (0 entries, AGENT_VERSION=4)\n```\n\n## [INPUT]\n```julia\n1+1\n```\n\n## [OUTPUT]\n```text\n2\n```\n\n## [END]"
+      "expected": "## [ENV]\n```text\nlang=julia julia=1.10.0 rep=/tmp/jl polyrepl=0.26.0\n```\n\n## [STATE]\n```text\nAGENT_STATE keys: (0 entries, AGENT_VERSION=4)\n```\n\n## [INPUT]\n```julia\n1+1\n```\n\n## [OUTPUT]\n```text\n2\n```\n\n## [END]"
     },
     {
       "id": "build-envelope/lisp",
@@ -510,7 +510,33 @@
         "output": "2",
         "locale": "en-us"
       },
-      "expected": "## [ENV]\n```text\nlang=lisp node=2.4.1 rep=/tmp/lisp polyrepl=0.26.0\n```\n\n## [STATE]\n```text\nAGENT_STATE keys: (0 entries, AGENT_VERSION=5)\n```\n\n## [INPUT]\n```lisp\n(+ 1 1)\n```\n\n## [OUTPUT]\n```text\n2\n```\n\n## [END]"
+      "expected": "## [ENV]\n```text\nlang=lisp sbcl=2.4.1 rep=/tmp/lisp polyrepl=0.26.0\n```\n\n## [STATE]\n```text\nAGENT_STATE keys: (0 entries, AGENT_VERSION=5)\n```\n\n## [INPUT]\n```lisp\n(+ 1 1)\n```\n\n## [OUTPUT]\n```text\n2\n```\n\n## [END]"
+    },
+    {
+      "id": "build-envelope/julia-own-label",
+      "op": "BUILD_ENVELOPE",
+      "input": {
+        "env": { "lang": "julia", "julia": "1.11.2", "rep": "julia", "polyrepl": "0.30.0" },
+        "stateKeys": [],
+        "agentVersion": 1,
+        "input": "1+1",
+        "output": "2",
+        "locale": "en-us"
+      },
+      "expected": "## [ENV]\n```text\nlang=julia julia=1.11.2 rep=julia polyrepl=0.30.0\n```\n\n## [STATE]\n```text\nAGENT_STATE keys: (0 entries, AGENT_VERSION=1)\n```\n\n## [INPUT]\n```julia\n1+1\n```\n\n## [OUTPUT]\n```text\n2\n```\n\n## [END]"
+    },
+    {
+      "id": "build-envelope/lisp-own-label",
+      "op": "BUILD_ENVELOPE",
+      "input": {
+        "env": { "lang": "lisp", "sbcl": "2.4.1", "rep": "sbcl", "polyrepl": "0.30.0" },
+        "stateKeys": [],
+        "agentVersion": 1,
+        "input": "(+ 1 1)",
+        "output": "2",
+        "locale": "en-us"
+      },
+      "expected": "## [ENV]\n```text\nlang=lisp sbcl=2.4.1 rep=sbcl polyrepl=0.30.0\n```\n\n## [STATE]\n```text\nAGENT_STATE keys: (0 entries, AGENT_VERSION=1)\n```\n\n## [INPUT]\n```lisp\n(+ 1 1)\n```\n\n## [OUTPUT]\n```text\n2\n```\n\n## [END]"
     },
     {
       "id": "build-envelope/all-sections",

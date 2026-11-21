@@ -28,8 +28,9 @@ export type EnvelopeEnv =
   | { /** S14: optional `libs=` segment (already sanitized by libs-segment.ts). */ libs?: string; lua: string; rep: string; polyrepl: string }
   | { lang: "python"; py: string; ipykernel: string; jc: string; zmq: string; rep: string; polyrepl: string }
   | { lang: "js"; node: string; rep: string; polyrepl: string }
-  | { lang: "julia"; node: string; rep: string; polyrepl: string }
-  | { lang: "lisp"; node: string; rep: string; polyrepl: string }
+  // RF-ENV-LABEL: Julia / Common Lisp name their own interpreter; the legacy `node` field is an alias.
+  | { lang: "julia"; julia?: string; /** @deprecated alias of `julia` */ node?: string; rep: string; polyrepl: string }
+  | { lang: "lisp"; sbcl?: string; /** @deprecated alias of `sbcl` */ node?: string; rep: string; polyrepl: string }
   | { lang: "shell"; bash: string; node: string; rep: string; polyrepl: string };
 
 /*** RF-UX-NODUMP: snapshot bookkeeping type. */
@@ -252,9 +253,9 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
       : input.env.lang === "js"
       ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : input.env.lang === "julia"
-      ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
+      ? `lang=julia julia=${input.env.julia ?? input.env.node ?? "?"} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : input.env.lang === "lisp"
-      ? `lang=${input.env.lang} node=${input.env.node} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
+      ? `lang=lisp sbcl=${input.env.sbcl ?? input.env.node ?? "?"} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : input.env.lang === "shell"
       ? `lang=${input.env.lang} bash=${input.env.bash} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`
       : `lang=${input.env.lang} py=${input.env.py} ipykernel=${input.env.ipykernel} jc=${input.env.jc} zmq=${input.env.zmq} rep=${input.env.rep} polyrepl=${input.env.polyrepl}`;
