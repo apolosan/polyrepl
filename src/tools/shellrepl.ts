@@ -188,6 +188,7 @@ const SHELL_TURN: BackendTurnAdapter = {
     "Destructive commands (rm -rf, dd to raw devices, mkfs, find -delete, shutil.rmtree, awk system()) require unsafe_confirm=true for the turn. " +
     "Prefer the consolidated `polyrepl` tool with the persisted shell hint; this entry exists for direct LLM invocation.",
   promptSnippet: "Execute POSIX shell code in a persistent bash REPL (direct invocation; prefer polyrepl).",
+  codeDescription: "POSIX shell snippet to execute on the SHELL backend.",
   // RF-CONF-05: the SAME guideline set as every other backend (only the SPECS row differs).
   promptGuidelines: backendGuidelines("shell"),
   versionHint: "?",

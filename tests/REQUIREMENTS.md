@@ -2193,3 +2193,5 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-SEAM-13** | `runScript` receives the turn-entry time and signal so a backend enforces ONE aggregate host-call budget per turn. | `tests/unit/tools/turn-pipeline-hooks.test.ts` |
 
 | **RF-SEAM-15** | The pipeline carries a per-turn `result.meta` channel, a dump before the learner step (`snapshotBeforeLearner`, `remember`), `afterEnvelope`, `toolText`, `extraParams`, an async `toolTurn` that sees the session, and a `plumbing` flag on its own context turns, so the shell backend runs on it unchanged. | `tests/unit/tools/turn-pipeline-shell-hooks.test.ts`, `tests/unit/repl/legacy-turn-shell-content.test.ts` |
+
+| **RF-SEAM-16** | The pipeline forwards a successful script's `returns` to the learner, keeps the backend's own `code` parameter description, and lets a backend own its 50KB/2000-line truncation call; jsrepl's model text and `details` match the goldens captured before the migration. | `tests/unit/tools/turn-pipeline-js-hooks.test.ts`, `tests/unit/repl/legacy-turn-js-content.test.ts`, `tests/unit/repl/legacy-turn-js-characterization.test.ts` |

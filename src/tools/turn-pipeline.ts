@@ -65,6 +65,8 @@ export interface TurnResult {
   ok: boolean;
   value: string;
   error?: string;
+  /** The script's returned values, forwarded to the learner on success (Lua/Python/JS). */
+  returns?: string[];
   meta?: Record<string, unknown>;
 }
 
@@ -143,6 +145,10 @@ export interface BackendTurnAdapter {
   snapshotBeforeLearner?: boolean;
   /** [ENV] from the live session and the turn result (runtime version, interpreter path, discovery). */
   envFor?(session: SessionPort, result?: TurnResult): EnvelopeInput["env"];
+  /** Applies the 50KB / 2000-line gate to the envelope; defaults to `truncateHead` with the shared caps. */
+  truncateEnvelope?(envelope: string): TruncationShape;
+  /** The `code` parameter description in the tool schema; defaults to "<providerName> source code to execute". */
+  codeDescription?: string;
   /** Extra tool parameters merged into the schema next to `code` and `timeout_ms`. */
   extraParams?: Record<string, TSchema>;
   /** Runs after the learner record and before a failed script is rejected. A throw is journaled, never fatal. */
@@ -369,6 +375,7 @@ export async function runBackendTurn(
       ...(r.ok ? {} : { error: r.error ?? "unknown" }),
       durationMs,
       rawOutput: r.value,
+      ...(r.ok && r.returns ? { returns: r.returns } : {}),
       stateKeys,
       ...(prevStateKeys ? { prevStateKeys } : {}),
       dumpOk: adapter.snapshotTurn && !adapter.snapshotBeforeLearner ? true : dumpSection?.ok === true,
@@ -452,10 +459,12 @@ export async function runBackendTurn(
 
     // RF-04: truncate the model-facing text at 50KB / 2000 lines; the full
     // envelope stays in details.envelope and, when truncated, on disk.
-    const truncation = truncateHead(envelope, {
-      maxLines: DEFAULT_MAX_LINES,
-      maxBytes: DEFAULT_MAX_BYTES,
-    }) as unknown as TruncationShape;
+    const truncation = adapter.truncateEnvelope
+      ? adapter.truncateEnvelope(envelope)
+      : (truncateHead(envelope, {
+          maxLines: DEFAULT_MAX_LINES,
+          maxBytes: DEFAULT_MAX_BYTES,
+        }) as unknown as TruncationShape);
     let fullPath: string | undefined;
     if (truncation.truncated) {
       fullPath = path.join(projectRoot, ".agent", "last-full-output.log");
@@ -504,7 +513,7 @@ export function backendTurnTool(adapter: BackendTurnAdapter) {
     promptSnippet: adapter.promptSnippet,
     promptGuidelines: adapter.promptGuidelines,
     parameters: Type.Object({
-      code: Type.String({ description: `${adapter.providerName} source code to execute` }),
+      code: Type.String({ description: adapter.codeDescription ?? `${adapter.providerName} source code to execute` }),
       timeout_ms: Type.Optional(Type.Integer({
         minimum: 100,
         maximum: 1_800_000,
