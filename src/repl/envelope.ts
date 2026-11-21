@@ -204,7 +204,7 @@ function resolveStrictFollow(input: EnvelopeInput, opts: { projectRoot?: string 
 /** Decompose an envelope into sections. Useful for structured rendering/tests. */
 
 /** RNF-3271: at most this many unacked completions are listed. */
-const MAX_QUEUE_COMPLETED = 20;
+const MAX_QUEUE_COMPLETED = 3;
 
 /** RF-3275/RF-3278: [QUEUE] body — one summary line, then one line per unacked completion. */
 export function buildQueueBody(queue: NonNullable<EnvelopeInput["queue"]>): string {
@@ -215,7 +215,7 @@ export function buildQueueBody(queue: NonNullable<EnvelopeInput["queue"]>): stri
   };
   const running = queue.running?.length ? queue.running.join(", ") : t("queue.none");
   const test = queue.test ?? t("queue.none");
-  const pending = (queue.completed ?? []).filter((c) => c.acked !== true).slice(0, MAX_QUEUE_COMPLETED);
+  const pending = (queue.completed ?? []).filter((c) => c.acked !== true).slice(-MAX_QUEUE_COMPLETED);
   const completed = pending.length
     ? pending.map((c) => `${t("queue.completed")}: ${c.id}(${c.status})`)
     : [`${t("queue.completed")}: ${t("queue.none")}`];

@@ -23,6 +23,7 @@
 //     hard-coded ANSI, so NO_COLOR and every pi theme keep working.
 //   - Boolean states render icon + localized word (WCAG 1.4.1), never color-only.
 //   - Every mutation reuses the existing persisted writers (single source of truth).
+import { recallAsyncMode } from "../repl/state-file.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { listLocales, recallLocale, rememberLocale, t } from "../i18n/index.js";
@@ -225,6 +226,7 @@ export function buildPolyreplPanelModel(
   const locale = recallLocale(root);
   const polyreplActive = active.includes("polyrepl");
   const learningOn = recallLearningActive(root);
+  const asyncOn = recallAsyncMode(root);
   const topK = recallLearningTopK(root);
   const minSamples = recallLearningMinSamples(root);
   const mode = recallLearningMode(root);
@@ -247,6 +249,7 @@ export function buildPolyreplPanelModel(
     { id: "status.clm.session", kind: "readout", label: t("menu.status.clmSession"), value: clmSessionId() },
     ...buildClmSnapshotReadouts(root),
     { id: "status.learning", kind: "readout", label: t("menu.status.learning"), value: yn(learningOn) },
+    { id: "status.async", kind: "readout", label: t("menu.status.async"), value: yn(asyncOn) },
     { id: "status.learning.topk", kind: "readout", label: t("menu.status.learningTopK"), value: String(topK) },
     {
       id: "status.learning.minsamples",

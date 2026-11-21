@@ -108,7 +108,7 @@ describe("generateReflection degradation (RF-69)", () => {
 describe("action line + formatting (RF-70)", () => {
   it("RF-70: actionSummary is deterministic and reflects status/metrics", async () => {
     const okR = await generateReflection(baseInput({ durationMs: 5, outputBytes: 10 }));
-    expect(okR.actionSummary).toBe("action: lua script → ok · 10B (5ms)");
+    expect(okR.actionSummary).toBe("action: lua script → ok · out 10B (5ms) · 2.73 KB/s");
     expect(okR.ok).toBe(true);
     const errR = await generateReflection(baseInput({ ok: false, error: "x" }));
     expect(errR.actionSummary).toContain("error");

@@ -2164,7 +2164,7 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | ID | Requirement | Tests |
 |---|---|---|
 | **RF-ASYNC-01** | `__polyrepl_async__` in `.agent/polyrepl-state.json` is the async switch; absent file, absent key, non-boolean or corrupt state all mean OFF; writes preserve sibling keys; the parser recognises only `async [on\|off]`. | `tests/unit/repl/async-mode.test.ts` |
-| **RF-ASYNC-02** | The synchronous window is 20 s; a turn that settles inside it returns (or throws) unchanged and writes nothing to the ledger. | `tests/unit/repl/async-mode.test.ts` |
+| **RF-ASYNC-02** | The synchronous window is 40 s (amended 2026-11-21 by user instruction, was 20 s); a turn that settles inside it returns (or throws) unchanged and writes nothing to the ledger. | `tests/unit/repl/async-mode.test.ts` |
 | **RF-ASYNC-03** | A turn still running at the window becomes a running task job; its later result is written to `out.log` and ends the job `done` (ok) or `failed` (ok:false or throw, message kept); the job budget is the turn timeout clamped to 30 min. | `tests/unit/repl/async-mode.test.ts` |
 | **RF-ASYNC-04** | `isTurnPromoted()` is true only inside the promoted turn's own async context, after the window; concurrent synchronous turns never see it. | `tests/unit/repl/async-mode.test.ts` |
 | **RF-ASYNC-05** | A 4th promotion evicts the oldest non-test job; an evicted job's late result never changes its status or output. | `tests/unit/repl/async-mode.test.ts` |
@@ -2202,3 +2202,23 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 
 | **RF-WEBSEARCH-01** | `web.search` sends an OPTIONAL `JINA_API_KEY` as `Authorization: Bearer <key>` (blank key ignored) and keeps working anonymously; the request still goes through the jina Reader over DuckDuckGo HTML. | `tests/integration/helpers-web-search-provider.test.ts` |
 | **RF-WEBSEARCH-02** | A 403/429 from the upstream is reported with the vendor message plus the next step (`JINA_API_KEY`, retry later); unrelated failures get no such advice. | `tests/integration/helpers-web-search-provider.test.ts` |
+
+## 2026-11-21 — action line throughput (RF-ACTION-TPUT-01..05)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-ACTION-TPUT-01** | The `[REFLECTION]` action line labels output size (`out NB`) and appends REPL throughput (adaptive unit): `action: <lang> script → ok\|error · out NB (Nms) · T`. | `tests/unit/repl/action-line-throughput.test.ts` |
+| **RF-ACTION-TPUT-02** | T = INPUT (script) bytes / execution time in the largest of B/s, KB/s, MB/s, GB/s (1 KB = 1024 B) with value >= 1; B/s whole, others 2 decimals, rounding never shows 1024 of a unit, GB/s is the cap; output size never affects T. | same |
+| **RF-ACTION-TPUT-03** | Duration < 1 ms or non-finite omits T; the line never prints `NaN`/`Infinity`. | same |
+| **RF-ACTION-TPUT-04** | Legacy (`generateReflection`) and split (`mergeReflectionStages`) paths render the identical line. | same |
+| **RF-ACTION-TPUT-05** | The degraded fallback body carries the new line verbatim. | same |
+
+## 2026-11-21 — async status in menu (RF-ASYNC-MENU-01..05)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-ASYNC-MENU-01** | `menu.status.async` exists in en-us and pt-br. | `tests/unit/polyrepl-menu-async-status.test.ts` |
+| **RF-ASYNC-MENU-02** | The text menu STATUS block shows async mode as ✓/✗ from the persisted flag (default off). | same |
+| **RF-ASYNC-MENU-03** | The panel status page has a `status.async` readout with the same ✓/✗ value. | same |
+| **RF-ASYNC-MENU-04** | The row is localized under the active UI locale. | same |
+| **RF-ASYNC-MENU-05** | Toggling async leaves other status rows untouched. | same |

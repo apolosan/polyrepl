@@ -9,7 +9,7 @@
 //   - locale     [<id>]                           (list or switch UI locale — RF-322/323)
 //   - learning   on|off | top-k <N> | min-samples <N> | mode <knn|xmeans>   (RF-630/633/636, RF-785, RF-2005/2007)
 //   - reflection on|off                           (the [REFLECTION] section — RF-NARR-REG §5.4)
-//   - async      on|off                           (20 s window + job lane — PLAN_ASYNC_MODE, RF-ASYNC-10)
+//   - async      on|off                           (40 s window + job lane — PLAN_ASYNC_MODE, RF-ASYNC-10)
 //   - strict-follow [reflection|recommended_actions] on|off                   (RF-SF-01..04)
 //   - libraries  install|status                   (synchronous provisioning — RF-902/RF-903)
 //   - binaries   install|status                   (toolchain provisioning — RF-BIN-01..07)
@@ -21,6 +21,7 @@
 // resolver in src/i18n/index.ts) so the command output honors the active
 // locale on every turn. RF-330: bare `/polyrepl` renders a localized MENU
 // (title, version, live status, full subdomain list, locale switch hint).
+import { recallAsyncMode } from "../repl/state-file.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from "../i18n/index.js";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
@@ -418,6 +419,7 @@ export function buildMenu(api: BuiltinToggleApi, projectRoot?: string): string {
   const polyreplActive = active.includes("polyrepl");
   const uiLocale = recallLocale();
   const learningOn = recallLearningActive();
+  const asyncOn = recallAsyncMode(projectRoot);
   const topK = recallLearningTopK();
   const minSamples = recallLearningMinSamples();
   const clmMode = recallClmActive(projectRoot);
@@ -448,6 +450,7 @@ export function buildMenu(api: BuiltinToggleApi, projectRoot?: string): string {
     ],
     [
       { label: t("menu.status.learningMinSamples"), value: String(minSamples) },
+      { label: t("menu.status.async"), value: yn(asyncOn) },
     ],
     [
       // Mixed format matches polyrepl-menu-js.test.ts regex expectations:

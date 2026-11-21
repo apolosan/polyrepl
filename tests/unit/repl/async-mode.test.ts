@@ -1,6 +1,6 @@
 // tests/unit/repl/async-mode.test.ts
 // RF-ASYNC-01..RF-ASYNC-09 — PLAN_ASYNC_MODE Phase 4 host wiring: the `/polyrepl async`
-// flag, the 20 s synchronous window, the request drain (kill / test.run), the [QUEUE]
+// flag, the 40 s synchronous window, the request drain (kill / test.run), the [QUEUE]
 // view and the hybrid push. Everything runs against a REAL JobManager writing a REAL
 // ledger in a tmpdir; the only seam replaced is the pi push host (an external system).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -110,8 +110,8 @@ describe("RF-ASYNC-01: /polyrepl async flag is persisted and starts OFF", () => 
 });
 
 describe("RF-ASYNC-02: a turn that ends inside the window stays synchronous", () => {
-  it("RF-ASYNC-02: the shipped window is 20 s", () => {
-    expect(SYNC_WINDOW_MS).toBe(20_000);
+  it("RF-ASYNC-02: the shipped window is 40 s", () => {
+    expect(SYNC_WINDOW_MS).toBe(40_000);
   });
 
   it("RF-ASYNC-02: fast turn returns its own value and leaves the ledger empty", async () => {

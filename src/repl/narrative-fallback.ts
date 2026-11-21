@@ -27,7 +27,7 @@ export interface ReflectionFallbackInput {
   outputBytes: number;
   /** AGENT_STATE key diff rendered as "added=[..] removed=[..]" or "none". */
   stateDiff: string;
-  /** The deterministic telemetry line ("action: js script → ok · 12B (34ms)"). */
+  /** The deterministic telemetry line ("action: js script → ok · out 12B (34ms) · 353 B/s"). */
   actionLine: string;
   language: string;
 }

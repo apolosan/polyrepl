@@ -16,6 +16,7 @@
 // Design patterns: Strategy (llmQuery injected) + Fallback (notice-only
 // degradation, no substitute content) — design-patterns MCP 2026-08-28
 // (fallback-pattern / fault-tolerance).
+import { formatActionLine } from "./action-line.js";
 import { normalizeReflectionAnalysis, SYNTHESIZED_REINFORCEMENT } from "./normalize-reflection.js";
 import { isReasoningOnlyNarrative } from "./narrative-text.js";
 import { buildReflectionFallback } from "./narrative-fallback.js";
@@ -56,7 +57,7 @@ export interface ReflectionInput {
 }
 export interface ReflectionResult {
   ok: boolean;
-  /** Deterministic telemetry line: "action: <lua|python> script → ok|error · NB (Nms)". */
+  /** Deterministic telemetry line: "action: <lang> script → ok|error · out NB (Nms) · T B/s..GB/s". */
   actionSummary: string;
   /** Sub-LLM-generated analysis body, or an explicit unavailability notice. */
   analysis: string;
@@ -258,7 +259,7 @@ export async function generateReflection(
   uiLocale?: LocaleId,
 ): Promise<ReflectionResult> {
   const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
-  const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
+  const actionSummary = formatActionLine({ label: scriptLabel, ok: inp.ok, inputBytes: inp.scriptBytes, outputBytes: inp.outputBytes, durationMs: inp.durationMs });
   const stateDiff = stateDiffOf(inp.prevStateKeys, inp.stateKeys);
 
   // RF-NARR-RES-02/03: the section is NEVER empty. When the sub-LLM is absent or fails,

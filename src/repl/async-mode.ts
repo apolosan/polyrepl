@@ -3,7 +3,7 @@
 // RF-ASYNC-01..RF-ASYNC-09 — PLAN_ASYNC_MODE Phase 4: the host wiring that turns the
 // job-lane library (jobs.ts) into a live feature behind `/polyrepl async on|off`.
 //
-//   * raceSyncWindow — a turn still running after 20 s is promoted to a job; the
+//   * raceSyncWindow — a turn still running after 40 s is promoted to a job; the
 //     caller releases the per-project session mutex and answers with the job id.
 //   * isTurnPromoted — AsyncLocalStorage flag the promoted turn's own code reads
 //     (ReplSession.persistSnapshot refuses to dump so a late job never overwrites
@@ -22,21 +22,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { t } from "../i18n/index.js";
 import { JobManager, type JobRecord } from "./jobs.js";
-import { ASYNC_MODE_KEY, readStateFile, writeStatePatch } from "./state-file.js";
+import { ASYNC_MODE_KEY, readStateFile, recallAsyncMode, writeStatePatch } from "./state-file.js";
 
 export { ASYNC_MODE_KEY };
 /** RF-ASYNC-02: wall-clock synchronous window per turn (plan §1). */
-export const SYNC_WINDOW_MS = 20_000;
+export const SYNC_WINDOW_MS = 40_000;
 
 const JOB_ID = /^J[0-9]+$/;
 
-export function recallAsyncMode(projectRoot?: string): boolean {
-  try {
-    return readStateFile(projectRoot).state[ASYNC_MODE_KEY] === true;
-  } catch {
-    return false;
-  }
-}
+export { recallAsyncMode };
 
 export function rememberAsyncMode(on: boolean, projectRoot?: string): void {
   writeStatePatch(projectRoot, { [ASYNC_MODE_KEY]: on }, `async mode "${on}"`);

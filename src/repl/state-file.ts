@@ -103,3 +103,12 @@ export function writeStatePatch(
     console.warn(`polyrepl: failed to persist ${label}`, e);
   }
 }
+
+/** RF-ASYNC-MENU: async-mode flag reader kept here so menus read it without loading the job runtime. */
+export function recallAsyncMode(projectRoot?: string): boolean {
+  try {
+    return readStateFile(projectRoot).state[ASYNC_MODE_KEY] === true;
+  } catch {
+    return false;
+  }
+}

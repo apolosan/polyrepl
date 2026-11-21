@@ -14,6 +14,7 @@
 // (a fabricated score never reaches the learner — RF-NARR-SCORE-01 holds); a
 // stage A failure yields the deterministic evidence body with the stage B
 // score riding it — the verdict is never published alone.
+import { formatActionLine } from "./action-line.js";
 import { normalizeReflectionAnalysis } from "./normalize-reflection.js";
 import { CATALOGS, t, type LocaleId } from "../i18n/index.js";
 import { narrativeBody, isReasoningOnlyNarrative } from "./narrative-text.js";
@@ -338,7 +339,7 @@ export function mergeReflectionStages(
   language: StageLanguage = "lua",
 ): ReflectionResult {
   const scriptLabel = reflectionScriptLabel(language, inp.actionKind);
-  const actionSummary = `action: ${scriptLabel} → ${inp.ok ? "ok" : "error"} · ${inp.outputBytes}B (${inp.durationMs}ms)`;
+  const actionSummary = formatActionLine({ label: scriptLabel, ok: inp.ok, inputBytes: inp.scriptBytes, outputBytes: inp.outputBytes, durationMs: inp.durationMs });
   if (stageA.llmUsed) {
     const tail =
       stageB.reinforcementLine !== undefined
