@@ -121,12 +121,29 @@ export function buildCuratorPrompt(input: CuratorInput & { catalog: CatalogItem[
   ].join("\n");
 }
 
-/** RF-MEM-05: strict parse; null on anything malformed. */
+/** First balanced, string-aware `{...}` object in `text` that parses as JSON; undefined when none. */
+export function extractJsonObject(text: string): unknown {
+  const t = text.replace(/<think>[\s\S]*?<\/think>/gi, " ");
+  try { return JSON.parse(t.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim()); } catch { /* decorated reply: scan */ }
+  for (let i = t.indexOf("{"); i >= 0; i = t.indexOf("{", i + 1)) {
+    let depth = 0, inStr = false;
+    for (let j = i; j < t.length; j++) {
+      const c = t[j]!;
+      if (inStr) { if (c === "\\") j++; else if (c === '"') inStr = false; }
+      else if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        try { return JSON.parse(t.slice(i, j + 1)); } catch { break; }
+      }
+    }
+  }
+  return undefined;
+}
+
+/** RF-MEM-05: strict shape, tolerant framing (prose / <think> / fences around the object); null on anything malformed. */
 export function parseCuratorReply(raw: string, catalogKeys: ReadonlySet<string>): { key: string; summary: string; recall: string[] } | null {
-  const text = String(raw ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { return null; }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const parsed = extractJsonObject(String(raw ?? ""));
+  if (parsed === null || parsed === undefined || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const o = parsed as Record<string, unknown>;
   if (typeof o.key !== "string" || typeof o.summary !== "string") return null;
   const summary = clip(o.summary.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim(), SUMMARY_MAX_BYTES);
@@ -140,7 +157,7 @@ export function parseCuratorReply(raw: string, catalogKeys: ReadonlySet<string>)
 }
 
 function words(s: string): string[] {
-  return s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !FORBIDDEN.has(w) && !/^\d+$/.test(w));
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !FORBIDDEN.has(w) && !/^\d+$/.test(w));
 }
 
 /** RF-MEM-07: deterministic fallback — a valid key from the GOAL only (script lines yield code-word keys), overlap recall. */
@@ -151,8 +168,8 @@ function fallback(input: CuratorInput, state: Record<string, unknown>, catalog: 
   if (picked.length >= 2) {
     const v = validateMemoryKey([...picked, "note"].join("_"), state);
     if (v.ok) {
-      const firstLine = input.output.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-      const summary = clip(("Worked on: " + source.trim() + (firstLine ? ". Result: " + firstLine : "")).replace(/\s+/g, " ").replace(RESERVED_MARKER, ""), SUMMARY_MAX_BYTES);
+      const firstLine = input.output.split("\n").map((l) => l.trim()).find((l) => /[\p{L}\p{N}]/u.test(l)) ?? "";
+      const summary = clip(("Worked on: " + source.replace(/[.\s]+$/, "") + (firstLine ? ". Result: " + firstLine : ".")).replace(/\s+/g, " ").replace(RESERVED_MARKER, ""), SUMMARY_MAX_BYTES);
       saved = { key: v.key, entry: entryFor(state, v.key, summary, input) };
     }
   }
@@ -279,8 +296,7 @@ export async function answerMemoryQuery(
   } catch (err) {
     return fallback("memory query failed: " + (err instanceof Error ? err.message : String(err)));
   }
-  let parsed: unknown;
-  try { parsed = JSON.parse(String(raw ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch { parsed = null; }
+  const parsed = extractJsonObject(String(raw ?? "")) ?? null;
   const o = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
   if (!o || typeof o.answer !== "string" || neutralize(o.answer) === "") return fallback("sub-LLM returned a malformed memory answer");
   const byKey = new Map(catalog.map((c) => [c.key, c.summary]));
