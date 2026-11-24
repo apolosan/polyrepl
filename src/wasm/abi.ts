@@ -41,6 +41,8 @@ export const CORE_OP = {
   CONTEXT_PARSE_READ_OUTPUT: 52,
   /** Build the deterministic narrative fallback body (`narrative-fallback.ts::buildReflectionFallback|buildSituationFallback`). */
   NARRATIVE_FALLBACK: 60,
+  /** Render the `[REFLECTION]` action line (`action-line.ts::formatActionLine`). */
+  ACTION_LINE: 70,
 } as const;
 
 /** The operation identifier type. */

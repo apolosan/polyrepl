@@ -232,3 +232,23 @@ export function narrativeFallbackViaCoreSync(
     return null;
   }
 }
+
+/** Render the `[REFLECTION]` action line through the core. `null` when unavailable, non-finite, or deferred (exponent form). */
+export function formatActionLineViaCoreSync(input: {
+  label: string;
+  ok: boolean;
+  inputBytes: number;
+  outputBytes: number;
+  durationMs: number;
+}): string | null {
+  if (!syncEnabled) return null;
+  if (![input.inputBytes, input.outputBytes, input.durationMs].every(Number.isFinite)) return null;
+  const core = coreIfLoaded();
+  if (!core) return null;
+  try {
+    return core.callJson<{ text?: string }>(CORE_OP.ACTION_LINE, input)?.text ?? null;
+  } catch (error) {
+    reportCoreFailure(error);
+    return null;
+  }
+}

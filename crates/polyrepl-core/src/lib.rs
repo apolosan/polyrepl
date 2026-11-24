@@ -42,6 +42,7 @@ mod narrative;
 mod i18n;
 mod envelope;
 mod protocol;
+mod action_line;
 mod truncate;
 
 thread_local! {
@@ -78,6 +79,8 @@ pub mod op {
     /// Build the deterministic narrative fallback body
     /// (`narrative-fallback.ts::buildReflectionFallback|buildSituationFallback`).
     pub const NARRATIVE_FALLBACK: u32 = 60;
+    /// Render the `[REFLECTION]` action line (`action-line.ts::formatActionLine`).
+    pub const ACTION_LINE: u32 = 70;
 }
 
 /// Error payload returned to the host for a malformed or unsupported input.
@@ -146,6 +149,7 @@ pub unsafe extern "C" fn poly_run(op: u32, in_ptr: *const u8, in_len: usize) -> 
         op::CONTEXT_FIND_BY_TOPIC => context::op_context_find_by_topic(input),
         op::CONTEXT_PARSE_READ_OUTPUT => context::op_context_parse_read_output(input),
         op::NARRATIVE_FALLBACK => narrative::build(input),
+        op::ACTION_LINE => action_line::op_action_line(input),
         other => error_document(&format!("unknown op {other}")),
     };
 

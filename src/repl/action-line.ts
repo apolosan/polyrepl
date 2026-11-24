@@ -7,6 +7,8 @@ export interface ActionLineInput {
   durationMs: number;
 }
 
+import { formatActionLineViaCoreSync } from "../wasm/sync-ops.js";
+
 const UNITS = ["B/s", "KB/s", "MB/s", "GB/s"] as const;
 
 /** RF-ACTION-TPUT-02: adaptive unit, 1 KB = 1024 B; B/s whole, others 2 decimals; GB/s is the cap. */
@@ -22,6 +24,11 @@ export function formatThroughput(bytesPerSec: number): string {
 
 /** Throughput = INPUT bytes / execution time; omitted when time is not positive-finite. */
 export function formatActionLine(a: ActionLineInput): string {
+  return formatActionLineViaCoreSync(a) ?? formatActionLineSpec(a);
+}
+
+/** The executable specification (and the fallback when the core is cold or defers). */
+function formatActionLineSpec(a: ActionLineInput): string {
   const valid = a.durationMs >= 1 && Number.isFinite(a.durationMs) && Number.isFinite(a.inputBytes);
   const ms = Number.isFinite(a.durationMs) ? a.durationMs : 0;
   const head = `action: ${a.label} → ${a.ok ? "ok" : "error"} · out ${a.outputBytes}B (${ms}ms)`;
