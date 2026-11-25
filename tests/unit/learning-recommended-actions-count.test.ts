@@ -140,7 +140,7 @@ describe("RF-2024 [RECOMMENDED_ACTIONS] shows exactly k items", () => {
     ]);
     const body = buildRecommendedActionsBody(root) as string;
     expect(items(body)).toHaveLength(2);
-    expect(items(body)[0]).toMatch(/-- Similarity: 0\.9547$/);
+    expect(items(body)[0]).toMatch(/\| Similarity: 0\.9547 \|/);
   });
 });
 

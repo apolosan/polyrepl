@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS pairs (
   score REAL NOT NULL,
   freq INTEGER NOT NULL DEFAULT 1,
   ts TEXT,
+  throughput REAL,
   UNIQUE(env_id, action_id)
 );
 CREATE INDEX IF NOT EXISTS idx_pairs_env ON pairs(env_id);
@@ -256,12 +257,20 @@ class Store:
             # only store (RF-3109). Without it the SQL read
             # projection cannot tell an ENVIRONMENT row from an ACTION row.
             "vectors": [("body_status", "TEXT DEFAULT 'present'"), ("kind", "TEXT")],
+            # RF-OS-10: per-pair throughput (B/s) for the Overall Score of [RECOMMENDED_ACTIONS].
+            "pairs": [("throughput", "REAL")],
         }
         for table, columns in wanted.items():
             present = self._columns(self.conn, table)
             for name, decl in columns:
                 if name not in present:
-                    self.conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+                    try:
+                        self.conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+                    except sqlite3.OperationalError as exc:
+                        # Two warm workers may open a legacy DB together; the loser sees the column
+                        # the winner just added. Any other failure still propagates.
+                        if "duplicate column" not in str(exc).lower():
+                            raise
         # L1 / Passo 1: bodies table (zstd-compressed text). Also created in _SCHEMA for fresh DBs;
         # this IF NOT EXISTS handles the migration path for existing DBs that predate bodies.
         self.conn.execute(
@@ -276,7 +285,7 @@ class Store:
             "CREATE TABLE IF NOT EXISTS pairs ("
             "env_id INTEGER NOT NULL, action_id INTEGER NOT NULL, "
             "score REAL NOT NULL, freq INTEGER NOT NULL DEFAULT 1, "
-            "ts TEXT, UNIQUE(env_id, action_id))"
+            "ts TEXT, throughput REAL, UNIQUE(env_id, action_id))"
         )
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_pairs_env ON pairs(env_id)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_pairs_score_freq ON pairs(score DESC, freq DESC)")

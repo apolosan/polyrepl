@@ -19,9 +19,9 @@ const KEY = "strict_follow.recommended_actions.notice";
 
 /** The owner's IDEAL text, verbatim (2026-11-11). */
 const OWNER_PT_BR =
-  "[aviso] Os itens acima apresentam estratégias executadas pelo agente em ações anteriores similares à sua ação atual. A adoção destas estratégias é OBRIGATÓRIA! Antes da sua próxima ação, MODIFIQUE sua ação ou intenção original de modo que PELO MENOS uma das estratégias adotadas nos itens recomendados acima seja executada/implementada ou ASSIMILADA, da MELHOR MANEIRA, à sua ação. Priorize estratégias com maior similaridade e maior pontuação. Tratá-las como opcionais é uma violação.";
+  "[aviso] Os itens acima apresentam estratégias executadas pelo agente em ações anteriores similares à sua ação atual. A adoção destas estratégias é OBRIGATÓRIA! Antes da sua próxima ação, MODIFIQUE sua ação ou intenção original de modo que PELO MENOS uma das estratégias adotadas nos itens recomendados acima seja executada/implementada ou ASSIMILADA, da MELHOR MANEIRA, à sua ação. Priorize estratégias com maior Overall Score. Tratá-las como opcionais é uma violação.";
 const EN_US =
-  "[notice] The items above present strategies executed by the agent in previous actions similar to your current action. Adopting these strategies is OBLIGATORY! Before your next action, MODIFY your original action or intention so that AT LEAST ONE of the strategies adopted in the recommended items above is executed/implemented or ASSIMILATED, in the BEST WAY, into your action. Prioritize strategies with higher similarity and higher score. Treating them as optional is a violation.";
+  "[notice] The items above present strategies executed by the agent in previous actions similar to your current action. Adopting these strategies is OBLIGATORY! Before your next action, MODIFY your original action or intention so that AT LEAST ONE of the strategies adopted in the recommended items above is executed/implemented or ASSIMILATED, in the BEST WAY, into your action. Prioritize strategies with higher Overall Score. Treating them as optional is a violation.";
 
 const OLD_PT_PHRASE = "um dos itens recomendados acima seja executado";
 const OLD_EN_PHRASE = "of the recommended items above is performed";
@@ -82,7 +82,7 @@ describe("RF-SF-15: strict-follow ON closes [RECOMMENDED_ACTIONS] with the strat
         /OBLIGATORY!/,
         /AT LEAST ONE/,
         /executed\/implemented or ASSIMILATED/,
-        /Prioritize strategies with higher similarity and higher score/,
+        /Prioritize strategies with higher Overall Score/,
         /Treating them as optional is a violation\.$/,
       ],
       "pt-br": [
@@ -90,7 +90,7 @@ describe("RF-SF-15: strict-follow ON closes [RECOMMENDED_ACTIONS] with the strat
         /OBRIGATÓRIA!/,
         /PELO MENOS uma/,
         /executada\/implementada ou ASSIMILADA/,
-        /Priorize estratégias com maior similaridade e maior pontuação/,
+        /Priorize estratégias com maior Overall Score/,
         /Tratá-las como opcionais é uma violação\.$/,
       ],
     };
@@ -115,7 +115,7 @@ describe("RF-SF-16: both locales carry the notice in their own language", () => 
     const en = CATALOGS["en-us"][KEY] ?? "";
     expect(pt).toMatch(/^\[aviso\] /);
     expect(en).toMatch(/^\[notice\] /);
-    expect(pt).not.toMatch(/\b(strateg(y|ies)|OBLIGATORY|at least one|similarity|score)\b/i);
+    expect(pt).not.toMatch(/\b(strateg(y|ies)|OBLIGATORY|at least one|similarity|(?<!Overall )score)\b/i);
     expect(en).not.toMatch(/estratégia|OBRIGATÓRIA|pelo menos|similaridade|pontuação|ação/i);
   });
 

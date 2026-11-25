@@ -36,7 +36,7 @@ def _sql_pairs(project_root) -> list:
         from .store import Store                       # local import: avoids a cycle
         store = Store(project_root)
         rows = store.conn.execute(
-            "SELECT env_id, action_id, score, freq, ts FROM pairs ORDER BY score DESC, freq DESC"
+            "SELECT env_id, action_id, score, freq, ts, throughput FROM pairs ORDER BY score DESC, freq DESC"
         ).fetchall()
     except Exception:
         return []
@@ -51,8 +51,9 @@ def _sql_pairs(project_root) -> list:
     # degrading the whole pass to `reason: degraded`. Normalise at the boundary: the row contract is
     # "ts is a float"; the key must never be present with a non-numeric value.
     return [{"env_id": int(env), "action_id": int(act), "score": float(score),
-             "freq": int(freq or 1), "ts": float(ts) if ts is not None else 0.0}
-            for env, act, score, freq, ts in rows]
+             "freq": int(freq or 1), "ts": float(ts) if ts is not None else 0.0,
+             "throughput": clean_throughput(tp)}
+            for env, act, score, freq, ts, tp in rows]
 
 
 def load_pairs(project_root) -> list:
@@ -60,12 +61,20 @@ def load_pairs(project_root) -> list:
     return _sql_pairs(project_root)
 
 
-def append_pair(store, env_id, action_id, score, freq: int = 1) -> None:
+def clean_throughput(value):
+    """RF-OS-09: a finite positive B/s figure, else None (NULL) — never coerced."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value > 0.0 else None
+
+
+def append_pair(store, env_id, action_id, score, freq: int = 1, throughput=None) -> None:
     """RF-2004 / RF-3109: persist one `(env, action, score)` pair and commit."""
     try:
         store.conn.execute(
-            "INSERT OR REPLACE INTO pairs (env_id, action_id, score, freq) VALUES (?, ?, ?, ?)",
-            (int(env_id), int(action_id), float(score), int(freq)),
+            "INSERT OR REPLACE INTO pairs (env_id, action_id, score, freq, throughput) VALUES (?, ?, ?, ?, ?)",
+            (int(env_id), int(action_id), float(score), int(freq), clean_throughput(throughput)),
         )
         store.conn.commit()
     except Exception:

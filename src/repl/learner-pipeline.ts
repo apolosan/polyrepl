@@ -69,6 +69,7 @@ import {
   pythonRootDir,
   resolveLearnerCommand,
   runRecommendCli,
+  computeThroughputBps,
   runRecordTurnCli,
   type LearnerCliFailure,
 } from "./learning-v3.js";
@@ -1245,6 +1246,13 @@ export interface LearnerTurnRecordInput {
  * trigger the detached consolidation and journal the turn. Failures never
  * propagate (RNF-522/570).
  */
+/** RF-OS-04: script + raw output bytes processed per second of the turn (omitted when invalid). */
+function turnThroughput(input: LearnerTurnRecordInput): { throughput?: number } {
+  const bps = computeThroughputBps(
+    Buffer.byteLength(input.code) + Buffer.byteLength(input.rawOutput), input.durationMs);
+  return bps === undefined ? {} : { throughput: bps };
+}
+
 export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<void> {
   const journalPath = journalPathFor(input.projectRoot);
   if (input.learningActive) {
@@ -1259,6 +1267,7 @@ export async function recordLearnerTurn(input: LearnerTurnRecordInput): Promise<
         {
           ...input.learnerPython,
           ...(input.signal ? { signal: input.signal } : {}),
+          ...turnThroughput(input),
           onError: (info) => appendEvent(journalPath, { event: "learner_cli_failed", ...info }),
         },
       );

@@ -63,6 +63,8 @@ export interface RecommendationLine {
   freq?: number;
   /** RF-2021/RF-2023: k-NN cosine between the current environment and the matched env row. */
   similarity?: number;
+  /** RF-OS-12: processed bytes per second of the turn that produced this strategy (B/s). */
+  throughput?: number;
 }
 
 export interface RecommendationsFile {
@@ -120,6 +122,32 @@ export function buildSituationBody(projectRoot?: string): string | undefined {
 }
 
 /**
+ * RF-OS-01: Overall Score = Sc * (ln(T + 1) + 1) * Si^2 (T in B/s, natural log). T = 0 (legacy
+ * learnings recorded before throughput existed) reduces to Sc * Si^2. Undefined for non-finite or
+ * negative T, or a similarity outside [0, 1], so nothing downstream ever renders NaN.
+ */
+export function computeOverallScore(score: number, throughputBps: number, similarity: number): number | undefined {
+  if (![score, throughputBps, similarity].every(Number.isFinite)) return undefined;
+  if (throughputBps < 0 || similarity < 0 || similarity > 1) return undefined;
+  return score * (Math.log(throughputBps + 1) + 1) * similarity ** 2;
+}
+
+/** RF-OS-03: B/s with 1024-based units, at most one decimal (`59 KB/s`, `101.3 KB/s`, `90 B/s`). */
+export function formatThroughput(bps: number): string {
+  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+  let value = bps;
+  let u = 0;
+  while (value >= 1024 && u < units.length - 1) { value /= 1024; u++; }
+  return `${u === 0 ? Math.floor(value) : Number(value.toFixed(1))} ${units[u]}`;
+}
+
+/** RF-OS-04: processed bytes per second; a 0 ms turn counts as 1 ms. Undefined for invalid input. */
+export function computeThroughputBps(bytes: number, durationMs: number): number | undefined {
+  if (!Number.isFinite(bytes) || !Number.isFinite(durationMs) || bytes < 0 || durationMs < 0) return undefined;
+  return bytes / (Math.max(durationMs, 1) / 1000);
+}
+
+/**
  * RF-2008/RF-2009/RNF-2007: the [RECOMMENDED_ACTIONS] body.
  *
  * Omitted (undefined) whenever there is nothing to recommend: no file, inactive payload, empty or
@@ -148,20 +176,29 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
     const simText = typeof sim === "number" && Number.isFinite(sim) && sim >= 0 && sim <= 1
       ? sim.toFixed(4)
       : undefined;
+    // RF-OS-05: Throughput and Overall Score ride along only when their inputs are valid.
+    const tp = line.throughput;
+    // RF-OS-13: legacy/invalid throughput counts as T = 0 (always shown, never omitted).
+    const tpBps = typeof tp === "number" && Number.isFinite(tp) && tp > 0 ? tp : 0;
+    const overall = simText === undefined ? undefined
+      : computeOverallScore(Number.isFinite(line.score) ? Number(line.score) : 0, tpBps, Number(sim));
+    const fields = t("learning.v3.lineThroughput", { throughput: formatThroughput(tpBps) })
+      + (simText === undefined ? "" : t("learning.v3.lineSimilarity", { similarity: simText }))
+      + (overall === undefined ? "" : t("learning.v3.lineOverall", { overall: overall.toFixed(4) }));
     // Step 5 wire: prefer decompressed body_zstd_b64 (lossless), fall back to text.
     const narrative = decompressBodyField(line) ?? String(line.text ?? "").trim();
     return {
       letter: String.fromCharCode(0x61 + index),  // 'a','b','c',... by rendered position
       score,
       narrative: narrative === "" ? fallbackNarrative : narrative,
-      suffix: simText === undefined ? "" : t("learning.v3.lineSimilarity", { similarity: simText }),
+      fields,
     };
   });
   const renderItems = (cap?: number): string[] => {
     const out: string[] = [];
     for (const item of framed) {
       const text = cap === undefined ? item.narrative : clampNarrative(item.narrative, cap);
-      out.push(t("learning.v3.line", { letter: item.letter, score: item.score, text }) + item.suffix);
+      out.push(t("learning.v3.line", { letter: item.letter, score: item.score, text, fields: item.fields }));
       out.push("");  // blank line between items for visual breathing room
     }
     return out;
@@ -174,8 +211,7 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
   const wholeBody = whole.join("\n");
   if (wholeBody.length <= RECOMMENDED_BODY_MAX) return wholeBody;
   const overhead = framed.reduce(
-    (sum, item) => sum + t("learning.v3.line", { letter: item.letter, score: item.score, text: "" }).length
-      + item.suffix.length + 2, 0);
+    (sum, item) => sum + t("learning.v3.line", { letter: item.letter, score: item.score, text: "", fields: item.fields }).length + 2, 0);
   const perItem = Math.max(RECOMMENDED_ITEM_MIN,
     Math.floor((RECOMMENDED_BODY_MAX - notice.length - overhead - 1) / framed.length));
   const fitted = renderItems(perItem);
@@ -333,6 +369,8 @@ export interface LearnerCliOptions {
   execute?: LearnerExecute;
   onError?: (info: LearnerCliFailure) => void;
   timeoutMs?: number;
+  /** RF-OS-04: processed bytes per second of the recorded turn (B/s), stored with the pair. */
+  throughput?: number;
   /** RF-LEARN-WARM-02: cooperative cancellation for the warm-channel request. */
   signal?: AbortSignal;
   /**
@@ -563,7 +601,10 @@ export function runRecordTurnCli(
   if (envText) args.push("--env-text", envText);
   if (actionText) args.push("--action-text", actionText);
   if (turn) args.push("--turn", turn);
+  const throughput = opts.throughput !== undefined && Number.isFinite(opts.throughput) ? opts.throughput : undefined;
+  if (throughput !== undefined) args.push("--throughput", String(throughput));
   const request: LearnerRequest = { op: "record-turn", projectRoot, score };
+  if (throughput !== undefined) request.throughput = throughput;
   if (envText !== undefined) request.envText = envText;
   if (actionText !== undefined) request.actionText = actionText;
   if (turn !== undefined) request.turn = turn;

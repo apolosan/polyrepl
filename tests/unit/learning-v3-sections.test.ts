@@ -89,14 +89,14 @@ describe("RF-2008/RF-2009 [RECOMMENDED_ACTIONS] body", () => {
     });
     const body = buildRecommendedActionsBody(root)!;
     // Each item is enumerated with a letter, no per-line trailing metadata
-    expect(body).toContain("a) Score 9.0 -> run the full vitest battery");
-    expect(body).toContain("b) Score 7.3 -> inspect the failing cluster gate");
+    expect(body).toContain("a) Score: 9.0 | Throughput: 0 B/s -> run the full vitest battery");
+    expect(body).toContain("b) Score: 7.3 | Throughput: 0 B/s -> inspect the failing cluster gate");
     // Frequency is never rendered and there is no trailing scores summary line
     expect(body).not.toContain("scores:");
     expect(body).not.toMatch(/\d+(\.\d)?\/\d+/);
     // No 160-char per-item truncation: text appears intact (no mid-word "..." cut)
-    expect(body).toContain("Score 9.0 -> run the full vitest battery");
-    expect(body).toContain("Score 7.3 -> inspect the failing cluster gate");
+    expect(body).toContain("Score: 9.0 | Throughput: 0 B/s -> run the full vitest battery");
+    expect(body).toContain("Score: 7.3 | Throughput: 0 B/s -> inspect the failing cluster gate");
   });
 
   it("RF-2009: the body closes with the advisory notice", () => {

@@ -3,7 +3,7 @@
  *
  * User request: for each suggested action, show the similarity factor between the consulted
  * element (the current [SITUATION] environment) and the neighbour returned by the k-NN search
- * (or the X-Means cluster pass), rendered as `-- Similarity: 0.9547`.
+ * (or the X-Means cluster pass), rendered as `| Similarity: 0.9547`.
  *
  * The value travels in the read model (`.agent/learning/recommendations.json`, RF-2023); the
  * renderer formats it and never recomputes the geometry (single source of truth).
@@ -53,18 +53,18 @@ describe("RF-2021 similarity factor in [RECOMMENDED_ACTIONS]", () => {
     const lines = items(body);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain("run the full vitest battery");
-    expect(lines[0]).toMatch(/-- Similarity: 0\.9547$/);
-    expect(lines[1]).toMatch(/-- Similarity: 0\.9123$/);
+    expect(lines[0]).toMatch(/\| Similarity: 0\.9547 \|/);
+    expect(lines[1]).toMatch(/\| Similarity: 0\.9123 \|/);
   });
 
-  it("RF-2021: score leads, the narrative follows and the similarity closes the item", () => {
+  it("RF-2021: score leads, the similarity precedes the narrative", () => {
     writeRecs(root, {
       active: true,
       lines: [{ rank: 1, score: 8.5, similarity: 0.7777, text: "alpha narrative body" }],
     });
     const item = items(buildRecommendedActionsBody(root)!)[0]!;
-    expect(item.indexOf("Score ")).toBeLessThan(item.indexOf("alpha narrative body"));
-    expect(item.indexOf("alpha narrative body")).toBeLessThan(item.indexOf("Similarity:"));
+    expect(item.indexOf("Score")).toBeLessThan(item.indexOf("alpha narrative body"));
+    expect(item.indexOf("Similarity:")).toBeLessThan(item.indexOf("alpha narrative body"));
   });
 
   it("RF-2021: the value is rendered with exactly four decimals", () => {
@@ -77,24 +77,22 @@ describe("RF-2021 similarity factor in [RECOMMENDED_ACTIONS]", () => {
       ],
     });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("-- Similarity: 1.0000");
-    expect(body).toContain("-- Similarity: 0.9123");
-    expect(body).toContain("-- Similarity: 0.0000");
+    expect(body).toContain("| Similarity: 1.0000");
+    expect(body).toContain("| Similarity: 0.9123");
+    expect(body).toContain("| Similarity: 0.0000");
   });
 
-  it("i18n: pt-br renders the localized label while en-us keeps the English one", () => {
+  it("i18n: pt-br keeps the English metric labels like en-us", () => {
     writeRecs(root, {
       active: true,
       lines: [{ rank: 1, score: 9, similarity: 0.9547, text: "executar a bateria" }],
     });
     const en = buildRecommendedActionsBody(root)!;
-    expect(en).toContain("-- Similarity: 0.9547");
-    expect(en).not.toContain("Similaridade");
-
+    expect(en).toContain("| Similarity: 0.9547");
+    
     setLiveLocaleForTests("pt-br");
     const pt = buildRecommendedActionsBody(root)!;
-    expect(pt).toContain("-- Similaridade: 0.9547");
-    expect(pt).not.toContain("-- Similarity: 0.9547");
+    expect(pt).toContain("| Similarity: 0.9547");
 
     resetLiveLocaleForTests();
     setLiveLocaleForTests("en-us");
@@ -107,8 +105,7 @@ describe("RF-2021 similarity factor in [RECOMMENDED_ACTIONS]", () => {
     expect(pt).toBeDefined();
     expect(en).toContain("{similarity}");
     expect(pt).toContain("{similarity}");
-    expect(pt).not.toBe(en);                       // the wording is translated, the placeholder is not
-    expect(pt).toContain("Similaridade");
+    expect(pt).toBe(en);                           // metric labels stay English in every locale
   });
 
   it("RNF-2015: a legacy line without similarity renders no similarity text", () => {
@@ -153,9 +150,9 @@ describe("RF-2021 similarity factor in [RECOMMENDED_ACTIONS]", () => {
     const body = buildRecommendedActionsBody(root)!;
     const lines = items(body);
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toMatch(/-- Similarity: 0\.9547$/);
-    expect(lines[1]).toMatch(/-- Similarity: 0\.9123$/);
-    expect(lines[2]).toMatch(/-- Similarity: 0\.8654$/);
+    expect(lines[0]).toMatch(/\| Similarity: 0\.9547 \|/);
+    expect(lines[1]).toMatch(/\| Similarity: 0\.9123 \|/);
+    expect(lines[2]).toMatch(/\| Similarity: 0\.8654 \|/);
     expect(body.length).toBeLessThanOrEqual(RECOMMENDED_BODY_MAX);
   });
 });

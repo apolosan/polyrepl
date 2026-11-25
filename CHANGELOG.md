@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+## [0.30.5] - 2026-11-25
+
+### Changed
+- Version maintenance release.
+
 ## [0.30.1] - 2026-11-24
 
 ### Changed

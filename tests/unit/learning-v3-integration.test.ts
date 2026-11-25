@@ -84,11 +84,11 @@ describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
     const body = buildRecommendedActionsBody(tmpRoot);
     expect(body).toBeDefined();
     // New format: "a) fetch CSV payments" (no "1." prefix, no trailing (score x N))
-    expect(body!).toMatch(/a\) Score 0\.9 -> fetch CSV payments/);
+    expect(body!).toMatch(/a\) Score: 0\.9 \| Throughput: 0 B\/s -> fetch CSV payments/);
     // No per-line metadata, no preamble
     expect(body!).not.toMatch(/Similar situation/);
     // Score leads each item; frequency is not rendered
-    expect(body!).toContain("Score 0.9 ->");
+    expect(body!).toContain("Score: 0.9 | Throughput: 0 B/s ->");
     expect(body!).not.toMatch(/\d+(\.\d)?\/\d+/);
   });
 
@@ -112,7 +112,7 @@ describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
     // Letter prefix + text
     expect(body!).toMatch(/a\) /);
     // Score leads the item
-    expect(body!).toContain("Score 0.9 ->");
+    expect(body!).toContain("Score: 0.9 | Throughput: 0 B/s ->");
     expect(body!).not.toMatch(/\d+(\.\d)?\/\d+/);
   });
 
@@ -127,7 +127,7 @@ describe("T-rec-04 wire: buildRecommendedActionsBody integrated", () => {
     expect(body).toBeDefined();
     // No preamble
     expect(body!).not.toMatch(/Similar situation in the past/);
-    expect(body!).toMatch(/a\) Score 0\.5 -> fallback narrative/);
+    expect(body!).toMatch(/a\) Score: 0\.5 \| Throughput: 0 B\/s -> fallback narrative/);
     expect(body!).not.toContain("scores:");
   });
 });

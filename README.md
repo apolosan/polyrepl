@@ -277,7 +277,7 @@ Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Projec
 
 Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `git` is the user's tool.
 
-Current release: **0.30.1** — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
+Current release: **0.30.5** — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
 
 ## Language
 

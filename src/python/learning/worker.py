@@ -27,6 +27,7 @@ def _request_to_opts(request: dict) -> dict:
         "score": request.get("score"),
         "top_k": request.get("topK"),
         "turn": request.get("turn"),
+        "throughput": request.get("throughput"),
         "record_turn": request.get("op") == "record-turn",
     }
 

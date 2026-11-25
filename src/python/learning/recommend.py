@@ -161,12 +161,14 @@ def _intent_select(pairs, action_rows, keep, env_latent, latent_by_env, limit):
         ts = float(pair.get("ts") or 0.0)
         entry = grouped.get(key)
         if entry is None:
-            grouped[key] = {"action_id": action_id, "score": score, "freq": 1, "ts": ts, "sim": sim}
+            grouped[key] = {"action_id": action_id, "score": score, "freq": 1, "ts": ts, "sim": sim,
+                            "throughput": pair.get("throughput")}
             continue
         entry["freq"] += 1
         if score > float(entry["score"]):
             entry["score"] = score
             entry["action_id"] = action_id
+            entry["throughput"] = pair.get("throughput")   # RF-OS-11: the representative decides
         entry["ts"] = max(float(entry["ts"]), ts)
         entry["sim"] = max(float(entry["sim"]), sim)
     return sorted(grouped.values(),
@@ -260,13 +262,16 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
         for rank, entry in enumerate(ranked[:k_resolved], start=1):
             row = action_rows.get(entry["action_id"]) or {}
             text = str(row.get("text") or "")[:RECOMMENDATION_TEXT_CAP]
-            out["recommendations"].append({"rank": rank, "score": round(float(entry["score"]), 1),
+            rec_line = {"rank": rank, "score": round(float(entry["score"]), 1),
                                            "text": text, "action_id": entry["action_id"],
                                            "freq": int(entry["freq"]),
                                            # RF-2021/RF-2022: the k-NN cosine between the current
                                            # environment and the matched environment row, so the
                                            # [RECOMMENDED_ACTIONS] renderer can show the factor.
-                                           "similarity": round(float(entry.get("sim", 0.0)), 4)})
+                                           "similarity": round(float(entry.get("sim", 0.0)), 4)}
+            if entry.get("throughput") is not None:          # RF-OS-12: legacy pairs publish none
+                rec_line["throughput"] = float(entry["throughput"])
+            out["recommendations"].append(rec_line)
         if out["degraded"]:
             out["active"] = False
             out["reason"] = "encoder-degraded"
@@ -300,7 +305,8 @@ def _finish(project_root, out, started) -> dict:
     return out
 
 
-def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent=None, action_latent=None) -> dict:
+def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent=None, action_latent=None,
+               throughput=None) -> dict:
     """One-call turn registration: env + action + pair (RF-2001/RF-2002/RF-2004).
 
     RF-2019/RF-2020/RF-3109: `<uni>.write` is the ONLY writer of this turn's universe rows; it persists
@@ -352,7 +358,7 @@ def learn_turn(project_root, env_text, action_text, score, meta=None, env_latent
         env_turn_id = uni.write(store, kind="environment", text=env_text, latent=env_latent)
         act_turn_id = uni.write(store, kind="action", text=action_text, latent=action_latent)
         pv.append_pair(store, env_id=env_turn_id, action_id=act_turn_id,
-                       score=float(score), freq=1)
+                       score=float(score), freq=1, throughput=throughput)
         env = {"ok": True, "id": int(env_turn_id)}
         act = {"ok": True, "id": int(act_turn_id)}
         pair = {"ok": True, "env_id": env_turn_id, "action_id": act_turn_id,
@@ -388,6 +394,8 @@ def _serialize_line(r, *, body_zstd=None, store=None, project_root=None):
     # formats it — the geometry stays owned by this module.
     if r.get("similarity") is not None:
         line["similarity"] = round(float(r["similarity"]), 4)
+    if r.get("throughput") is not None:
+        line["throughput"] = float(r["throughput"])
     action_id = r.get("action_id")
     if action_id is None or action_id == "":
         return line
@@ -453,7 +461,7 @@ def _write_recommendations(project_root, out) -> None:
 # ============================================================================
 def _cli_argv(argv):
     opts = {"project_root": ".", "env_text": None, "action_text": None, "score": None,
-            "top_k": None, "turn": None, "record_turn": False}
+            "top_k": None, "turn": None, "record_turn": False, "throughput": None}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -471,6 +479,12 @@ def _cli_argv(argv):
                 opts["score"] = float(argv[i])
             except ValueError:
                 opts["score"] = None
+        elif a == "--throughput" and i + 1 < len(argv):
+            i += 1
+            try:
+                opts["throughput"] = float(argv[i])
+            except ValueError:
+                opts["throughput"] = None
         elif a == "--top-k" and i + 1 < len(argv):
             i += 1; opts["top_k"] = argv[i]
         elif a == "--turn" and i + 1 < len(argv):
@@ -488,7 +502,8 @@ def run_request(opts: dict) -> dict:
     root = opts["project_root"]
     if opts.get("record_turn"):
         res = learn_turn(root, opts.get("env_text") or "", opts.get("action_text") or "",
-                         opts.get("score"), meta={"turn": opts.get("turn")})
+                         opts.get("score"), meta={"turn": opts.get("turn")},
+                         throughput=opts.get("throughput"))
         return {"ok": bool(res.get("pair", {}).get("ok")), "mode": "record-turn",
                 "pair": res.get("pair"), "degraded": res.get("degraded")}
     out = recommend(root, env_text=opts.get("env_text"), top_k=opts.get("top_k"))

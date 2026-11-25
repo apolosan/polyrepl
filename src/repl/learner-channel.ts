@@ -27,6 +27,8 @@ export interface LearnerRequest {
   score?: number;
   topK?: number;
   turn?: string;
+  /** RF-OS-04: B/s of the recorded turn. */
+  throughput?: number;
 }
 
 export type LearnerChannelResult =
@@ -105,6 +107,7 @@ function encodeLearnerRequest(request: LearnerRequest): string {
   if (request.score !== undefined) payload.score = request.score;
   if (request.topK !== undefined) payload.topK = request.topK;
   if (request.turn !== undefined) payload.turn = request.turn;
+  if (request.throughput !== undefined) payload.throughput = request.throughput;
   return JSON.stringify(payload);
 }
 

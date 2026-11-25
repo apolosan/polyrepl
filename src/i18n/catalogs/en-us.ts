@@ -240,7 +240,7 @@ export const enUs: Record<string, string> = {
   "notice.strictFollow.onReflectionOnly": "strict-follow: reflection on — recommended_actions needs /polyrepl learning on, so the recommendation notice stays advisory",
   "notice.strictFollow.status": "strict-follow: reflection={reflection}, recommended_actions={recommended_actions}, effective recommended_actions={effective_recommended_actions}",
   "strict_follow.reflection.notice": "[notice] The analyses above are MANDATORY: before your next action, EXECUTE or MODIFY your original action or intention so that AT LEAST ONE of the findings above is satisfied. Leaving every finding unsatisfied is a violation.",
-  "strict_follow.recommended_actions.notice": "[notice] The items above present strategies executed by the agent in previous actions similar to your current action. Adopting these strategies is OBLIGATORY! Before your next action, MODIFY your original action or intention so that AT LEAST ONE of the strategies adopted in the recommended items above is executed/implemented or ASSIMILATED, in the BEST WAY, into your action. Prioritize strategies with higher similarity and higher score. Treating them as optional is a violation.",
+  "strict_follow.recommended_actions.notice": "[notice] The items above present strategies executed by the agent in previous actions similar to your current action. Adopting these strategies is OBLIGATORY! Before your next action, MODIFY your original action or intention so that AT LEAST ONE of the strategies adopted in the recommended items above is executed/implemented or ASSIMILATED, in the BEST WAY, into your action. Prioritize strategies with higher Overall Score. Treating them as optional is a violation.",
   "learning.degraded.reflectionOff": "reflection off - the learner corpus is frozen",
   "learning.degraded.budget": "narrative budget exceeded",
   "learning.degraded.situation": "situation degraded",
@@ -337,8 +337,10 @@ export const enUs: Record<string, string> = {
   "learning.v3.topK": "top-K: {k}",
   "learning.v3.floor": "min samples: {current}/{required}",
   "learning.v3.degraded": "degraded: {reason}",
-  "learning.v3.line": "{letter}) Score {score} -> {text}",
-  "learning.v3.lineSimilarity": " -- Similarity: {similarity}",
+  "learning.v3.line": "{letter}) Score: {score}{fields} -> {text}",
+  "learning.v3.lineThroughput": " | Throughput: {throughput}",
+  "learning.v3.lineSimilarity": " | Similarity: {similarity}",
+  "learning.v3.lineOverall": " | Overall Score: {overall}",
   // RF-2025: rendered when a payload line carries no narrative at all (legacy or degraded
   // read model). The item is still shown so the section never displays fewer than k items.
   "learning.v3.lineNoNarrative": "(no narrative recorded for this action)",

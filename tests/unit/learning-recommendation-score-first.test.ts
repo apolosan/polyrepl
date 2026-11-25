@@ -4,7 +4,7 @@
  * User instruction (verbatim): "primeiro o score, depois a recomendação" and
  * "A informação de frequência (freq) não é necessária".
  *
- * So each item renders as `a) Score 9.0 -> <narrative>`, there is no trailing
+ * So each item renders as `a) Score: 9.0 | Throughput: 0 B/s -> <narrative>`, there is no trailing
  * `scores: ...` aggregate line, and no `score/freq` pair anywhere in the body.
  */
 import * as fs from "node:fs";
@@ -46,8 +46,8 @@ describe("RF-2008 score-first recommendation layout", () => {
       ],
     });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("a) Score 9.0 -> run the full vitest battery");
-    expect(body).toContain("b) Score 7.0 -> inspect the failing cluster gate");
+    expect(body).toContain("a) Score: 9.0 | Throughput: 0 B/s -> run the full vitest battery");
+    expect(body).toContain("b) Score: 7.0 | Throughput: 0 B/s -> inspect the failing cluster gate");
   });
 
   it("RF-2008: the score sits BEFORE the narrative in every item (not appended after it)", () => {
@@ -104,14 +104,14 @@ describe("RF-2008 score-first recommendation layout", () => {
       ],
     });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("a) Score 9.0 -> integer score");
-    expect(body).toContain("b) Score 7.2 -> decimal score");
+    expect(body).toContain("a) Score: 9.0 | Throughput: 0 B/s -> integer score");
+    expect(body).toContain("b) Score: 7.2 | Throughput: 0 B/s -> decimal score");
   });
 
   it("RF-2008: negative scores render with the sign intact", () => {
     writeJson(root, REC, { active: true, lines: [{ rank: 1, score: -2, freq: 1, text: "costly action" }] });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("a) Score -2.0 -> costly action");
+    expect(body).toContain("a) Score: -2.0 | Throughput: 0 B/s -> costly action");
   });
 
   it("RF-2008: a missing or non-finite score falls back to 0.0 instead of leaking `NaN`", () => {
@@ -123,8 +123,8 @@ describe("RF-2008 score-first recommendation layout", () => {
       ],
     });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("a) Score 0.0 -> no score key");
-    expect(body).toContain("b) Score 0.0 -> nan score");
+    expect(body).toContain("a) Score: 0.0 | Throughput: 0 B/s -> no score key");
+    expect(body).toContain("b) Score: 0.0 | Throughput: 0 B/s -> nan score");
     expect(body).not.toContain("NaN");
   });
 
@@ -138,16 +138,16 @@ describe("RF-2008 score-first recommendation layout", () => {
       ],
     });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain("a) Score 8.0 -> first");
-    expect(body).toContain("b) Score 7.0 -> second");
-    expect(body).toContain("c) Score 6.0 -> third");
+    expect(body).toContain("a) Score: 8.0 | Throughput: 0 B/s -> first");
+    expect(body).toContain("b) Score: 7.0 | Throughput: 0 B/s -> second");
+    expect(body).toContain("c) Score: 6.0 | Throughput: 0 B/s -> third");
   });
 
   it("RF-2008: the narrative itself stays whole (no per-item truncation of the full body)", () => {
     const long = "z".repeat(1100);
     writeJson(root, REC, { active: true, lines: [{ rank: 1, score: 5, freq: 1, text: long }] });
     const body = buildRecommendedActionsBody(root)!;
-    expect(body).toContain(`a) Score 5.0 -> ${long}`);
+    expect(body).toContain(`a) Score: 5.0 | Throughput: 0 B/s -> ${long}`);
   });
 
   it("RF-2009: the advisory notice is still the final line", () => {
@@ -174,8 +174,8 @@ describe("RF-2008 score-first recommendation layout", () => {
     const en = buildRecommendedActionsBody(root)!;
     setLiveLocaleForTests("pt-br");
     const pt = buildRecommendedActionsBody(root)!;
-    expect(en).toContain("a) Score 9.0 -> locale check");
-    expect(pt).toContain("a) Score 9.0 -> locale check");
+    expect(en).toContain("a) Score: 9.0 | Throughput: 0 B/s -> locale check");
+    expect(pt).toContain("a) Score: 9.0 | Throughput: 0 B/s -> locale check");
     expect(en.split("\n")[0]).toBe(pt.split("\n")[0]);
   });
 
