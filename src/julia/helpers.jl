@@ -9,6 +9,7 @@ using JSON
 using SHA
 using UUIDs
 using Dates
+using Random
 
 function read_file(path::AbstractString)
     isfile(path) ? read(path, String) : nothing
@@ -30,12 +31,39 @@ join_paths(parts...) = normpath(joinpath(parts...))
 basename_(p::AbstractString) = basename(p)
 dirname_(p::AbstractString) = dirname(p)
 
+# RF-HLP-CORE-04: stdout and the REAL exit code survive a non-zero exit.
 function run(cmd::AbstractString)
+    out = IOBuffer()
     try
-        out = read(pipeline(Cmd(["bash", "-c", cmd])), String)
-        return (out, 0)
+        p = Base.run(pipeline(ignorestatus(Cmd(["bash", "-c", cmd])); stdout=out))
+        return (String(take!(out)), p.exitcode)
     catch e
-        return (sprint(showerror, e), 1)
+        return (sprint(showerror, e), 127)
+    end
+end
+
+# Canonical (value, err) contract for the `helpers.*` namespace; the bare names keep their
+# historical behavior (nothing / throw) for existing callers.
+function read_file_checked(p::AbstractString)
+    isfile(p) || return (nothing, "not a file: " * p)
+    try
+        return (read(p, String), nothing)
+    catch e
+        return (nothing, sprint(showerror, e))
+    end
+end
+function write_file_safe(p::AbstractString, c::AbstractString)
+    try
+        return write_file(p, c)
+    catch
+        return false
+    end
+end
+function decode_checked(s::AbstractString)
+    try
+        return (JSON.parse(s), nothing)
+    catch e
+        return (nothing, sprint(showerror, e))
     end
 end
 
@@ -58,31 +86,31 @@ random_uuid() = string(UUIDs.uuid4())
 function random_bytes(n::Integer)
     n = Int(n)
     (n < 1 || n > 65536) && throw(ArgumentError("crypto.random_bytes: n out of range (1..65536)"))
-    return rand(UInt8, n)
+    return rand(RandomDevice(), UInt8, n)
 end
 
 # Canonical pack namespaces: `helpers.fs.read_file`, `helpers.json.encode`, ...
 const fs = (
-    read_file=read_file,
-    write_file=write_file,
+    read_file=read_file_checked,
+    write_file=write_file_safe,
     exists=file_exists,
     ls=ls,
     mkdir_p=mkdir_p,
 )
-const json = (encode=encode, decode=decode, pretty=pretty)
+const json = (encode=encode, decode=decode_checked, pretty=pretty)
 const path = (join=join_paths, basename=basename_, dirname=dirname_)
 const sh = (run=run, has=sh_has)
 const crypto = (sha256=sha256, sha512=sha512, random_uuid=random_uuid, random_bytes=random_bytes)
 
 # Discovery surface (parity with helpers.list/search/help/catalog in Lua/Python/JS).
 const _CATALOG = [
-    ("fs.read_file", "Read a UTF-8 text file."),
-    ("fs.write_file", "Write a UTF-8 text file."),
+    ("fs.read_file", "Read a UTF-8 text file; returns (content, err)."),
+    ("fs.write_file", "Write a UTF-8 text file; true, or false on failure."),
     ("fs.exists", "True when the path exists."),
     ("fs.ls", "List directory entries."),
     ("fs.mkdir_p", "Create a directory recursively."),
     ("json.encode", "Encode a value to JSON."),
-    ("json.decode", "Decode a JSON string."),
+    ("json.decode", "Decode a JSON string; returns (value, err)."),
     ("json.pretty", "Pretty-print JSON."),
     ("path.join", "Join path parts."),
     ("path.basename", "Last path component."),

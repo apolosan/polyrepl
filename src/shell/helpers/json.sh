@@ -13,7 +13,9 @@ json_encode_string() {
 # Decode a JSON string value back to text.
 json_decode_string() {
   if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "$1" | python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin))'
+    printf '%s' "$1" | python3 -c 'import json,sys
+try: sys.stdout.write(json.load(sys.stdin))
+except Exception as e: sys.exit("json: invalid JSON: %s" % e)'
     return $?
   fi
   # Minimal fallback: strip the wrapping quotes only.
@@ -22,7 +24,9 @@ json_decode_string() {
 # Pretty-print a JSON string with two-space indentation.
 json_pretty() {
   if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "$1" | python3 -c 'import json,sys; sys.stdout.write(json.dumps(json.load(sys.stdin), indent=2))'
+    printf '%s' "$1" | python3 -c 'import json,sys
+try: sys.stdout.write(json.dumps(json.load(sys.stdin), indent=2))
+except Exception as e: sys.exit("json: invalid JSON: %s" % e)'
     return $?
   fi
   printf '%s' "$1"

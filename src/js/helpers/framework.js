@@ -85,6 +85,12 @@
       } else {
         callArgs = {};
       }
+      // RF-HLP-CORE-09: a missing required param is reported, never turned into a silent wrong answer.
+      for (const p of params) {
+        if (p.required && (callArgs[p.name] === undefined || callArgs[p.name] === null)) {
+          return [null, "missing required param '" + p.name + "' for " + spec.name];
+        }
+      }
       // Pass-through: the helper decides whether to return a raw value or a tuple.
       return safeCall(spec.fn, callArgs);
     };

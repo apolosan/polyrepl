@@ -18,11 +18,14 @@
   t)
 
 (defun ls (&optional (dir "."))
-  (if (uiop:directory-exists-p dir)
-      (sort (append (mapcar #'namestring (uiop:directory-files dir))
-                    (mapcar #'namestring (uiop:subdirectories dir)))
-            #'string<)
-      '()))
+  ;; Entry NAMES of DIR; "src/x" is a directory, not file "x" inside "src/".
+  (let ((d (uiop:ensure-directory-pathname dir)))
+    (if (uiop:directory-exists-p d)
+        (sort (append (mapcar #'file-namestring (uiop:directory-files d))
+                      (mapcar (lambda (p) (car (last (pathname-directory p))))
+                              (uiop:subdirectories d)))
+              #'string<)
+        '())))
 
 (defun %json-escape-string (value)
   (with-output-to-string (out)
@@ -253,7 +256,7 @@
     (setf (aref bytes 6) (logior #x40 (logand (aref bytes 6) #x0f)))
     (setf (aref bytes 8) (logior #x80 (logand (aref bytes 8) #x3f)))
     (let ((hex (with-output-to-string (out)
-                 (loop for byte across bytes do (format out "~2,'0x" byte)))))
+                 (loop for byte across bytes do (format out "~(~2,'0x~)" byte)))))
       (format nil "~A-~A-~A-~A-~A"
               (subseq hex 0 8) (subseq hex 8 12) (subseq hex 12 16)
               (subseq hex 16 20) (subseq hex 20 32)))))
@@ -317,7 +320,7 @@
   (and (stringp bin) (plusp (length bin))
        (loop for dir in (uiop:getenv-absolute-directories "PATH")
              for candidate = (merge-pathnames bin dir)
-             thereis (probe-file candidate))))
+             thereis (and (probe-file candidate) t))))
 
 (defun random-bytes (n)
   "N bytes from the OS entropy source (/dev/urandom) as an octet vector."
@@ -329,13 +332,20 @@
       (read-sequence bytes stream))
     bytes))
 
-(defun helpers.fs.read-file (path) (read-file path))
-(defun helpers.fs.write-file (path content) (write-file path content))
+;; Canonical (value, err) contract (RF-HLP-CORE-04); the bare names keep their historical behavior.
+(defun helpers.fs.read-file (path)
+  (handler-case (let ((c (read-file path)))
+                  (if c (values c nil) (values nil (format nil "not a file: ~A" path))))
+    (error (e) (values nil (format nil "~A" e)))))
+(defun helpers.fs.write-file (path content)
+  (handler-case (write-file path content) (error () nil)))
 (defun helpers.fs.exists (path) (file-exists path))
 (defun helpers.fs.ls (&optional (dir ".")) (ls dir))
 (defun helpers.fs.mkdir-p (path) (mkdir-p path))
 (defun helpers.json.encode (value) (json-encode value))
-(defun helpers.json.decode (text) (json-decode text))
+(defun helpers.json.decode (text)
+  (handler-case (values (json-decode text) nil)
+    (error (e) (values nil (format nil "~A" e)))))
 (defun helpers.json.pretty (text) (json-pretty text))
 (defun helpers.path.join (&rest parts) (apply #'join-paths parts))
 (defun helpers.path.basename (p) (basename* p))
@@ -345,3 +355,37 @@
 (defun helpers.crypto.sha256 (text) (sha256 text))
 (defun helpers.crypto.random-uuid () (random-uuid))
 (defun helpers.crypto.random-bytes (n) (random-bytes n))
+
+;; Discovery surface (RF-HLP-CORE-08): parity with helpers.list/help/search in the other REPLs.
+(defparameter *helpers-catalog*
+  '(("helpers.fs.read-file" . "Read a UTF-8 text file; returns (values content err).")
+    ("helpers.fs.write-file" . "Write a UTF-8 text file; T, or NIL on failure.")
+    ("helpers.fs.exists" . "T when the path exists.")
+    ("helpers.fs.ls" . "Entry names of a directory.")
+    ("helpers.fs.mkdir-p" . "Create a directory recursively.")
+    ("helpers.json.encode" . "Encode a value to JSON.")
+    ("helpers.json.decode" . "Decode a JSON string; returns (values value err).")
+    ("helpers.json.pretty" . "Pretty-print JSON.")
+    ("helpers.path.join" . "Join path parts with '/'.")
+    ("helpers.path.basename" . "Last path component.")
+    ("helpers.path.dirname" . "Directory part of a path.")
+    ("helpers.sh.run" . "Run a shell command; returns (values output exit-code).")
+    ("helpers.sh.has" . "T when the executable is on PATH.")
+    ("helpers.crypto.sha256" . "SHA-256 hex digest of a string.")
+    ("helpers.crypto.random-uuid" . "RFC-4122 version 4 UUID.")
+    ("helpers.crypto.random-bytes" . "N random bytes from /dev/urandom.")))
+
+(defun helpers.list () (mapcar #'car *helpers-catalog*))
+(defun helpers.help (name)
+  ;; Accepts "helpers.fs.read-file", "fs.read-file" and the canonical "fs.read_file".
+  (let* ((key (substitute #\- #\_ name))
+         (hit (or (assoc key *helpers-catalog* :test #'string-equal)
+                  (assoc (concatenate 'string "helpers." key) *helpers-catalog* :test #'string-equal))))
+    (if hit
+        (format nil "[~A] ~A" (car hit) (cdr hit))
+        (format nil "unknown helper '~A'; run (helpers.list)" name))))
+(defun helpers.search (keyword)
+  (let ((kw (string-downcase keyword)))
+    (loop for (name . summary) in *helpers-catalog*
+          when (or (search kw (string-downcase name)) (search kw (string-downcase summary)))
+            collect name)))

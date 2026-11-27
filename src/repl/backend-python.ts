@@ -53,6 +53,19 @@ interface ProbeOutcome {
   zmq: string;
 }
 
+/**
+ * RF-PY-UVDIRS-01..03: fix uv's cache and managed-python dirs from the environment the backend
+ * loaded in (uv's own XDG defaults), unless the user set them. Every uv child (probe, kernel,
+ * library install) inherits them, so a later HOME change cannot cold-start uv, which would
+ * re-download the interpreter and re-resolve every pinned requirement on each probe.
+ */
+export function pinUvDirs(env: NodeJS.ProcessEnv): void {
+  const home = env.HOME ?? "";
+  env.UV_CACHE_DIR ??= path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "uv");
+  env.UV_PYTHON_INSTALL_DIR ??= path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "uv", "python");
+}
+if (process.env.HOME) pinUvDirs(process.env);
+
 function runProbe(
   bin: string,
   args: string[],

@@ -80,7 +80,14 @@ function helpers.register(spec)
   if not pack then pack = {}; _G[spec.pack] = pack end
   local short = spec.name:match("^[^.]+%.(.+)$") or spec.name
   pack[short] = function(...)
-    return safe_call(spec.fn, assign_pos(spec, { ... }))
+    local args = assign_pos(spec, { ... })
+    -- RF-HLP-CORE-09: a missing required param is reported, never turned into a runtime crash.
+    for _, p in ipairs(spec.params or {}) do
+      if p.required and (type(args) ~= "table" or args[p.name] == nil) then
+        return nil, "missing required param '" .. p.name .. "' for " .. spec.name
+      end
+    end
+    return safe_call(spec.fn, args)
   end
 end
 

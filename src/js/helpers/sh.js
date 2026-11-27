@@ -39,7 +39,8 @@
   helpers.def("sh", "has", "True when executable `bin` is on PATH.",
     [{ name: "bin", type: "string", required: true }],
     function (a) {
-      const [, code] = run("command -v " + a.bin + " >/dev/null 2>&1", 5000);
-      return [code === 0, null];
+      // RF-HLP-CORE-06: single-quoted, so the argument is a name, never a command.
+      const [, code] = run("command -v -- '" + String(a.bin).replace(/'/g, "'\\''") + "' >/dev/null 2>&1", 5000);
+      return code === 0;
     });
 })();

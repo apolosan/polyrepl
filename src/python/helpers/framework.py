@@ -175,7 +175,7 @@ for _pack, _names, _attrs in (
     ("crypto",   ("sha256", "sha512", "hmac", "random_bytes", "random_uuid", "base64_encode", "base64_decode"), None),
     ("path",     ("basename", "dirname", "is_absolute", "join", "resolve", "root", "mkdir_p", "Path", "exists", "is_file", "is_dir", "parent", "name", "suffix", "glob", "read_text", "write_text"), None),
     ("time",     ("now", "sleep_ms"),                                                    None),
-    ("text",     ("lines", "md_table"),                                                  None),
+    ("text",     ("lines", "peek", "md_table"),                                                  None),
     ("state",    ("set", "get", "keys", "suggest_key", "validate_key", "set_smart", "keys_detailed", "describe", "mnemonic_guidance", "context_register", "context_recover", "context_keys", "context_decompress"), None),
     ("lcg",      ("store", "compile", "invoke"),                                          None),
     # TypeSafe (Jev) adapter — docs/TYPESAFE_WIRING.md documents the

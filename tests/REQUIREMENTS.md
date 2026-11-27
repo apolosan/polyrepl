@@ -2232,3 +2232,38 @@ Plan: `docs/PLAN_ASYNC_MODE.html` §4, §5.3, §6 items 6/7/9, Phase 3 row.
 | **RF-ASYNC-MENU-03** | The panel status page has a `status.async` readout with the same ✓/✗ value. | same |
 | **RF-ASYNC-MENU-04** | The row is localized under the active UI locale. | same |
 | **RF-ASYNC-MENU-05** | Toggling async leaves other status rows untouched. | same |
+
+## 2026-11-27 — helper core behavioral conformance (RF-HLP-CORE-01..10)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-HLP-CORE-01** | Every catalogued canonical helper declares its return shape (`tuple` = (value, err), `bool`, `value`) per backend via `returnsFor`. | `tests/integration/helpers-core-conformance.test.ts` |
+| **RF-HLP-CORE-02** | The runtime return shape of every canonical helper matches the declared shape in Lua, Python, JavaScript, Julia and Common Lisp (SBCL). | same |
+| **RF-HLP-CORE-03** | Every canonical helper returns the correct value for its corpus case (file content, names-only listing, JSON round trip, path parts, stdout, digest, lowercase v4 UUID). | same |
+| **RF-HLP-CORE-04** | Success never carries an error; failure returns a falsy value plus a non-empty error and never throws; `sh.run` keeps stdout and the real exit code on failure. | same |
+| **RF-HLP-CORE-05** | `fs.write_file` persists the payload in every backend. | same |
+| **RF-HLP-CORE-06** | `sh.has` never executes its argument (no shell injection). | same |
+| **RF-HLP-CORE-07** | Shell helpers report through stdout + exit status; failures name the error on stderr without leaking a foreign stack trace; `fs_ls` lists names only. | same |
+| **RF-HLP-CORE-08** | `helpers.list` / `helpers.help` / `helpers.search` exist in all six backends and describe the canonical helpers. | same |
+| **RF-HLP-CORE-09** | A direct (positional) helper call with a missing required parameter returns an error naming it, never a silent wrong answer (JS, Lua). | same |
+| **RF-HLP-CORE-10** | `text.peek` exists in every backend whose card advertises it (JS, Python, Lua). | same |
+
+## 2026-11-27 — per-backend helper card (RF-HLP-CARD-01..07)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-HLP-CARD-01** | `helperCard(lang)` lists the 13 canonical helpers in the backend's CALLABLE spelling (`callableSymbol`: Lua `fs.x`, Python/JS/Julia `helpers.fs.x`, SBCL `helpers.fs.x-y`, shell `fs_x`). | `tests/unit/repl/helper-card.test.ts` |
+| **RF-HLP-CARD-02** | Each card entry states the declared return shape (`(value, err)`, `bool`, `value`; `sh.run` → `(stdout, exit_code)`); the shell card states the stdout + exit-status convention. | same |
+| **RF-HLP-CARD-03** | The card never advertises a spelling that does not resolve in its backend. | same |
+| **RF-HLP-CARD-04** | Discovery calls in the card use the backend's syntax. | same |
+| **RF-HLP-CARD-05** | `text.peek` appears only in the Lua, Python and JavaScript cards. | same |
+| **RNF-HLP-CARD-06** | Each card is ≤ 1400 characters and names `polyrepl`. | same |
+| **RF-HLP-CARD-07** | `polyreplTool.promptGuidelines` (`tool.guideline.4`) carries the card of the ACTIVE backend and re-renders when the language hint changes; the tool description no longer hard-codes helper names. | same |
+
+## 2026-11-27 — uv directories pinned at backend load (RF-PY-UVDIRS-01..03)
+
+| ID | Requirement | Tests |
+|---|---|---|
+| **RF-PY-UVDIRS-01** | After `src/repl/backend-python.ts` loads, uv children resolve the ORIGINAL cache and managed-python dirs even if `HOME` changes later (no cold start). | `tests/unit/backend-python-uv-dirs.test.ts` |
+| **RF-PY-UVDIRS-02** | A user-set `UV_CACHE_DIR` / `UV_PYTHON_INSTALL_DIR` is never overridden. | same |
+| **RF-PY-UVDIRS-03** | With nothing set, the pinned dirs follow uv's XDG defaults for the current home. | same |

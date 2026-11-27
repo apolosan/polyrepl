@@ -94,6 +94,10 @@ import { journalPathFor } from "../repl/journal.js";
 import { getPolyreplVersion } from "../version.js";
 import { beginMcpTurn, endMcpTurn } from "../mcp/turn-budget.js";
 import { DEFAULT_REPL } from "./repl-toggle.js";
+import { helperCard, type HelperLanguage } from "../repl/helper-catalog.js";
+
+/** PolyreplLanguage → helper-catalog language (the catalog names Common Lisp `sbcl`). */
+const CARD_LANGUAGE: Record<PolyreplLanguage, HelperLanguage> = { lua: "lua", python: "python", js: "js", julia: "julia", lisp: "sbcl", shell: "shell" };
 // RF-1100/RF-1103: the turn payload seam — a script (default) or an executed tool
 // call. The payload grammar and the seam live in `src/repl/turn-payload.ts`.
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
@@ -108,14 +112,14 @@ export { recallToolActive, rememberToolActive } from "../repl/tool-active-state.
 import * as path from "node:path";
 
 // RF-67 / RF-HELPERS-ONCE: the one-shot [HELPERS] catalog gate is the SHARED
-// session-scoped module (src/repl/helpers-gate.ts) so every backend consumes
+// session-scoped module (src/repl/helper-catalog.ts, via helpers-gate.ts) so every backend consumes
 // the SAME state. Re-exported here for backwards compatibility: src/index.ts
 // re-arms it through this module on session_start / session_compact and
 // src/tools/{luarepl,pyrepl,jsrepl,juliaRepl,sbclRepl}.ts consume it.
 export {
   setHelpersSectionVisible,
   consumeHelpersSection,
-} from "../repl/helpers-gate.js";
+} from "../repl/helper-catalog.js";
 
 export type PolyreplLanguage = "lua" | "python" | "js" | "julia" | "lisp" | "shell";
 
@@ -392,7 +396,8 @@ export const polyreplTool = {
       t("tool.guideline.1"),
       t("tool.guideline.2"),
       t("tool.guideline.3"),
-      t("tool.guideline.4"),
+      // RF-HLP-CARD-07: the helper card of the ACTIVE backend, generated from the catalog.
+      t("tool.guideline.4", { card: helperCard(CARD_LANGUAGE[recallLanguage() ?? DEFAULT_REPL]) }),
       t("tool.guideline.5"),
       t("tool.guideline.6"),
       t("tool.guideline.7"),

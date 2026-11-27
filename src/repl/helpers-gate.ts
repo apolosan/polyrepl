@@ -21,30 +21,8 @@
 //
 // Pure in-memory state: no I/O, no clocks. Tests may re-arm explicitly with
 // `setHelpersSectionVisible(true)` or `resetHelpersGateForTests()`.
-
-let helpersSectionVisible = true;
-
-/**
- * RF-67: re-arm (true) or disarm (false) the one-shot [HELPERS] section.
- * The pi host calls this on session_start and session_compact; tests call it
- * directly between cases.
- */
-export function setHelpersSectionVisible(visible: boolean): void {
-  helpersSectionVisible = visible;
-}
-
-/**
- * RF-67: consume the gate — true only for the first interaction after arming.
- * The consumer is responsible for actually fetching the catalog; this function
- * only arbitrates WHO renders the section.
- */
-export function consumeHelpersSection(): boolean {
-  const visible = helpersSectionVisible;
-  helpersSectionVisible = false;
-  return visible;
-}
-
-/** RF-67: test isolation helper — re-arm the gate deterministically. */
-export function resetHelpersGateForTests(): void {
-  helpersSectionVisible = true;
-}
+//
+// The gate state lives in src/repl/helper-catalog.ts (one module for everything the model is
+// told about helpers, which keeps the extension's static graph within RF-WASM-01's budget);
+// this file re-exports it so existing importers share the SAME state.
+export { setHelpersSectionVisible, consumeHelpersSection, resetHelpersGateForTests } from "./helper-catalog.js";

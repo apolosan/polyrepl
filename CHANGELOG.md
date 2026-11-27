@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-27
+
+### Added
+- **Per-backend helper card** — `tool.guideline.4` is generated from `src/repl/helper-catalog.ts` in the ACTIVE backend's callable spelling (`helperCard` / `callableSymbol`), so the prompt cannot advertise a name that does not resolve there (RF-HLP-CARD-01..07).
+- **SBCL discovery surface** — `helpers.list`, `helpers.help`, `helpers.search` (RF-HLP-CORE-08).
+- **Python `text.peek`** — print-gating helper, now in Lua, Python and JavaScript (RF-HLP-CORE-10).
+- **`pinUvDirs`** — the Python backend pins `UV_CACHE_DIR` / `UV_PYTHON_INSTALL_DIR` at load, so a later `HOME` change cannot cold-start uv (RF-PY-UVDIRS-01..03).
+- `tests/integration/helpers-core-conformance.test.ts` — 136 real-spawn cases over the six backends, no mocks (RF-HLP-CORE-01..10).
+
+### Fixed
+- Helper return contract aligned in all six backends: `sh.run` keeps stdout and the real exit code (Julia); `crypto.random_uuid` is a lowercase v4 (SBCL); `fs.ls` returns entry names (SBCL, shell); shell `json_decode_string`/`json_pretty` report invalid JSON on stderr; `sh.has` cannot execute its argument (JS); `path.join` returns only the string (Lua); `fs.write_file` returns bool and names the failure on stderr (JS, Python); a missing required parameter names itself (JS, Lua).
+- `fs.write_file` no longer hangs on a read-only ancestor: `fs.mkdirSync({recursive:true})` loops forever under `/proc`, replaced by a bounded level-by-level walk (JS).
+- `tool.description` and `tool.guideline.4` no longer hard-code helper names (en-US, pt-BR, WASM core).
+
+### Changed
+- `src/repl/helpers-gate.ts` only re-exports the gate state from `helper-catalog.ts`; the `[HELPERS]` gate has one home.
+- `assets/polyrepl_core.wasm` rebuilt (i18n strings only).
+
 ## [0.30.5] - 2026-11-25
 
 ### Changed

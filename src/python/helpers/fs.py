@@ -2,7 +2,8 @@
 
 Mirrors the Lua helpers.fs API:
   fs.read_file(path, opts?) -> (text, err)
-  fs.write_file(path, text)  -> True | raises\n  fs.write_file_checked(path, text) -> (bool, err)
+  fs.write_file(path, text)  -> bool (reason on stderr)
+  fs.write_file_checked(path, text) -> (bool, err)
   fs.exists(path)            -> bool
   fs.ls(dir)                -> list[str]
   fs.mkdir_p(dir)           -> True | raises
@@ -10,7 +11,7 @@ Mirrors the Lua helpers.fs API:
 Returns (value, err) tuples per the Lua contract (no silent failures).
 """
 from typing import List, Tuple
-import os, tempfile
+import os, sys, tempfile
 
 def read_file(path: str, opts: dict = None) -> Tuple[str, str]:
     opts = opts or {}
@@ -24,11 +25,11 @@ def read_file(path: str, opts: dict = None) -> Tuple[str, str]:
         return (None, str(e))
 
 def write_file(path: str, text: str) -> bool:
-    parent = os.path.dirname(path) or "."
-    mkdir_p(parent)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-    return True
+    """fs.write_file(path, text) -> bool. False on failure, never raises; the reason goes to stderr."""
+    ok, err = write_file_checked(path, text)
+    if not ok:
+        print("fs.write_file: " + str(err), file=sys.stderr)
+    return ok
 
 def write_file_checked(path: str, text: str) -> Tuple[bool, str]:
     """fs.write_file_checked(path, text) -> (bool, err)

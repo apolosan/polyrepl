@@ -5,7 +5,7 @@ local helpers = _G.helpers
 helpers.def("path", "join", "Join path parts with '/'.", {
   { name = "parts", type = "table", required = true },
 }, function(a)
-  return table.concat(a.parts, "/"):gsub("/+", "/")
+  return (table.concat(a.parts, "/"):gsub("/+", "/"))
 end)
 
 helpers.def("path", "is_absolute", "True when the path starts with '/'.", {

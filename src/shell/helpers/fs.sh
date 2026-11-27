@@ -17,8 +17,8 @@ fs_append_file() {
   local p="$1"; shift
   printf '%s' "$*" >> "$p"
 }
-# List a directory in long format.
-fs_ls() { ls -la -- "$@"; }
+# List the entry names of a directory, one per line (hidden included).
+fs_ls() { ls -1A -- "${1:-.}"; }
 # True when the path exists (file, dir or symlink).
 fs_exists() { [[ -e "$1" ]]; }
 # Create a directory recursively (mkdir -p).
