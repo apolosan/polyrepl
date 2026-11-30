@@ -193,6 +193,19 @@ def recommend(project_root, env_latent=None, env_text=None, top_k=None, min_samp
                        if row.get("id")}
         out["floor"] = {"current": len(pairs), "required": m_resolved}
         out["top_k"] = k_resolved
+        # RF-OS-27: memory-wide Min-Max bound of the Overall Score throughput term (never the displayed list).
+        tps = [float(p["throughput"]) for p in pairs
+               if isinstance(p.get("throughput"), (int, float)) and math.isfinite(float(p["throughput"]))
+               and float(p["throughput"]) > 0.0]
+        if tps:
+            out["throughput_max"] = max(tps)
+        # RF-AE-LOAD-06: latents written by the pre-fix encoder are moved first; until that finishes the
+        # engine stays inactive rather than compare two latent spaces.
+        migration = uni.reencode_legacy_latents(project_root)
+        if not migration.get("done"):
+            out["reason"] = "latent-space-migrating"
+            out["migration"] = migration
+            return _finish(project_root, out, started)
 
         if env_latent is None:
             if env_text:
@@ -439,6 +452,8 @@ def _write_recommendations(project_root, out) -> None:
                        "degraded": out.get("degraded"),
                        "lines": [_serialize_line(r, store=store)
                                  for r in (out.get("recommendations") or [])]}
+            if out.get("throughput_max") is not None:      # RF-OS-27: absent when no pair has one
+                payload["throughput_max"] = float(out["throughput_max"])
         finally:
             store.close()
         os.makedirs(uni.learning_dir(project_root), exist_ok=True)

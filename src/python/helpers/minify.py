@@ -4,7 +4,7 @@
 # collapsing blank lines and stripping trailing whitespace while
 # preserving string literals verbatim (via stdlib `tokenize`) and indentation.
 #
-# Ported from /home/einar/Documentos/jev_tester/src/jev_tester/core/whitespace.py:minify_whitespace
+# Behaviour ported from an earlier internal helper (minify_whitespace).
 # (R16 mitigation; pure function, no I/O, language-aware via stdlib tokenize).
 #
 # Design pattern: Pure Function (design-patterns MCP 2026-08-28).

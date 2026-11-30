@@ -4,17 +4,37 @@
 
 ## Overview
 
-polyrepl provides the agent with a **persistent REPL** in one of six backends (POSIX shell, Lua, Python, JavaScript, Julia, Common Lisp). At any moment exactly one is active, controlled by the `/polyrepl` meta-command. **JavaScript is the default on every platform** (RF-140; the JS bridge spawns Node.js ≥ 18 — override with `POLYREPL_NODE`). Every other backend is one command away: `/polyrepl shell on`, `/polyrepl python on`, `/polyrepl lua on`, `/polyrepl julia on`, `/polyrepl lisp on`.
+polyrepl provides the agent with a **persistent REPL** in one of six backends (POSIX shell, Lua, Python, JavaScript, Julia, Common Lisp). At any moment exactly one is active, controlled by the `/polyrepl` meta-command. **Lua is the shipped default on every platform** (RF-140, amended 2026-11-20: a fresh install lands in the Lua REPL, so a Lua 5.x interpreter must be on `PATH` — override with `LUAREPL_LUA`). Every other backend is one command away: `/polyrepl shell on`, `/polyrepl python on`, `/polyrepl lua on`, `/polyrepl julia on`, `/polyrepl lisp on`.
 
 State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contract are identical across all six backends.
 
 ## Installation
 
 ```bash
-bun install
-bun run build
+pi install npm:polyrepl          # from the registry (recommended)
+```
+
+From a checkout of this repository:
+
+```bash
+bun install && bun run build
 pi install .
 ```
+
+Runtime requirements — the package does not bundle interpreters:
+
+| Backend | Needs |
+|---|---|
+| Lua (**default**) | a `lua5.x` binary on `PATH` (`LUAREPL_LUA` overrides) |
+| Python | `python3` (3.11+) and `ipykernel` (`PYREPL_PYTHON` overrides) |
+| JavaScript | Node.js ≥ 18 (`POLYREPL_NODE` overrides) |
+| POSIX shell | `bash` |
+| Julia / Common Lisp | provisioned automatically (next section) |
+
+The unsupervised-learning pipeline also shells out to `python3`; without it the
+pipeline stays idle instead of failing the turn. Only ONE backend is active at a
+time, and a missing interpreter is reported as a one-line install hint (RF-08)
+rather than a crash.
 
 ### Julia and SBCL toolchains (automatic)
 
@@ -46,11 +66,20 @@ claude plugin install polyrepl@polyrepl
 ```
 In Claude Code each polyrepl turn is drawn as one framed box per envelope section; `[INPUT]` is syntax-highlighted by the engine, `[RECOMMENDED_ACTIONS]` metric heads render as subtitles, and the model reads a compact copy without the user-facing narrative sections. Bare `/polyrepl` opens the same menu panel as pi.
 
+### OpenCode plugin
+
+The engine also runs as an OpenCode V2 plugin (server, TUI and RPC parts) sharing the same `.agent/` state (details: `docs/OPENCODE_PLUGIN.md`).
+
+```bash
+bun run build:opencode-plugin
+cp -R plugin-opencode <project>/.opencode/plugins/polyrepl
+```
+
 ## Quickstart
 
 ```
 # In a pi session:
-/polyrepl shell on           # switch to the shell REPL (JavaScript is the default)
+/polyrepl shell on           # switch to the shell REPL (the shipped default is Lua)
 /polyrepl python on          # switch to the Python REPL
 /polyrepl lua on             # switch to the Lua REPL
 /polyrepl julia on           # switch to the Julia REPL
@@ -95,20 +124,16 @@ MCP servers configured in `.pi/mcp.json` are callable from every backend. Exactl
 
 Julia, Lisp and shell reach a per-project broker over a unix socket (token-authenticated), with a CLI fallback. Kill switches: `POLYREPL_MCP=0` disables native MCP; `POLYREPL_MCP_SOCKET=0` forces the CLI path.
 
-### `luarepl` — Lua REPL (alternate)
+### Lua backend
 
-```
-luarepl({ code: "AGENT_STATE.total = 41", timeout_ms?: 60000 })
-```
+The default backend. `polyrepl({ code = "AGENT_STATE.total = 41" })` runs in a
+persistent `lua -i` process; `AGENT_STATE` is a Lua table that survives turns.
 
-- Same contract as `pyrepl` but bound to the pure Lua interpreter in `-i` mode.
-- `AGENT_STATE` is a Lua table that persists across turns.
-
-### `shellrepl` — POSIX shell REPL (default after install on Linux)
+### POSIX shell backend
 
 ```
 /polyrepl shell on          # aliases: /polyrepl bash on, /polyrepl sh on
-shellrepl({ code: "make -j4 2>&1 | tail -20", timeout_ms?: 10000 })
+polyrepl({ code: "make -j4 2>&1 | tail -20", timeout_ms?: 10000 })
 ```
 
 - Persistent `bash` subprocess: plain variables, functions, aliases (`expand_aliases`) and cwd survive across turns (RF-SH-011..014).

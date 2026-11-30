@@ -7,7 +7,8 @@
 //   - <lang>     on | off                        (REPL mode switch: lua/python/js/julia/lisp/shell;
 //                                                  the language pair is auto-exclusive)
 //   - locale     [<id>]                           (list or switch UI locale — RF-322/323)
-//   - learning   on|off | top-k <N> | min-samples <N> | mode <knn|xmeans>   (RF-630/633/636, RF-785, RF-2005/2007)
+//   - learning   on|off | top-k <N> | min-samples <N> | mode <knn|xmeans> | weights <s> <t> <si>
+//                                                  (RF-630/633/636, RF-785, RF-2005/2007, RF-OS-25)
 //   - reflection on|off                           (the [REFLECTION] section — RF-NARR-REG §5.4)
 //   - async      on|off                           (40 s window + job lane — PLAN_ASYNC_MODE, RF-ASYNC-10)
 //   - strict-follow [reflection|recommended_actions] on|off                   (RF-SF-01..04)
@@ -25,14 +26,6 @@ import { recallAsyncMode } from "../repl/state-file.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { t, recallLocale, normalizeLocaleId, rememberLocale, listLocales } from "../i18n/index.js";
 import { handleExtensionSubcommand } from "./extension-toggle.js";
-import { handleLibrariesSubcommand } from "../repl/libhub-autoinstall.js";
-import { handleBinariesSubcommand } from "../repl/toolchain-bootstrap.js";
-import {
-  applyEvent,
-  createProgress,
-  formatStatusBar,
-  shouldRedraw,
-} from "../repl/install-progress.js";
 import {
   handleReplSubcommand,
   handleToolActivationSubcommand,
@@ -52,7 +45,8 @@ import {
   MIN_SAMPLES_KEY,
   recallLearningActive,
   rememberLearningActive,
-  rememberLearningMode } from "../repl/learning-flag.js";
+  rememberLearningMode,
+  rememberLearningWeights } from "../repl/learning-flag.js";
 import {
   parseReflectionToggle,
   recallReflectionActive,
@@ -69,16 +63,6 @@ import {
   buildCapabilityIndex,
   parseCapabilitySubcommand,
 } from "../repl/capabilities.js";
-// RF-NARR-PROBE-01: `/polyrepl probe narrative` measures the PROVIDER through
-// the production path (the host model registry) and writes the report OUTSIDE
-// the learning lane (.agent/probe/).
-import {
-  buildProbePrompts,
-  cheapestModelId,
-  modelKeyOf,
-  runHostNarrativeProbe,
-  writeNarrativeProbeReport,
-} from "../repl/narrative-probe.js";
 import { POLYREPL_VERSION } from "../version.js";
 // RF-330-PANEL: the interactive panel (TUI) with `/clm` parity.
 import {
@@ -607,6 +591,11 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         const uiCtx = ctx as { ui?: { setStatus?(key: string, text?: string): void } } | undefined;
         const statusKey = "polyrepl-libraries";
         const startedAt = Date.now();
+        // RF-WASM-01: provisioning modules load on demand — the entry's static graph stays small.
+        const [{ handleLibrariesSubcommand }, { applyEvent, createProgress, formatStatusBar, shouldRedraw }] = await Promise.all([
+          import("../repl/libhub-autoinstall.js"),
+          import("../repl/install-progress.js"),
+        ]);
         let state = createProgress(startedAt);
         let lastDraw: number | undefined;
         // RF-1009/RNF-1004: one throttled footer line per progress event (the child streams NDJSON).
@@ -640,6 +629,7 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           ui?: { setStatus?(key: string, text?: string): void };
         } | undefined;
         const statusKey = "polyrepl-binaries";
+        const { handleBinariesSubcommand } = await import("../repl/toolchain-bootstrap.js");
         try {
           const out = await handleBinariesSubcommand(parts.slice(1), {
             projectRoot: (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd(),
@@ -682,6 +672,12 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
         if (learningCmd.state === "min-samples") {
           const applied = rememberLearningKnob(MIN_SAMPLES_KEY, learningCmd.value, learningRoot);
           notify(t("learning.minSamples.set", { n: String(applied) }), "info");
+          return;
+        }
+        if (learningCmd.state === "weights") {
+          const w = rememberLearningWeights(learningCmd.weights, learningRoot);
+          notify(t("learning.weights.set", { score: String(w.score), throughput: String(w.throughput),
+            similarity: String(w.similarity) }), "info");
           return;
         }
         if (learningCmd.state === "mode") {
@@ -856,6 +852,8 @@ export function registerPolyreplCommand(api: ExtensionAPI): void {
           return;
         }
         try {
+          // RF-NARR-PROBE-01 (report written OUTSIDE the learning lane, .agent/probe/); RF-WASM-01: loaded on demand — the entry's static graph stays small.
+          const { buildProbePrompts, cheapestModelId, modelKeyOf, runHostNarrativeProbe, writeNarrativeProbeReport } = await import("../repl/narrative-probe.js");
           const prompts = buildProbePrompts(probeRoot);
           const available = registry.getAvailable?.() ?? [];
           const activeModelId = modelKeyOf(model as { id?: string; provider?: string });

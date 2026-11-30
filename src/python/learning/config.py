@@ -14,6 +14,11 @@ AUDIT_MAX_REVERTS = 0
 AUDIT_MIN_TURNS = 10
 
 EMBED_DIM = 1024          # user requirement: the ORIGINAL embedding dimension is >= 1024
+# RF-AE-LOAD-04..07: version of the latent space stored in `meta`. "2" = the corrected runtime encoder
+# ([in, out] weights + tanh latent); a database opened without the stamp predates it and is re-encoded.
+LATENT_SPACE_KEY = "latent_space_version"
+LATENT_SPACE_VERSION = "2"
+LATENT_SPACE_CURSOR_KEY = "latent_space_cursor"
 CONFIG_VERSION = 2
 DEFAULT_RETENTION_DAYS = 90
 _DIRNAME = os.path.join(".agent", "learning")

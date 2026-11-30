@@ -1,4 +1,17 @@
 ## [Unreleased]
+## [1.1.0] - 2026-12-09
+### Added
+- **OpenCode V2 plugin host** — the same extension entry runs as an OpenCode plugin (server, TUI and RPC parts) over the ExtensionAPI shim, sharing `.agent/` state with pi and Claude Code; assembled by `bun run build:opencode-plugin` (RF-OC-01..11, RNF-OC-02).
+- **`e2e/install/` container harness** — installs the published tarball in a virgin image for each host (`pi install`, `claude plugin marketplace add|install`, plugin copy), then asserts the agent really registers and executes `polyrepl` and that `AGENT_STATE` survives a turn: `bash e2e/install/run.sh [--skip-build] [pi|claude|opencode]`.
+### Fixed
+- **A fresh install shipped an unloadable `dist/`** — `@sinclair/typebox` and `typebox` were listed as `peerDependencies`, so nothing installed them and the host silently registered no tool. Both are `dependencies` now.
+- **`notifyCompletedJobs` blocked the turn** — the `notified` persistence pass awaited one record at a time; a single batched await keeps RNF-3280 (<10 ms for 20 records) under load.
+- **A machine without `python3` crashed the agent session** — the detached `learning.consolidate` spawn had no `error` listener, so the ENOENT became an uncaught exception.
+- **`web.search` returned nothing** — DuckDuckGo's `html` endpoint now answers its bot challenge through the Jina reader; `lite.duckduckgo.com/lite/` is tried first (RF-52).
+### Changed
+- **Documented default backend is Lua** — `DEFAULT_REPL` has been `lua` since 2026-11-20; the README, the npm description and the `tool.description` catalog strings said JavaScript. They now say Lua (RF-140 amended).
+- **README installation** documents `pi install npm:polyrepl`, the per-backend runtime requirements (Lua for the default backend, `python3`+`ipykernel`, Node.js ≥ 18, `bash`) and that a missing interpreter is a one-line install hint (RF-08), not a crash.
+- Repository cleanup for publication: internal planning/audit dumps, LLM loop logs (`docs/idea_refinement/`, 58 MB) and generated graph skills (`.github/skills/`) removed; licence attributed to "polyrepl contributors".
 ## [1.0.3] - 2026-11-30
 ### Fixed
 - `[CLM]` reads the session index from one registry (`src/clm/index-store.ts`), independent of the CLM owner (polyrepl, pi-clm or the Claude Code host) and of write order (RF-CLM-IDX-09).

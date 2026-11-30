@@ -290,6 +290,12 @@ export function triggerConsolidation(options: ConsolidationTriggerOptions): bool
       env: { ...process.env, PYREPL_PROJECT_ROOT: options.projectRoot },
     });
     child.unref();
+    // RNF: a missing interpreter (ENOENT) emits 'error' on the child. With no listener Node
+    // rethrows it as an uncaught exception and takes the whole agent session down, so a
+    // machine without python3 must fail silently here instead.
+    child.once("error", () => {
+      consolidationChildren.delete(child);
+    });
     // A SET, not a map keyed by root: the cooldown can allow more than one
     // consolidation per root, and every one of them writes into that root.
     consolidationChildren.add(child);

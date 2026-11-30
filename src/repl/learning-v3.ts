@@ -20,6 +20,7 @@ import { t } from "../i18n/index.js";
 import { redact } from "../rlm/redact.js";
 import { effectiveStrictFollow } from "./strict-follow-flag.js";
 import { SYNTHESIZED_REINFORCEMENT_MARKER } from "./normalize-reflection.js";
+import { OS_WEIGHTS_DEFAULT, normalizeWeights, recallLearningWeights, type OverallWeights } from "./learning-flag.js";
 
 const V3_STATUS_REL = path.join(".agent", "learning", "v3_status.json");
 const RECOMMENDATIONS_REL = path.join(".agent", "learning", "recommendations.json");
@@ -76,6 +77,8 @@ export interface RecommendationsFile {
   top_k?: number;
   degraded?: string | null;
   lines?: RecommendationLine[];
+  /** RF-OS-27: memory-wide maximum throughput (B/s), the global Min-Max bound of the Overall Score. */
+  throughput_max?: number;
 }
 
 export interface SituationFile {
@@ -121,15 +124,35 @@ export function buildSituationBody(projectRoot?: string): string | undefined {
   return text.slice(0, SITUATION_BODY_MAX);
 }
 
+export interface OverallScoreOptions {
+  /** Memory-wide maximum throughput (B/s); without a positive finite value the throughput term is dropped. */
+  throughputMax?: number;
+  /** Relative weights; invalid weights fall back to the equal defaults. */
+  weights?: OverallWeights;
+}
+
 /**
- * RF-OS-01: Overall Score = Sc * (ln(T + 1) + 1) * Si^2 (T in B/s, natural log). T = 0 (legacy
- * learnings recorded before throughput existed) reduces to Sc * Si^2. Undefined for non-finite or
- * negative T, or a similarity outside [0, 1], so nothing downstream ever renders NaN.
+ * RF-OS-01 (amended 2026-12-08) / RF-OS-20..24: Overall Score = weighted mean of three Min-Max-normalized
+ * terms, so OS is always in [0, 1] and never decreases when any input improves:
+ *   S^ = (clamp(S, -10, 10) + 10) / 20,  T^ = min(1, ln(1 + T) / ln(1 + Tmax)),  Si in [0, 1].
+ * The bounds are global (fixed scales + memory-wide Tmax), never the displayed list, so an item's OS does
+ * not depend on its neighbours (no rank reversal). Undefined for non-finite or negative T, or a similarity
+ * outside [0, 1], so nothing downstream ever renders NaN.
  */
-export function computeOverallScore(score: number, throughputBps: number, similarity: number): number | undefined {
+export function computeOverallScore(score: number, throughputBps: number, similarity: number,
+  opts: OverallScoreOptions = {}): number | undefined {
   if (![score, throughputBps, similarity].every(Number.isFinite)) return undefined;
   if (throughputBps < 0 || similarity < 0 || similarity > 1) return undefined;
-  return score * (Math.log(throughputBps + 1) + 1) * similarity ** 2;
+  const w = normalizeWeights(opts.weights) ?? OS_WEIGHTS_DEFAULT;
+  const sHat = (Math.max(-10, Math.min(10, score)) + 10) / 20;
+  const tMax = opts.throughputMax;
+  const hasT = typeof tMax === "number" && Number.isFinite(tMax) && tMax > 0;
+  const tHat = hasT ? Math.min(1, Math.log1p(throughputBps) / Math.log1p(tMax)) : 0;
+  const wT = hasT ? w.throughput : 0;
+  const total = w.score + wT + w.similarity;
+  // RF-OS-23: only throughput was weighted and no Tmax exists -> fall back to equal score/similarity weights.
+  if (total <= 0) return (sHat + similarity) / 2;
+  return (w.score * sHat + wT * tHat + w.similarity * similarity) / total;
 }
 
 /** RF-OS-03: B/s with 1024-based units, at most one decimal (`59 KB/s`, `101.3 KB/s`, `90 B/s`). */
@@ -164,6 +187,7 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
     ? t("strict_follow.recommended_actions.notice")
     : t("learning.recommendation.notice");
   const fallbackNarrative = t("learning.v3.lineNoNarrative");
+  const weights = recallLearningWeights(projectRoot);           // RF-OS-25/27
   // RF-2024/RF-2025: ONE item per payload line, in payload order. The letter follows the RENDERED
   // position, never the payload `rank`: deriving it from `rank` produced gaps ("b)", "c)") as soon
   // as one line was skipped. A line without a narrative renders the catalog fallback instead of
@@ -181,7 +205,8 @@ export function buildRecommendedActionsBody(projectRoot?: string): string | unde
     // RF-OS-13: legacy/invalid throughput counts as T = 0 (always shown, never omitted).
     const tpBps = typeof tp === "number" && Number.isFinite(tp) && tp > 0 ? tp : 0;
     const overall = simText === undefined ? undefined
-      : computeOverallScore(Number.isFinite(line.score) ? Number(line.score) : 0, tpBps, Number(sim));
+      : computeOverallScore(Number.isFinite(line.score) ? Number(line.score) : 0, tpBps, Number(sim),
+        { throughputMax: rec.throughput_max, weights });
     const fields = t("learning.v3.lineThroughput", { throughput: formatThroughput(tpBps) })
       + (simText === undefined ? "" : t("learning.v3.lineSimilarity", { similarity: simText }))
       + (overall === undefined ? "" : t("learning.v3.lineOverall", { overall: overall.toFixed(4) }));
