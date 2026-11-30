@@ -10,7 +10,7 @@
 // Previous versions wrapped [OUTPUT] in a Lua long comment (--[[ ... ]]).
 // That escape was unsound (a `]]` in the agent output would close the comment)
 // and broke copy/paste. The fenced `text` block is portable and safe.
-import { t, CATALOGS as _CATALOGS_LABELS, recallLocale } from "../i18n/index.js";
+import { t, CATALOGS as _CATALOGS_LABELS, recallLocale, type LocaleId } from "../i18n/index.js";
 import { isContextDegradationNotice } from "./context.js";
 // RF-SF-06: the shared turn path owns the strict-follow reflection read (see resolveStrictFollow).
 import { recallStrictFollow } from "./strict-follow-flag.js";
@@ -188,7 +188,7 @@ export function buildEnvelope(input: EnvelopeInput, opts: { projectRoot?: string
   // The locale is explicit so both paths use the SAME source.
   const viaCore = buildEnvelopeViaCoreSync(resolved, recallLocale());
   if (viaCore !== null) return viaCore;
-  return buildEnvelopeSections(resolved).map(renderSection).join("\n\n");
+  return buildEnvelopeSections(resolved).map((s) => renderSection(s)).join("\n\n");
 }
 
 /**
@@ -332,11 +332,11 @@ export function buildEnvelopeSections(input: EnvelopeInput): EnvelopeSection[] {
  * English `section.label` for robustness; only the rendered header switches
  * to the active UI locale via t(`env.section.${label}`).
  */
-function renderSection(section: EnvelopeSection): string {
+function renderSection(section: EnvelopeSection, locale?: LocaleId): string {
   // Use the localized label at render time, falling back to the canonical
   // label when the locale catalog has no entry (the en-us catalog has all
   // canonical labels, so this fallback only kicks in for unknown labels).
-  const displayLabel = t(`env.section.${section.label}`);
+  const displayLabel = t(`env.section.${section.label}`, undefined, locale);
   const header = `## [${displayLabel}]`;
   if (!section.body) return header;
   const fence =
@@ -390,9 +390,9 @@ export function insertEnvConditions(envelope: string, line: string): string {
   const eol = fence < 0 ? -1 : envelope.indexOf("\n", fence + 1);
   return eol < 0 ? envelope : `${envelope.slice(0, eol)}\n${line}${envelope.slice(eol)}`;
 }
-export function insertSectionBeforeEnd(envelope: string, label: "GOAL" | "MEMORY" | "OUTPUT", body: string): string {
-  const block = renderSection({ label: label as EnvelopeSection["label"], body, lang: "text" });
-  const endHeader = `## [${t("env.section.END")}]`;
+export function insertSectionBeforeEnd(envelope: string, label: "GOAL" | "MEMORY" | "OUTPUT" | "CLM", body: string, locale?: LocaleId): string {
+  const block = renderSection({ label: label as EnvelopeSection["label"], body, lang: "text" }, locale);
+  const endHeader = `## [${t("env.section.END", undefined, locale)}]`;
   const at = envelope.lastIndexOf(endHeader);
   if (at < 0) return `${envelope}\n\n${block}`;
   return `${envelope.slice(0, at)}${block}\n\n${envelope.slice(at)}`;
@@ -588,10 +588,10 @@ const COLOR: Record<string, Color> = {
   APRENDIZADO: "blue", LEARNING: "blue", ESTADO: "blue", STATE: "blue",
   "SAÍDA": "green", OUTPUT: "green", ENTRADA: "white", INPUT: "white",
   "REFLEXÃO": "yellow", REFLECTION: "yellow", "MEMÓRIA": "magenta", MEMORY: "magenta",
-  OBJETIVO: "cyan", GOAL: "cyan",
+  OBJETIVO: "cyan", GOAL: "cyan", CLM: "blue",
 };
 const CLOSING = new Set(["FIM", "END"]);
-// RF-TURN-IDX-04: the [ENV] frame title carries the turn index.
+// RF-TURN-IDX-04 (amended): the turn index is read from [ENV] for the outer frame title only (RF-PI-FRAME-13).
 const ENVS = new Set(["AMBIENTE", "ENV", "ENVIRONMENT"]);
 const TURN = /^turn=#(\d+)\b/m;
 
@@ -668,10 +668,6 @@ function loose(text: string, w: number): string[] {
   });
 }
 
-const title = (c: Chunk) => {
-  const n = ENVS.has(c.name!) ? TURN.exec(c.body)?.[1] : undefined;
-  return n ? `${c.name} #${n}` : c.name!;
-};
 /** Every line exactly `width` columns; null when `text` has no fenced section (the caller keeps Markdown). */
 export function renderEnvelopeFrames(text: string, width: number): string[] | null {
   const all = chunks(text);
@@ -679,8 +675,16 @@ export function renderEnvelopeFrames(text: string, width: number): string[] | nu
   return all.flatMap((c) =>
     c.name === undefined
       ? loose(c.body, width)
-      : frame(COLOR[c.name] ?? "white", [paint(COLOR[c.name] ?? "white", title(c), true), ...body(c, width - 4, COLOR[c.name] ?? "white")], width),
+      : frame(COLOR[c.name] ?? "white", [paint(COLOR[c.name] ?? "white", c.name, true), ...body(c, width - 4, COLOR[c.name] ?? "white")], width),
   );
+}
+
+/** RF-PI-FRAME-12..15: one outer frame per turn, titled "polyrepl #N", enclosing every section frame (drawn at width-4). */
+export function renderTurnFrame(text: string, width: number): string[] | null {
+  const inner = renderEnvelopeFrames(text, width - 4);
+  if (!inner) return null;
+  const n = chunks(text).find((c) => c.name !== undefined && ENVS.has(c.name))?.body.match(TURN)?.[1];
+  return frame("green", [paint("green", n ? `polyrepl #${n}` : "polyrepl", true), ...inner], width);
 }
 
 export const hasEnvelopeSections = (text: string): boolean => chunks(text).some((c) => c.name !== undefined);
@@ -688,7 +692,7 @@ export const hasEnvelopeSections = (text: string): boolean => chunks(text).some(
 export class FramedEnvelope implements Component {
   constructor(private readonly text: string) {}
   render(width: number): string[] {
-    return renderEnvelopeFrames(this.text, width) ?? this.text.split("\n").map((l) => piTui().truncateToWidth(l, width));
+    return renderTurnFrame(this.text, width) ?? this.text.split("\n").map((l) => piTui().truncateToWidth(l, width));
   }
   invalidate(): void {}
 }

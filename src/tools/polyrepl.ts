@@ -707,11 +707,19 @@ export const polyreplTool = {
       async: recallAsyncMode(projectRoot),
       goal: activeGoal?.status === "active",
     });
+    // RF-CLM-IDX-06: [CLM] = this session's current CLM index (first 500 bytes); one path for pi and the Claude Code host.
+    const clmMode = recallClmActive(projectRoot);
+    const clmBody = clmMode === "on"
+      ? await Promise.all([import("../clm/index-section.js"), import("../clm/live-context-tool.js")])
+          .then(([{ clmSectionBody }, lc]) => clmSectionBody(clmMode, lc.getClmSnapshotForSession(lc.clmSessionId(ctx as never)), recallLocale(projectRoot)))
+          .catch((err) => { console.warn("polyrepl: CLM index unavailable", err); return undefined; })
+      : undefined;
     const decorate = (text: string): string => {
       if (!text.includes(endHeader)) return text;
       let out = insertEnvConditions(text, conditions);
       out = memoryBody ? insertSectionBeforeEnd(out, "MEMORY", memoryBody) : out;
       if (goalBody) out = insertGoalSection(out, goalBody);
+      if (clmBody) out = insertSectionBeforeEnd(out, "CLM", clmBody);
       return out;
     };
     resultContent = resultContent.map((c, i) => (i === 0 ? { ...c, text: decorate(c.text) } : c));

@@ -1,4 +1,15 @@
 ## [Unreleased]
+## [1.0.2] - 2026-11-29
+### Added
+- **`[CLM]` section** — with CLM `on`, every polyrepl turn (pi and Claude Code) shows the session's current CLM context index (one block header per line) before `[END]`: first 500 bytes, never splitting a UTF-8 sequence, then `...` when longer; a localized notice when no index exists yet (RF-CLM-IDX-01..06).
+- **Outer turn frame** — every polyrepl turn is drawn inside one frame titled `polyrepl #N` (green; red with `· error` in Claude Code) enclosing all section frames and their nested `a)` item sub-frames (RF-PI-FRAME-12..16, RF-CC-MENU-13..14).
+### Changed
+- `[ENV]`/`[AMBIENTE]` frame title is the bare section name; the turn index `#N` is shown once, in the outer frame title (RF-TURN-IDX-04/05 amended).
+### Fixed
+- `renderEnvelope` passed the array index as the `locale` argument of `renderSection`.
+## [1.0.1] - 2026-11-29
+### Fixed
+- Version manifests (`package.json`, `plugin/package.json`, `plugin/.claude-plugin/plugin.json`) aligned with release commit `9f23592` ("release 1.0.1"), which still declared 1.0.0. No API change.
 ## [1.0.0] - 2026-11-29
 First stable release: the `polyrepl` tool contract, the `/polyrepl` meta-command and the envelope sections are the public API (SemVer rule 5).
 ### Added

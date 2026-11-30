@@ -122,6 +122,8 @@ export const ptBr: Record<string, string> = {
   "env.section.DUMP": "DUMP",  // termo técnico mantido em inglês
   "env.section.END": "FIM",
   "env.section.GOAL": "OBJETIVO",
+  "env.section.CLM": "CLM",
+  "clm.index.empty": "(índice de contexto ainda vazio)",
   "env.section.MEMORY": "MEMÓRIA",
 
   // Language subdomain (RF-322/323/327)

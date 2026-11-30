@@ -19,13 +19,13 @@ const COLOR: Record<string, string> = {
   APRENDIZADO: "blue", LEARNING: "blue", ESTADO: "blue", STATE: "blue",
   "SAÍDA": "green", OUTPUT: "green", ENTRADA: "white", INPUT: "white",
   "REFLEXÃO": "yellow", REFLECTION: "yellow", "MEMÓRIA": "magenta", MEMORY: "magenta",
-  OBJETIVO: "cyan", GOAL: "cyan",
+  OBJETIVO: "cyan", GOAL: "cyan", CLM: "blue",
 };
 /** Subsection markers inside a body: `[tag] text`, `3. [tag] text`, `a) Score: …`. */
 const SUB_TAG = /^(\d+\.\s*)?\[([^\]]+)\]\s?(.*)$/;
 const SUB_ITEM = /^[a-z]\)\s/;
 const SCORE = /(\[score:\s*[+-]?\d+\])/;
-// RF-TURN-IDX-05: the [ENV] frame title carries the turn index.
+// RF-TURN-IDX-05 (amended): the turn index is read from [ENV] for the outer frame title only (RF-CC-MENU-13).
 const ENVS = new Set(["AMBIENTE", "ENV", "ENVIRONMENT"]);
 const TURN = /^turn=#(\d+)\b/m;
 // RF-CC-MENU-10/11: item heads become subtitles in these; code is drawn by the engine highlighter in those.
@@ -216,16 +216,20 @@ export const register: Register = (on) => {
         ),
       );
     };
+    // RF-CC-MENU-13/14: one outer frame per turn encloses the title and every section frame.
+    const envText = sections.map((s) => body(s.raw)).find((t, i) => ENVS.has(sections[i]!.name) && TURN.test(t));
+    const n = envText ? TURN.exec(envText)![1] : undefined;
+    const turnColor = p.isErrored ? "red" : "green";
     return (
-      <Box flexDirection="column">
-        <Text bold color={p.isErrored ? "red" : "green"}>⏺ polyrepl{p.isErrored ? " · error" : ""}</Text>
+      <Box key={`${p.tool_use_id}.turn`} borderStyle="round" borderColor={turnColor} flexDirection="column" paddingX={1}>
+        <Text bold color={turnColor}>{`⏺ polyrepl${n ? ` #${n}` : ""}${p.isErrored ? " · error" : ""}`}</Text>
         {sections.map((s) => {
           const id = `${p.tool_use_id}.${s.name}`;
           const color = COLOR[s.name] ?? "white";
           const text = body(s.raw);
           return (
             <Box key={id} borderStyle="round" borderColor={color} flexDirection="column" paddingX={1}>
-              <Text bold color={color}>{ENVS.has(s.name) && TURN.test(text) ? `${s.name} #${TURN.exec(text)![1]}` : s.name}</Text>
+              <Text bold color={color}>{s.name}</Text>
               {text.trim() === "" ? <Text dimColor>—</Text> : sectionBody(id, text, s.name, color, s.raw.split("\n")[1]?.slice(3).trim() ?? "")}
             </Box>
           );
