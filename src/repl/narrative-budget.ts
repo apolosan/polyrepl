@@ -38,8 +38,6 @@ export const NARRATIVE_ANSWER_TOKENS = {
   reflection: 1280,
 } as const;
 
-export type NarrativePhase = keyof typeof NARRATIVE_ANSWER_TOKENS;
-
 /** The provider ceiling for a phase: the answer room plus the thinking budget. */
 export function narrativeCeiling(answerTokens: number): number {
   return answerTokens + NARRATIVE_THINKING_TOKENS;

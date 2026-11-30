@@ -21,6 +21,7 @@
 // (`verbatimModuleSyntax`), so they cost nothing at runtime — only the
 // VALUE import matters.
 
+import { createRequire } from "node:module";
 import type { MarkdownTheme } from "@earendil-works/pi-tui";
 
 /** The subset of the host runtime the extension uses. */
@@ -121,6 +122,14 @@ export function markdownTheme(): MarkdownTheme {
   return themeFromGlobal() ?? PLAIN_THEME;
 }
 
+/** pi's syntax highlight of `code`, one string per line; null without the host runtime or on any highlighter error. */
+export function highlight(code: string, lang?: string): string[] | null {
+  try {
+    return runtime ? runtime.highlightCode(code, lang) : null;
+  } catch {
+    return null; // theme not initialised or unknown language: the caller draws plain text
+  }
+}
 /** True when the real host theme is available. */
 export function hasHostTheme(): boolean {
   return runtime !== null;
@@ -151,4 +160,17 @@ export async function loadPiHost(): Promise<PiHostModule | null> {
 export function resetPiHostForTests(): void {
   runtime = null;
   pending = null;
+}
+
+// RF-CC-TUI-01: lazy, synchronous accessor for the pi TUI runtime. Only pi's renderers
+// (renderCall / renderResult / the panel) need it, and they only run inside pi; loading it on
+// first use keeps the tool modules importable in hosts without pi (the Claude Code MCP server).
+// `require(esm)` is synchronous on Node >= 22.12, so the sync render contract is unchanged.
+type PiTui = typeof import("@earendil-works/pi-tui");
+let tui: PiTui | null = null;
+
+/** The pi TUI runtime. Throws only when a pi renderer runs without pi installed. */
+export function piTui(): PiTui {
+  tui ??= createRequire(import.meta.url)("@earendil-works/pi-tui") as PiTui;
+  return tui;
 }

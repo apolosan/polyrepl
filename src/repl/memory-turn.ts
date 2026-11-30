@@ -1,3 +1,4 @@
+import { recallLocale } from "../i18n/index.js";
 // src/repl/memory-turn.ts
 // RF-MEM-08 — host side of the memory curator: read the canonical cross-REPL
 // map, curate ONE memory per turn, write it back so every REPL sees it.
@@ -47,7 +48,7 @@ export async function applyMemoryTurn(
   let state: Record<string, unknown> = {};
   try { state = readSharedState(file); } catch { /* fail-safe: curate against an empty map */ }
   const known = scope === undefined ? undefined : knownFor(scope);
-  const curation = await curateTurn({ ...turn, state, projectRoot, ...(known ? { known } : {}) }, query);
+  const curation = await curateTurn({ ...turn, state, projectRoot, locale: recallLocale(projectRoot), ...(known ? { known } : {}) }, query);
   // Everything rendered in [MEMORY] this turn (saved + recalled) is now in the agent's context.
   if (known) for (const k of [...curation.recall.map((r) => r.key), ...(curation.saved ? [curation.saved.key] : [])]) known.add(k);
   if (!curation.saved) return curation;
@@ -64,5 +65,5 @@ export async function applyMemoryTurn(
 export async function answerMemoryTurn(projectRoot: string, question: string, query?: CuratorQuery): Promise<MemoryAnswer> {
   let state: Record<string, unknown> = {};
   try { state = readSharedState(sharedStatePath(projectRoot)); } catch { /* fail-safe: answer against an empty map */ }
-  return answerMemoryQuery(question, state, query, projectRoot);
+  return answerMemoryQuery(question, state, query, projectRoot, recallLocale(projectRoot));
 }

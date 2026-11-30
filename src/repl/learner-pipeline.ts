@@ -471,9 +471,6 @@ export const SITUATION_LADDER_LEASE_MS = 25_000;
  * part of the narrative and can never take more than this slice of the pool.
  */
 export const CONTEXT_PHASE_CAP_MS = 12_000;
-/** D8: the render reserve the fresh pool keeps for the envelope render. */
-export const NARRATIVE_RENDER_RESERVE_MS = 2_000;
-
 /**
  * RF-NARR-LADDER-08 / RF-NARR-TRUNC-05: the ladder policy a bounded narrative
  * call carries — its phase lease (the rungs derive from it) and, for the

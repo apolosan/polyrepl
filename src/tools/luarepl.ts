@@ -8,7 +8,7 @@
 // `renderResult` returns a `Markdown` component whose theme is wired to `markdownTheme()`. The theme's
 // `highlightCode` delegates to `cli-highlight`, so the `[INPUT]` fence in the envelope (language: "lua")
 // is rendered as Lua syntax-highlighted code in the TUI.
-import { Markdown } from "@earendil-works/pi-tui";
+import { piTui } from "./pi-host.js";
 // RF-WASM-01 (Phase 4): the theme is resolved through the lazy pi-host accessor.
 import { truncateHead, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../repl/truncate.js";
 // PRE-3: one default and one clamp for the six backends.
@@ -226,7 +226,7 @@ const LUA_TURN: BackendTurnAdapter = {
     envelope: c.envelope, // full envelope, used by renderResult for Markdown rendering
   }),
   // RF-45/RF-48: collapsed is display-only; the Lua TUI keeps its own Markdown options.
-  renderMarkdown: (text: string) => new Markdown(text, 1, 0, markdownTheme(), undefined, { renderLatex: false }),
+  renderMarkdown: (text: string) => new (piTui().Markdown)(text, 1, 0, markdownTheme(), undefined, { renderLatex: false }),
   truncateEnvelope: (envelope: string) =>
     truncateHead(envelope, { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES }) as unknown as TruncationShape,
   release: async (port) => {

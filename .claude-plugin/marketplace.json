@@ -1,0 +1,14 @@
+{
+  "name": "polyrepl",
+  "description": "polyrepl plugin marketplace",
+  "owner": {
+    "name": "polyrepl maintainers"
+  },
+  "plugins": [
+    {
+      "name": "polyrepl",
+      "source": "./plugin",
+      "description": "Polyglot persistent REPL action surface (shares state with the polyrepl pi extension)."
+    }
+  ]
+}

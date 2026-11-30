@@ -44,6 +44,8 @@ mod envelope;
 mod protocol;
 mod action_line;
 mod truncate;
+mod claude_host;
+mod clm;
 
 thread_local! {
     /// Scratch arena for the input bytes of the current call.
@@ -55,6 +57,14 @@ thread_local! {
 /// Operation identifiers. Stable across versions — the TypeScript side
 /// dispatches on these numbers.
 pub mod op {
+    /// Flatten a pi tool schema into an object-root MCP input schema (`src/claude/host.ts::toMcpInputSchema`).
+    pub const MCP_INPUT_SCHEMA: u32 = 80;
+    /// Claude Code transcript JSONL -> pi messages (`src/claude/host.ts::readTranscriptText`).
+    pub const TRANSCRIPT_MESSAGES: u32 = 81;
+    /// Render the CLM live-context document (`src/clm/context-document.ts::renderContextDocument`).
+    pub const CLM_RENDER: u32 = 82;
+    /// SHA-256 digest of the visible messages (`src/clm/projection.ts::digestMessages`).
+    pub const CLM_DIGEST: u32 = 83;
     /// Echo the input bytes back. ABI smoke test.
     pub const ECHO: u32 = 1;
     /// Parse a JSON object and report its member count and the sum of its
@@ -150,6 +160,10 @@ pub unsafe extern "C" fn poly_run(op: u32, in_ptr: *const u8, in_len: usize) -> 
         op::CONTEXT_PARSE_READ_OUTPUT => context::op_context_parse_read_output(input),
         op::NARRATIVE_FALLBACK => narrative::build(input),
         op::ACTION_LINE => action_line::op_action_line(input),
+        op::MCP_INPUT_SCHEMA => claude_host::op_mcp_input_schema(input),
+        op::TRANSCRIPT_MESSAGES => claude_host::op_transcript_messages(input),
+        op::CLM_RENDER => clm::op_render(input),
+        op::CLM_DIGEST => clm::op_digest(input),
         other => error_document(&format!("unknown op {other}")),
     };
 
@@ -160,7 +174,7 @@ pub unsafe extern "C" fn poly_run(op: u32, in_ptr: *const u8, in_len: usize) -> 
 }
 
 /// Build the structured error document.
-fn error_document(message: &str) -> Vec<u8> {
+pub(crate) fn error_document(message: &str) -> Vec<u8> {
     let mut out = String::from(ERROR_PREFIX);
     out.push_str(&serde_json::to_string(message).unwrap_or_else(|_| "\"unknown error\"".to_string()));
     out.push('}');

@@ -43,10 +43,15 @@ export const CORE_OP = {
   NARRATIVE_FALLBACK: 60,
   /** Render the `[REFLECTION]` action line (`action-line.ts::formatActionLine`). */
   ACTION_LINE: 70,
+  /** Object-root MCP input schema from a pi tool schema (`claude/host.ts::toMcpInputSchema`). */
+  MCP_INPUT_SCHEMA: 80,
+  /** Claude Code transcript JSONL -> pi messages (`claude/host.ts::readTranscriptText`). */
+  TRANSCRIPT_MESSAGES: 81,
+  /** Render the CLM live-context document (`clm/context-document.ts::renderContextDocument`). */
+  CLM_RENDER: 82,
+  /** SHA-256 digest of the visible messages (`clm/projection.ts::digestMessages`). */
+  CLM_DIGEST: 83,
 } as const;
-
-/** The operation identifier type. */
-export type CoreOp = (typeof CORE_OP)[keyof typeof CORE_OP];
 
 /** The exported functions of the core module. */
 export interface CoreExports {

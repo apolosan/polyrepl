@@ -1,0 +1,1618 @@
+{
+  "version": 1,
+  "note": "Captured from src/claude/host.ts (the specification). Regenerate: bun run scripts/gen-claude-host-corpus.ts",
+  "cases": [
+    {
+      "id": "mcp-input-schema/polyrepl",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "type": "object",
+          "required": [
+            "code"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "Script to execute on the active REPL backend."
+            },
+            "memory_query": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "Optional question about anything stored in the AGENT_STATE memory (decisions, findings, paths, status). The memory sub-LLM answers it in the [MEMORY] section of this same turn, citing the stored memories in full. Use it whenever you need a fact you saw earlier or that another session stored."
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 1800000,
+              "description": "Per-turn timeout in ms (default 120000; min 100; max 1800000 = 30 min). Raise this when the agent has analysed the instruction's complexity and expects a long-running script (e.g. multi-step Python pipelines, npm/cargo/maven installs, large test suites)."
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Script to execute on the active REPL backend."
+          },
+          "memory_query": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Optional question about anything stored in the AGENT_STATE memory (decisions, findings, paths, status). The memory sub-LLM answers it in the [MEMORY] section of this same turn, citing the stored memories in full. Use it whenever you need a fact you saw earlier or that another session stored."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 1800000,
+            "description": "Per-turn timeout in ms (default 120000; min 100; max 1800000 = 30 min). Raise this when the agent has analysed the instruction's complexity and expects a long-running script (e.g. multi-step Python pipelines, npm/cargo/maven installs, large test suites)."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      }
+    },
+    {
+      "id": "mcp-input-schema/live_context",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "headers",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "read",
+                  "type": "string"
+                },
+                "block_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "block_id"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "edit",
+                  "type": "string"
+                },
+                "block_id": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "block_id",
+                "body"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "add",
+                  "type": "string"
+                },
+                "new_id": {
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                "role": {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]*$",
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "new_id",
+                "role",
+                "body"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "remove",
+                  "type": "string"
+                },
+                "block_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "block_id"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "headers",
+              "read",
+              "edit",
+              "add",
+              "remove"
+            ]
+          },
+          "block_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "new_id": {
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "role": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      }
+    },
+    {
+      "id": "mcp-input-schema/live_context_annotate",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "create",
+                  "type": "string"
+                },
+                "block_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "anyOf": [
+                    {
+                      "const": "pin",
+                      "type": "string"
+                    },
+                    {
+                      "const": "continuity",
+                      "type": "string"
+                    },
+                    {
+                      "const": "archive",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "block_id",
+                "type",
+                "title",
+                "body"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "list",
+                  "type": "string"
+                },
+                "type": {
+                  "anyOf": [
+                    {
+                      "const": "pin",
+                      "type": "string"
+                    },
+                    {
+                      "const": "continuity",
+                      "type": "string"
+                    },
+                    {
+                      "const": "archive",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "block_id": {
+                  "type": "string"
+                },
+                "include_resolved": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "resolve",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "id"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "list",
+              "resolve"
+            ]
+          },
+          "block_id": {
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "const": "pin",
+                "type": "string"
+              },
+              {
+                "const": "continuity",
+                "type": "string"
+              },
+              {
+                "const": "archive",
+                "type": "string"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "include_resolved": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "id": "mcp-input-schema/live_context_recall",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "get",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "id"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "list",
+                  "type": "string"
+                },
+                "type": {
+                  "anyOf": [
+                    {
+                      "const": "pin",
+                      "type": "string"
+                    },
+                    {
+                      "const": "continuity",
+                      "type": "string"
+                    },
+                    {
+                      "const": "archive",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "block_id": {
+                  "type": "string"
+                },
+                "include_resolved": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "get",
+              "list"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "const": "pin",
+                "type": "string"
+              },
+              {
+                "const": "continuity",
+                "type": "string"
+              },
+              {
+                "const": "archive",
+                "type": "string"
+              }
+            ]
+          },
+          "block_id": {
+            "type": "string"
+          },
+          "include_resolved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "id": "mcp-input-schema/null",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": null
+      },
+      "expected": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "id": "mcp-input-schema/object-without-properties",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "type": "object"
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "id": "mcp-input-schema/empty-anyOf",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": []
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {},
+        "anyOf": []
+      }
+    },
+    {
+      "id": "mcp-input-schema/oneOf-with-description",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "description": "d",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "k"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "const": 2,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "k"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "k": {
+            "type": "number",
+            "enum": [
+              1,
+              2
+            ]
+          }
+        },
+        "required": [
+          "k"
+        ],
+        "description": "d"
+      }
+    },
+    {
+      "id": "mcp-input-schema/non-const-first-wins",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "type": "number"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "id": "mcp-input-schema/duplicate-const",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "x"
+                }
+              },
+              "required": [
+                "op"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "const": "x"
+                }
+              },
+              "required": [
+                "op",
+                "y"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "x"
+            ]
+          }
+        },
+        "required": [
+          "op"
+        ]
+      }
+    },
+    {
+      "id": "mcp-input-schema/disjoint-required",
+      "op": "MCP_INPUT_SCHEMA",
+      "input": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "a"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "b": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "b"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "id": "clm-render/empty",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [],
+        "revision": 0,
+        "documentSeed": "seed"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=0 doc=doc:seed:0]]\n\n[[/LIVE_CONTEXT]]",
+        "blocks": []
+      }
+    },
+    {
+      "id": "clm-render/single-user-string",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello",
+            "timestamp": 1
+          }
+        ],
+        "revision": 1,
+        "documentSeed": "abc123"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=1 doc=doc:abc123:1]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\nhello\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "hello"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/mixed-parts",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "q",
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              },
+              {
+                "type": "toolCall",
+                "id": "t1",
+                "name": "polyrepl",
+                "arguments": {
+                  "code": "x",
+                  "n": 1.5,
+                  "big": 1e+21,
+                  "small": 1.5e-7,
+                  "neg": 0,
+                  "int": 42
+                }
+              }
+            ],
+            "timestamp": 1
+          },
+          {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "r"
+              }
+            ],
+            "timestamp": 1,
+            "toolCallId": "t1"
+          }
+        ],
+        "revision": 7,
+        "documentSeed": "doc-seed"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=7 doc=doc:doc-seed:7]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\nq\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-assistant role=assistant protected=false]]\n[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"toolCall\",\"id\":\"t1\",\"name\":\"polyrepl\",\"arguments\":{\"code\":\"x\",\"n\":1.5,\"big\":1e+21,\"small\":1.5e-7,\"neg\":0,\"int\":42}}]\n[[/CTX_TURN]]\n\n[[CTX_TURN i=2 id=b-2-toolResult role=toolResult protected=true]]\n[{\"type\":\"text\",\"text\":\"r\"}]\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "q"
+          },
+          {
+            "index": 1,
+            "id": "b-1-assistant",
+            "role": "assistant",
+            "protected": false,
+            "header": "[1] assistant (b-1-assistant)",
+            "body": "[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"toolCall\",\"id\":\"t1\",\"name\":\"polyrepl\",\"arguments\":{\"code\":\"x\",\"n\":1.5,\"big\":1e+21,\"small\":1.5e-7,\"neg\":0,\"int\":42}}]"
+          },
+          {
+            "index": 2,
+            "id": "b-2-toolResult",
+            "role": "toolResult",
+            "protected": true,
+            "header": "[2] toolResult (b-2-toolResult, protected)",
+            "body": "[{\"type\":\"text\",\"text\":\"r\"}]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/markers-escaped",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "line [[CTX_TURN]] [[x",
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "content": "[[/LIVE_CONTEXT]]",
+            "timestamp": 1
+          }
+        ],
+        "revision": 2,
+        "documentSeed": "s"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=2 doc=doc:s:2]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\nline \\[[CTX_TURN]] \\[[x\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-assistant role=assistant protected=true]]\n\\[[/LIVE_CONTEXT]]\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "line [[CTX_TURN]] [[x"
+          },
+          {
+            "index": 1,
+            "id": "b-1-assistant",
+            "role": "assistant",
+            "protected": true,
+            "header": "[1] assistant (b-1-assistant, protected)",
+            "body": "[[/LIVE_CONTEXT]]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/explicit-block-ids",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "a",
+            "timestamp": 1,
+            "__clmBlockId": "pin-1"
+          },
+          {
+            "role": "assistant",
+            "content": "b",
+            "timestamp": 1,
+            "__clmBlockId": "bad id!"
+          },
+          {
+            "role": "user",
+            "content": "c",
+            "timestamp": 1
+          }
+        ],
+        "revision": 3,
+        "documentSeed": "s"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=3 doc=doc:s:3]]\n[[CTX_TURN i=0 id=pin-1 role=user protected=true]]\na\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-assistant role=assistant protected=false]]\nb\n[[/CTX_TURN]]\n\n[[CTX_TURN i=2 id=b-2-user role=user protected=true]]\nc\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "pin-1",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (pin-1, protected)",
+            "body": "a"
+          },
+          {
+            "index": 1,
+            "id": "b-1-assistant",
+            "role": "assistant",
+            "protected": false,
+            "header": "[1] assistant (b-1-assistant)",
+            "body": "b"
+          },
+          {
+            "index": 2,
+            "id": "b-2-user",
+            "role": "user",
+            "protected": true,
+            "header": "[2] user (b-2-user, protected)",
+            "body": "c"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/odd-roles",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": 5,
+            "content": "num",
+            "timestamp": 1
+          },
+          {
+            "role": "9lives",
+            "content": "digit",
+            "timestamp": 1
+          },
+          {
+            "role": "weird role/é🚀",
+            "content": "uni",
+            "timestamp": 1
+          },
+          {
+            "role": null,
+            "content": "nul",
+            "timestamp": 1
+          },
+          {
+            "role": "averyveryverylongrolename",
+            "content": "long",
+            "timestamp": 1
+          }
+        ],
+        "revision": 4,
+        "documentSeed": "s"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=4 doc=doc:s:4]]\n[[CTX_TURN i=0 id=b-0-5 role=role-5 protected=true]]\nnum\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-9lives role=role-9lives protected=false]]\ndigit\n[[/CTX_TURN]]\n\n[[CTX_TURN i=2 id=b-2-weird-role-- role=weird-role---- protected=false]]\nuni\n[[/CTX_TURN]]\n\n[[CTX_TURN i=3 id=b-3-null role=null protected=false]]\nnul\n[[/CTX_TURN]]\n\n[[CTX_TURN i=4 id=b-4-averyveryver role=averyveryverylongrolename protected=true]]\nlong\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-5",
+            "role": "role-5",
+            "protected": true,
+            "header": "[0] role-5 (b-0-5, protected)",
+            "body": "num"
+          },
+          {
+            "index": 1,
+            "id": "b-1-9lives",
+            "role": "role-9lives",
+            "protected": false,
+            "header": "[1] role-9lives (b-1-9lives)",
+            "body": "digit"
+          },
+          {
+            "index": 2,
+            "id": "b-2-weird-role--",
+            "role": "weird-role----",
+            "protected": false,
+            "header": "[2] weird-role---- (b-2-weird-role--)",
+            "body": "uni"
+          },
+          {
+            "index": 3,
+            "id": "b-3-null",
+            "role": "null",
+            "protected": false,
+            "header": "[3] null (b-3-null)",
+            "body": "nul"
+          },
+          {
+            "index": 4,
+            "id": "b-4-averyveryver",
+            "role": "averyveryverylongrolename",
+            "protected": true,
+            "header": "[4] averyveryverylongrolename (b-4-averyveryver, protected)",
+            "body": "long"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/seed-sanitized",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "x",
+            "timestamp": 1
+          }
+        ],
+        "revision": 5,
+        "documentSeed": "sess id/é🚀zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=5 doc=doc:sess-id----zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz:5]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\nx\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "x"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/unicode-and-escapes",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "ação 🚀   \t\n \"q\" \\ \u0001",
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "日本語",
+                "meta": {
+                  "1": "a",
+                  "2": "b",
+                  "z": [
+                    1,
+                    2.5,
+                    null,
+                    true
+                  ]
+                }
+              }
+            ],
+            "timestamp": 1
+          }
+        ],
+        "revision": 6,
+        "documentSeed": "s"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=6 doc=doc:s:6]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\nação 🚀   \t\n \"q\" \\ \u0001\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-assistant role=assistant protected=true]]\n[{\"type\":\"text\",\"text\":\"日本語\",\"meta\":{\"1\":\"a\",\"2\":\"b\",\"z\":[1,2.5,null,true]}}]\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "ação 🚀   \t\n \"q\" \\ \u0001"
+          },
+          {
+            "index": 1,
+            "id": "b-1-assistant",
+            "role": "assistant",
+            "protected": true,
+            "header": "[1] assistant (b-1-assistant, protected)",
+            "body": "[{\"type\":\"text\",\"text\":\"日本語\",\"meta\":{\"1\":\"a\",\"2\":\"b\",\"z\":[1,2.5,null,true]}}]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/null-and-missing-content",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": null,
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "timestamp": 2
+          }
+        ],
+        "revision": 8,
+        "documentSeed": "s"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=8 doc=doc:s:8]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\n\"\"\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-assistant role=assistant protected=true]]\n\"\"\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "\"\""
+          },
+          {
+            "index": 1,
+            "id": "b-1-assistant",
+            "role": "assistant",
+            "protected": true,
+            "header": "[1] assistant (b-1-assistant, protected)",
+            "body": "\"\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-render/bash-excluded-from-digest",
+      "op": "CLM_RENDER",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "u",
+            "timestamp": 1
+          },
+          {
+            "role": "bashExecution",
+            "content": {
+              "command": "ls"
+            },
+            "timestamp": 1,
+            "excludeFromContext": true
+          },
+          {
+            "role": "bashExecution",
+            "content": {
+              "command": "pwd"
+            },
+            "timestamp": 1,
+            "excludeFromContext": false
+          }
+        ],
+        "revision": 9,
+        "documentSeed": "s"
+      },
+      "expected": {
+        "text": "[[LIVE_CONTEXT v=1 r=9 doc=doc:s:9]]\n[[CTX_TURN i=0 id=b-0-user role=user protected=true]]\nu\n[[/CTX_TURN]]\n\n[[CTX_TURN i=1 id=b-1-bashExecutio role=bashExecution protected=false]]\n{\"command\":\"ls\"}\n[[/CTX_TURN]]\n\n[[CTX_TURN i=2 id=b-2-bashExecutio role=bashExecution protected=true]]\n{\"command\":\"pwd\"}\n[[/CTX_TURN]]\n[[/LIVE_CONTEXT]]",
+        "blocks": [
+          {
+            "index": 0,
+            "id": "b-0-user",
+            "role": "user",
+            "protected": true,
+            "header": "[0] user (b-0-user, protected)",
+            "body": "u"
+          },
+          {
+            "index": 1,
+            "id": "b-1-bashExecutio",
+            "role": "bashExecution",
+            "protected": false,
+            "header": "[1] bashExecution (b-1-bashExecutio)",
+            "body": "{\"command\":\"ls\"}"
+          },
+          {
+            "index": 2,
+            "id": "b-2-bashExecutio",
+            "role": "bashExecution",
+            "protected": true,
+            "header": "[2] bashExecution (b-2-bashExecutio, protected)",
+            "body": "{\"command\":\"pwd\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clm-digest/empty",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": []
+      },
+      "expected": {
+        "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "id": "clm-digest/single-user-string",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello",
+            "timestamp": 1
+          }
+        ]
+      },
+      "expected": {
+        "digest": "4252d635b86114569955fa41f675211a2dcd25bb3eef8454de84066c9f496bc6"
+      }
+    },
+    {
+      "id": "clm-digest/mixed-parts",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "q",
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              },
+              {
+                "type": "toolCall",
+                "id": "t1",
+                "name": "polyrepl",
+                "arguments": {
+                  "code": "x",
+                  "n": 1.5,
+                  "big": 1e+21,
+                  "small": 1.5e-7,
+                  "neg": 0,
+                  "int": 42
+                }
+              }
+            ],
+            "timestamp": 1
+          },
+          {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "r"
+              }
+            ],
+            "timestamp": 1,
+            "toolCallId": "t1"
+          }
+        ]
+      },
+      "expected": {
+        "digest": "6825df6bc7c7d5b74d20c14fe1d06bb78a7fedfff20e83619a18e58347566d59"
+      }
+    },
+    {
+      "id": "clm-digest/markers-escaped",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "line [[CTX_TURN]] [[x",
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "content": "[[/LIVE_CONTEXT]]",
+            "timestamp": 1
+          }
+        ]
+      },
+      "expected": {
+        "digest": "dbaf2a6b9abbd05efaa5df546c21166c3386201ee59dab83a229b98330df9b98"
+      }
+    },
+    {
+      "id": "clm-digest/explicit-block-ids",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "a",
+            "timestamp": 1,
+            "__clmBlockId": "pin-1"
+          },
+          {
+            "role": "assistant",
+            "content": "b",
+            "timestamp": 1,
+            "__clmBlockId": "bad id!"
+          },
+          {
+            "role": "user",
+            "content": "c",
+            "timestamp": 1
+          }
+        ]
+      },
+      "expected": {
+        "digest": "dfec924532980be2856b94b7281131feb572f8afb4e087ecbe24fa74acd518da"
+      }
+    },
+    {
+      "id": "clm-digest/odd-roles",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": 5,
+            "content": "num",
+            "timestamp": 1
+          },
+          {
+            "role": "9lives",
+            "content": "digit",
+            "timestamp": 1
+          },
+          {
+            "role": "weird role/é🚀",
+            "content": "uni",
+            "timestamp": 1
+          },
+          {
+            "role": null,
+            "content": "nul",
+            "timestamp": 1
+          },
+          {
+            "role": "averyveryverylongrolename",
+            "content": "long",
+            "timestamp": 1
+          }
+        ]
+      },
+      "expected": {
+        "digest": "ec396f03d629cb1cad2e1a4a77de41fc26babcb7d3c2776523274b096db4543a"
+      }
+    },
+    {
+      "id": "clm-digest/seed-sanitized",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "x",
+            "timestamp": 1
+          }
+        ]
+      },
+      "expected": {
+        "digest": "af8270fbfe12d3b5ee81397602a9d34852afbfdc638750a85306f07035773ae8"
+      }
+    },
+    {
+      "id": "clm-digest/unicode-and-escapes",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "ação 🚀   \t\n \"q\" \\ \u0001",
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "日本語",
+                "meta": {
+                  "1": "a",
+                  "2": "b",
+                  "z": [
+                    1,
+                    2.5,
+                    null,
+                    true
+                  ]
+                }
+              }
+            ],
+            "timestamp": 1
+          }
+        ]
+      },
+      "expected": {
+        "digest": "31df0cdde8d8abe11eedfa10df9609e4bbb0a610603fbca9471abfa47cb000d1"
+      }
+    },
+    {
+      "id": "clm-digest/null-and-missing-content",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": null,
+            "timestamp": 1
+          },
+          {
+            "role": "assistant",
+            "timestamp": 2
+          }
+        ]
+      },
+      "expected": {
+        "digest": "8e88c5fd50948a6a2244e3f8615de3672d02fb437103dfbf605268889885f28e"
+      }
+    },
+    {
+      "id": "clm-digest/bash-excluded-from-digest",
+      "op": "CLM_DIGEST",
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "u",
+            "timestamp": 1
+          },
+          {
+            "role": "bashExecution",
+            "content": {
+              "command": "ls"
+            },
+            "timestamp": 1,
+            "excludeFromContext": true
+          },
+          {
+            "role": "bashExecution",
+            "content": {
+              "command": "pwd"
+            },
+            "timestamp": 1,
+            "excludeFromContext": false
+          }
+        ]
+      },
+      "expected": {
+        "digest": "5457f4c1b67aac743675d499be411ed08140395eaead5387ee95cfa259d2437e"
+      }
+    },
+    {
+      "id": "transcript-messages/empty",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": []
+      }
+    },
+    {
+      "id": "transcript-messages/noise-only",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "\n\n{broken\n{\"type\":\"summary\",\"summary\":\"x\"}\n{\"type\":\"system\",\"message\":{\"role\":\"user\",\"content\":\"no\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": []
+      }
+    },
+    {
+      "id": "transcript-messages/user-string",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"timestamp\":\"2026-11-28T00:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello",
+            "timestamp": 1795824000000
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/assistant-parts",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"assistant\",\"timestamp\":\"2026-11-28T00:00:01.5Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/x\"}},{\"type\":\"thinking\",\"thinking\":\"hidden\"}]}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "a\n[tool_use Read]"
+              }
+            ],
+            "timestamp": 1795824001500
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/tool-result-array",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"timestamp\":\"2026-11-28T00:00:02.123456Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":[{\"type\":\"text\",\"text\":\"r1\"},{\"type\":\"text\",\"text\":\"r2\"}]}]}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "r1r2",
+            "timestamp": 1795824002123
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/tool-result-string",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"plain\"}]}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "plain",
+            "timestamp": 1700000000123
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/offset-timestamp",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"timestamp\":\"2026-11-28T03:00:00+03:00\",\"message\":{\"role\":\"user\",\"content\":\"o\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "o",
+            "timestamp": 1795824000000
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/invalid-timestamps",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"timestamp\":\"28/11/2026\",\"message\":{\"role\":\"user\",\"content\":\"t1\"}}\n{\"type\":\"user\",\"timestamp\":\"2026-13-01T00:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"t2\"}}\n{\"type\":\"user\",\"timestamp\":12345,\"message\":{\"role\":\"user\",\"content\":\"t3\"}}\n{\"type\":\"user\",\"timestamp\":\"2026-11-28T00:00:00\",\"message\":{\"role\":\"user\",\"content\":\"t4\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "t1",
+            "timestamp": 1700000000123
+          },
+          {
+            "role": "user",
+            "content": "t2",
+            "timestamp": 1700000000123
+          },
+          {
+            "role": "user",
+            "content": "t3",
+            "timestamp": 1700000000123
+          },
+          {
+            "role": "user",
+            "content": "t4",
+            "timestamp": 1700000000123
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/role-mismatch",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"assistant\",\"message\":{\"role\":\"user\",\"content\":\"role wins\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "role wins",
+            "timestamp": 1700000000123
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/empty-text-skipped",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"\"}}\n{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"\"}]}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": []
+      }
+    },
+    {
+      "id": "transcript-messages/null-message",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"message\":null}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": []
+      }
+    },
+    {
+      "id": "transcript-messages/unicode",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"timestamp\":\"1999-12-31T23:59:59.999Z\",\"message\":{\"role\":\"user\",\"content\":\"ação 🚀 日本語\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "ação 🚀 日本語",
+            "timestamp": 946684799999
+          }
+        ]
+      }
+    },
+    {
+      "id": "transcript-messages/crlf-lines",
+      "op": "TRANSCRIPT_MESSAGES",
+      "input": {
+        "text": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"c1\"}}\r\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"c2\"}}",
+        "now": 1700000000123
+      },
+      "expected": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "c1",
+            "timestamp": 1700000000123
+          },
+          {
+            "role": "user",
+            "content": "c2",
+            "timestamp": 1700000000123
+          }
+        ]
+      }
+    }
+  ]
+}

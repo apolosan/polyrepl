@@ -22,7 +22,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { t } from "../i18n/index.js";
 import { JobManager, type JobRecord } from "./jobs.js";
-import { ASYNC_MODE_KEY, readStateFile, recallAsyncMode, writeStatePatch } from "./state-file.js";
+import { ASYNC_MODE_KEY, recallAsyncMode, writeStatePatch } from "./state-file.js";
 
 export { ASYNC_MODE_KEY };
 /** RF-ASYNC-02: wall-clock synchronous window per turn (plan §1). */

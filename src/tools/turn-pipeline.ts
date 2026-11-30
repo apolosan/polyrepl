@@ -29,13 +29,12 @@ import type {
   Theme,
   ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
+import { piTui } from "./pi-host.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead } from "../repl/truncate.js";
-import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
-import { buildCollapsedPreview, buildEnvelope, type EnvelopeInput } from "../repl/envelope.js";
+import { buildCollapsedPreview, type EnvelopeInput } from "../repl/envelope.js";
 import { readTurnPayload } from "../repl/turn-payload.js";
 import { consumeHelpersSection } from "../repl/helpers-gate.js";
-import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import { parseJsContextReadOutput } from "../repl/context.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import {
@@ -44,11 +43,8 @@ import {
   type PreScriptNarrative,
 } from "../repl/learner-pipeline.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
-import { ensureMcpBroker, waitForMcpBrokerReady } from "../mcp/broker-spawn.js";
-import { getPolyreplVersion } from "../version.js";
 import { markdownTheme } from "./pi-host.js";
 import { buildToolText, type TruncationShape } from "./format.js";
-import { capModelText, describeError } from "./model-text-cap.js";
 import type { SessionPort } from "../repl/session-port.js";
 
 /** Turn parameters every backend tool exposes (RF-1103 payload seam included). */
@@ -566,7 +562,7 @@ export function backendTurnTool(adapter: BackendTurnAdapter) {
     },
 
     renderCall(args: { code?: string }, _theme: Theme): Component {
-      return new Text(formatRenderCall(adapter.renderCallLabel, args), 0, 0);
+      return new (piTui().Text)(formatRenderCall(adapter.renderCallLabel, args), 0, 0);
     },
 
     renderResult(
@@ -581,7 +577,7 @@ export function backendTurnTool(adapter: BackendTurnAdapter) {
       const COLLAPSE_MIN_LINES = 25;
       const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
       const text = expanded ? envelope : formatCollapsedPreview(adapter, envelope);
-      return adapter.renderMarkdown ? adapter.renderMarkdown(text) : new Markdown(text, 1, 1, markdownTheme());
+      return adapter.renderMarkdown ? adapter.renderMarkdown(text) : new (piTui().Markdown)(text, 1, 1, markdownTheme());
     },
   };
 }

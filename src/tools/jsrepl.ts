@@ -16,13 +16,10 @@ import { buildEnvelope, type EnvelopeInput } from "../repl/envelope.js";
 // RF-1103: the turn payload seam — a script (default) or an executed tool call (tool-call payload).
 import { toolTurnResult, type ToolTurn } from "../repl/turn-payload.js";
 import { capModelText, describeError } from "./model-text-cap.js";
-import { mcpSectionForTurn } from "../mcp/runtime.js";
-import { resolveExtensionRoot } from "../repl/extension-root.js";
 import { stopConsolidationsForTests } from "../repl/learning-telemetry.js";
 import {
   buildJsContextReadSnippet,
   buildJsContextWriteSnippet,
-  parseJsContextReadOutput,
 } from "../repl/context.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";
 import { buildSessionRlm } from "../repl/rlm-wiring.js";
@@ -41,7 +38,6 @@ import { backendGuidelines } from "./conformance.js";
 import { getPolyreplVersion } from "../version.js";
 import { onTurnPromoted } from "../repl/async-mode.js";
 
-const extensionRootPath = resolveExtensionRoot();
 // RF-96 alias: no external importer (verified by repo-wide -w grep); used only by the [ENV] line below.
 const JSREPL_VERSION: string = getPolyreplVersion();
 
@@ -49,8 +45,6 @@ const JSREPL_VERSION: string = getPolyreplVersion();
 const sessionByRoot = new Map<string, ReplSession>();
 /** RF-68: previous turn's AGENT_STATE keys per projectRoot — reflection evidence. */
 const lastStateKeys = new Map<string, string[]>();
-/** Per-turn counter keyed by projectRoot::sessionId (telemetry turnIndex). */
-const learningTurnCounters = new Map<string, number>();
 
 /** RF-784: test isolation — kill all sessions. */
 export function killAllJsReplForTests(): void {

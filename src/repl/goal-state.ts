@@ -1,3 +1,4 @@
+import { t, type LocaleId } from "../i18n/index.js";
 // src/repl/goal-state.ts
 //
 // RF-3201..RF-3214 / RNF-3201..RNF-3205 (plan RF-GOAL-01..14 / RNF-GOAL-01..05).
@@ -222,19 +223,14 @@ export function goalGuideline(goal: GoalState | null): string {
   );
 }
 
-export function goalSectionBody(goal: GoalState | null): string {
-  if (goal === null || goal.status !== "active") return "";
-  return "Objective: " + goal.text + "\nCriteria:\n" + goal.criteria.map((c) => "- " + c).join("\n") + "\nRule: every polyrepl execution must advance this goal.";
+function goalBody(goal: GoalState, locale?: LocaleId): string {
+  // RF-GOAL-I18N-01: labels and rule follow the UI locale; the goal text and criteria are the user's own.
+  const criteria = goal.criteria.map((c) => "- " + c).join("\n");
+  return t("goal.objective", {}, locale) + " " + goal.text + "\n" + t("goal.criteria", {}, locale) + "\n" + criteria + "\n" + t("goal.rule", {}, locale);
 }
-
-export function goalResultBlock(goal: GoalState | null, label = "GOAL"): string {
-  if (goal === null || goal.status !== "active") return "";
-  return (
-    "[" + label + "]\n" +
-    "Objective: " +
-    goal.text +
-    "\nCriteria:\n" +
-    goal.criteria.map((c) => "- " + c).join("\n") +
-    "\nRule: every polyrepl execution must advance this goal."
-  );
+export function goalSectionBody(goal: GoalState | null, locale?: LocaleId): string {
+  return goal === null || goal.status !== "active" ? "" : goalBody(goal, locale);
+}
+export function goalResultBlock(goal: GoalState | null, label = "GOAL", locale?: LocaleId): string {
+  return goal === null || goal.status !== "active" ? "" : "[" + label + "]\n" + goalBody(goal, locale);
 }

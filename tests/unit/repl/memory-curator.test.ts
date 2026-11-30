@@ -158,7 +158,8 @@ describe("RF-MEM-09: the main agent sees memory degradation and no redundant rea
   });
   it("RF-MEM-09: the notice of a failed shared-state write follows the saved line", () => {
     const body = renderMemorySection({ saved: { key: "a_b_fix", entry: mem("S.") }, recall: [], degraded: "memory not saved: EACCES" });
-    expect(body.split("\n")).toEqual(["saved a_b_fix: S.", "degraded: memory not saved: EACCES"]);
+    // RF-MEM-I18N-01 (2026-11-29, exception a/d: owner asked for one layout for saved and recalled items)
+    expect(body.split("\n")).toEqual(["saved:", "- a_b_fix: S.", "degraded: memory not saved: EACCES"]);
   });
   it("RF-MEM-09: recalled summaries are printed in full, so the header never sends the agent to re-read AGENT_STATE", () => {
     const body = renderMemorySection({ saved: null, recall: [{ key: "c_d_note", summary: "R." }, { key: "e_f_note", summary: "Q." }] });

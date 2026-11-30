@@ -35,6 +35,17 @@ The provisioner tries the system package manager first (`brew` on macOS, `apt-ge
 
 Windows has no official SBCL binary in this contract: `/polyrepl binaries status` reports it as failed with the precise reason instead of guessing.
 
+### Claude Code plugin
+
+The same engine also runs as a Claude Code plugin and shares `.agent/` state with the pi extension (details: `docs/CLAUDE_CODE_PLUGIN.md`).
+
+```bash
+bun run build:claude-plugin
+claude plugin marketplace add ./
+claude plugin install polyrepl@polyrepl
+```
+In Claude Code each polyrepl turn is drawn as one framed box per envelope section; `[INPUT]` is syntax-highlighted by the engine, `[RECOMMENDED_ACTIONS]` metric heads render as subtitles, and the model reads a compact copy without the user-facing narrative sections. Bare `/polyrepl` opens the same menu panel as pi.
+
 ## Quickstart
 
 ```
@@ -277,7 +288,7 @@ Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Projec
 
 Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `git` is the user's tool.
 
-Current release: **0.31.0** — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
+Current release: **1.0.0** (public API declared stable) — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
 
 ## Language
 

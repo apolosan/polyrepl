@@ -1,6 +1,6 @@
 {
   "name": "polyrepl",
-  "version": "0.31.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; the JavaScript REPL is the default everywhere (RF-140).",
   "keywords": [
@@ -25,7 +25,9 @@
     "dist",
     "scripts/postinstall.mjs",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    ".claude-plugin",
+    "plugin"
   ],
   "scripts": {
     "build": "node scripts/gen-js-helpers.mjs && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
@@ -46,7 +48,8 @@
     "bench": "bun run bench/oolong-lite.bench.ts",
     "bench:startup": "bun run bench/pi-startup.bench.ts",
     "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\"",
-    "test:all": "bun run test && bun run test:py"
+    "test:all": "bun run test && bun run test:py",
+    "build:claude-plugin": "bun run build && node scripts/build-claude-plugin.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

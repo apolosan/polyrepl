@@ -25,7 +25,11 @@
 //   - Every mutation reuses the existing persisted writers (single source of truth).
 import { recallAsyncMode } from "../repl/state-file.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
+import { piTui } from "./pi-host.js";
+const matchesKey = (data: string, key: string): boolean => piTui().matchesKey(data, key as never);
+const truncateToWidth = (text: string, width: number, ellipsis?: string): string => piTui().truncateToWidth(text, width, ellipsis);
+const visibleWidth = (text: string): number => piTui().visibleWidth(text);
 import { listLocales, recallLocale, rememberLocale, t } from "../i18n/index.js";
 import { POLYREPL_VERSION } from "../version.js";
 import {
@@ -673,7 +677,13 @@ export class PolyreplPanel implements Component {
   private pageLines(_width: number): string[] {
     const page = this.currentPage();
     const lines: string[] = [this.theme.fg("accent", this.theme.bold(page.heading))];
-    page.rows.forEach((row, index) => lines.push(this.rowLine(row, index)));
+    page.rows.forEach((row, index) => {
+      if (row.kind !== "command") return void lines.push(this.rowLine(row, index));
+      // RF-330-PANEL-CMD: command and description on separate, distinctly styled lines.
+      const head = index === this.selectedIndex() ? "› " : "  ";
+      lines.push(`${head}${this.theme.fg("accent", `/polyrepl ${row.spec ?? row.token ?? ""}`)}`);
+      if (row.detail) lines.push(`    ${this.theme.fg("muted", row.detail)}`);
+    });
     return lines;
   }
 
@@ -686,10 +696,6 @@ export class PolyreplPanel implements Component {
         return `${head}[ ] ${row.label}  < ${row.value} >`;
       case "knob":
         return `${head}[ ] ${row.label}  < ${row.value} >  (${row.min}\u2013${row.max})`;
-      case "command":
-        // Nielsen #4 + #8: removed the fake "[ ]" checkbox prefix —
-        // it suggested an actionable checkbox that does not exist (affordance violation).
-        return `${head}/polyrepl ${row.spec ?? row.token ?? ""} \u2014 ${row.detail ?? ""}`;
       default:
         return `${head}${row.label}  ${row.value}`;
     }

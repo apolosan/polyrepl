@@ -293,7 +293,6 @@ function buildJsHandoff(opts: JobHandoffOptions): string {
 // ---------------------------------------------------------------------------
 
 export class JobManager {
-  private readonly root: string;
   private readonly ledgerDir: string;
   private readonly maxJobs: number;
   private readonly maxTests: number;
@@ -310,7 +309,6 @@ export class JobManager {
   private tmpCounter = 0;
 
   constructor(opts: JobManagerOptions) {
-    this.root = opts.root;
     this.ledgerDir = opts.ledgerDir ?? path.join(opts.root, ".agent", "jobs");
     this.maxJobs = Math.max(1, Math.trunc(opts.maxJobs ?? DEFAULT_MAX_JOBS));
     this.maxTests = Math.max(1, Math.trunc(opts.maxTests ?? DEFAULT_MAX_TESTS));

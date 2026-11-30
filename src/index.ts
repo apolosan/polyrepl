@@ -182,16 +182,18 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     const registeredToolNames = (
       (pi as { getAllTools?: () => Array<{ name: string }> }).getAllTools?.() ?? []
     ).map((t) => t.name);
-    const clmResolution = detectClmProviderWithRegistry(registeredToolNames);
+    const clmResolution = detectClmProviderWithRegistry(registeredToolNames, sessionRoot);
     setSessionClmProvider(clmResolution);
-    if (isClmEnabled() && !clmSurfaceMounted) {
+    if (isClmEnabled() && !clmSurfaceMounted.has(pi)) {
       registerClmSurface(pi as unknown as Parameters<typeof registerClmSurface>[0]);
       registerClmRuntimeHooks(pi);
-      clmSurfaceMounted = true;
+      clmSurfaceMounted.add(pi);
     }
     if (clmResolution.polyreplClmActive) {
       try {
-        const sm = (pi as { sessionManager?: { getBranch?: () => Array<{ customType?: string; data?: unknown }> } }).sessionManager;
+        // RF-W6-CTX: pi exposes the session manager on the hook CONTEXT; `pi.sessionManager` is a legacy fallback.
+        type BranchSource = { sessionManager?: { getBranch?: () => Array<{ customType?: string; data?: unknown }> } | null };
+        const sm = (_ctx as BranchSource | undefined)?.sessionManager ?? (pi as BranchSource).sessionManager;
         const entries = sm?.getBranch?.() ?? [];
         const latest = findLatestLiveContextState(entries as Parameters<typeof findLatestLiveContextState>[0]);
         if (latest && Array.isArray(latest.messages) && latest.messages.length > 0) {
@@ -325,14 +327,14 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     if (isClmEnabled()) {
       registerClmSurface(pi as unknown as Parameters<typeof registerClmSurface>[0]);
       registerClmRuntimeHooks(pi);
-      clmSurfaceMounted = true;
+      clmSurfaceMounted.add(pi);
     }
   }
 
 }
 
-/** True once the CLM surface (tools + command + hooks) has been registered. */
-let clmSurfaceMounted = false;
+/** Hosts whose CLM surface (tools + command + hooks) is registered — per host, so a second host in the same process (Claude Code shim, tests) gets its own. */
+const clmSurfaceMounted = new WeakSet<object>();
 
 /**
  * RF-WASM-01 (Phase 4): re-arm the one-shot [MCP] section.

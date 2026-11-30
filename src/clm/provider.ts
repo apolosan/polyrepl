@@ -24,6 +24,7 @@ export type ClmOwner = "polyrepl" | "pi-clm";
 /** Which rule produced the decision. */
 export type ClmProviderSource =
   | "env-override"
+  | "host-claude-code"
   | "detected-tool-registration"
   | "detected-pi-clm"
   | "default";
@@ -162,6 +163,11 @@ function resolution(
  */
 export function resolveClmProvider(input: ClmProviderInput): ClmProviderResolution {
   const flag = input.persistedFlag ?? "on";
+  // RF-CC-CLM-OWN-01: pi-clm is a pi extension and cannot load in Claude Code, so there
+  // polyrepl always owns the domain (its own live_context* tools are not a foreign claim).
+  if (input.env?.POLYREPL_HOST === "claude-code") {
+    return resolution("polyrepl", "host-claude-code", "Claude Code host — pi-clm cannot load here; polyrepl owns CLM", flag);
+  }
   const override = (input.env?.POLYREPL_CLM_PROVIDER ?? "auto").trim().toLowerCase();
   if (override === "pi-clm") {
     return resolution(

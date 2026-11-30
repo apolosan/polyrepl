@@ -10,6 +10,8 @@
 // never trusted to the prompt). Rejected: a second recall call (user choice:
 // one call per turn) and per-language registration (six copies of one rule).
 import { GOAL_OFF_NOTICE, isPolyreplActive } from "./tool-active-state.js";
+import { t, type LocaleId } from "../i18n/index.js";
+import { withLocaleDirective } from "../i18n/prompts.js";
 
 export const MEMORY_MARK = "__memory__";
 /** Closed vocabulary for the LAST key segment: what kind of fact is remembered. */
@@ -95,10 +97,15 @@ export interface CuratorInput {
   known?: ReadonlySet<string>;
   /** RF-GOAL-OFF-04: root for the single GOAL kill-switch evaluator. */
   projectRoot?: string;
+  /** RF-MEM-I18N: UI locale of the section, the fallback summary and the sub-LLM reply. */
+  locale?: LocaleId;
 }
 
 /** RF-MEM-04: one bounded prompt for naming + recall. */
 export function buildCuratorPrompt(input: CuratorInput & { catalog: CatalogItem[] }): string {
+  return withLocaleDirective(curatorPromptBody(input), input.locale);
+}
+function curatorPromptBody(input: CuratorInput & { catalog: CatalogItem[] }): string {
   const catalog = input.catalog.map((c) => "- " + c.key + ": " + clip(c.summary, 160)).join("\n") || "(empty)";
   return [
     "You curate the shared AGENT_STATE memory of a coding agent. Return JSON only: {\"key\": string, \"summary\": string, \"recall\": string[]}.",
@@ -169,7 +176,7 @@ function fallback(input: CuratorInput, state: Record<string, unknown>, catalog: 
     const v = validateMemoryKey([...picked, "note"].join("_"), state);
     if (v.ok) {
       const firstLine = input.output.split("\n").map((l) => l.trim()).find((l) => /[\p{L}\p{N}]/u.test(l)) ?? "";
-      const summary = clip(("Worked on: " + source.replace(/[.\s]+$/, "") + (firstLine ? ". Result: " + firstLine : ".")).replace(/\s+/g, " ").replace(RESERVED_MARKER, ""), SUMMARY_MAX_BYTES);
+      const summary = clip((t("memory.workedOn", { goal: source.replace(/[.\s]+$/, "") }, input.locale) + (firstLine ? t("memory.result", { line: firstLine }, input.locale) : ".")).replace(/\s+/g, " ").replace(RESERVED_MARKER, ""), SUMMARY_MAX_BYTES);
       saved = { key: v.key, entry: entryFor(state, v.key, summary, input) };
     }
   }
@@ -197,18 +204,18 @@ export async function curateTurn(input: CuratorInput & { state: Record<string, u
   }
   const { state } = input;
   const catalog = memoryCatalog(state);
-  if (!query) return fallback(input, state, catalog, "sub-LLM unavailable — memory named by fallback rule");
+  if (!query) return fallback(input, state, catalog, t("memory.notice.curateUnavailable", {}, input.locale));
   let raw: string;
   try {
     raw = await query(buildCuratorPrompt({ ...input, catalog }), { phase: "memory.curate", maxTokens: 400 });
   } catch (err) {
-    return fallback(input, state, catalog, "memory curation failed: " + (err instanceof Error ? err.message : String(err)));
+    return fallback(input, state, catalog, t("memory.notice.curateFailed", { err: err instanceof Error ? err.message : String(err) }, input.locale));
   }
   const parsed = parseCuratorReply(raw, new Set(catalog.map((c) => c.key)));
-  if (!parsed) return fallback(input, state, catalog, "sub-LLM returned a malformed memory reply");
+  if (!parsed) return fallback(input, state, catalog, t("memory.notice.malformedReply", {}, input.locale));
   const v = validateMemoryKey(parsed.key, state);
   if (!v.ok) {
-    const fb = fallback(input, state, catalog, "sub-LLM key rejected (" + v.reason + ")");
+    const fb = fallback(input, state, catalog, t("memory.notice.keyRejected", { reason: v.reason }, input.locale));
     return { ...fb, recall: pick(parsed.recall, catalog, fb.saved?.key, input.known) };
   }
   return { saved: { key: v.key, entry: entryFor(state, v.key, parsed.summary, input) }, recall: pick(parsed.recall, catalog, v.key, input.known) };
@@ -220,14 +227,12 @@ function pick(keys: string[], catalog: CatalogItem[], savedKey?: string, known?:
 }
 
 /** RF-MEM-06/09: body of the [MEMORY]/[MEMÓRIA] section; "" when nothing to show. */
-export function renderMemorySection(c: Pick<Curation, "saved" | "recall" | "degraded">): string {
+export function renderMemorySection(c: Pick<Curation, "saved" | "recall" | "degraded">, locale?: LocaleId): string {
+  // RF-MEM-I18N-01: saved and recalled items share one labeled-list layout; the notice closes the block.
   const lines: string[] = [];
-  if (c.saved) lines.push("saved " + c.saved.key + ": " + c.saved.entry.summary);
-  if (c.degraded) lines.push("degraded: " + c.degraded);
-  if (c.recall.length > 0) {
-    lines.push("recall:");
-    for (const r of c.recall) lines.push("- " + r.key + ": " + r.summary);
-  }
+  if (c.saved) lines.push(t("memory.saved", {}, locale), "- " + c.saved.key + ": " + c.saved.entry.summary);
+  if (c.recall.length > 0) lines.push(t("memory.recall", {}, locale), ...c.recall.map((r) => "- " + r.key + ": " + r.summary));
+  if (c.degraded) lines.push(t("memory.degraded", { notice: c.degraded }, locale));
   return lines.join("\n");
 }
 
@@ -239,7 +244,10 @@ const ANSWER_MAX_BYTES = 1200;
 
 export interface MemoryAnswer { question: string; answer: string; cited: Array<{ key: string; summary: string }>; degraded?: string }
 
-export function buildMemoryQueryPrompt(question: string, catalog: CatalogItem[]): string {
+export function buildMemoryQueryPrompt(question: string, catalog: CatalogItem[], locale?: LocaleId): string {
+  return withLocaleDirective(memoryQueryPromptBody(question, catalog), locale);
+}
+function memoryQueryPromptBody(question: string, catalog: CatalogItem[]): string {
   const lines = catalog.map((c) => "- " + c.key + ": " + clip(c.summary, 280)).join("\n") || "(empty)";
   return [
     "You answer a coding agent's question from its stored AGENT_STATE memories ONLY. Return JSON only: {\"answer\": string, \"keys\": string[]}.",
@@ -272,6 +280,7 @@ export async function answerMemoryQuery(
   state: Record<string, unknown>,
   query?: CuratorQuery,
   projectRoot?: string,
+  locale?: LocaleId,
 ): Promise<MemoryAnswer> {
   if (!isPolyreplActive(projectRoot)) {
     return { question: clip(neutralize(question), MEMORY_QUERY_MAX), answer: "", cited: [], degraded: GOAL_OFF_NOTICE };
@@ -283,22 +292,22 @@ export async function answerMemoryQuery(
     const cited = overlap(q, catalog);
     return {
       question: q,
-      answer: cited.length > 0 ? "closest stored memories by term overlap:" : "no stored memory matches the question",
+      answer: t(cited.length > 0 ? "memory.answer.overlap" : "memory.answer.noMatch", {}, locale),
       cited,
       degraded: notice,
     };
   };
-  if (catalog.length === 0) return { question: q, answer: "no stored memory exists yet", cited: [] };
-  if (!query) return fallback("sub-LLM unavailable — memory answered by term overlap");
+  if (catalog.length === 0) return { question: q, answer: t("memory.answer.empty", {}, locale), cited: [] };
+  if (!query) return fallback(t("memory.notice.queryUnavailable", {}, locale));
   let raw: string;
   try {
     raw = await query(buildMemoryQueryPrompt(q, catalog), { phase: "memory.query", maxTokens: 500 });
   } catch (err) {
-    return fallback("memory query failed: " + (err instanceof Error ? err.message : String(err)));
+    return fallback(t("memory.notice.queryFailed", { err: err instanceof Error ? err.message : String(err) }, locale));
   }
   const parsed = extractJsonObject(String(raw ?? "")) ?? null;
   const o = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-  if (!o || typeof o.answer !== "string" || neutralize(o.answer) === "") return fallback("sub-LLM returned a malformed memory answer");
+  if (!o || typeof o.answer !== "string" || neutralize(o.answer) === "") return fallback(t("memory.notice.malformedAnswer", {}, locale));
   const byKey = new Map(catalog.map((c) => [c.key, c.summary]));
   const keys = (Array.isArray(o.keys) ? o.keys : []).filter((k, i, a): k is string => typeof k === "string" && byKey.has(k) && a.indexOf(k) === i);
   return {
@@ -309,9 +318,9 @@ export async function answerMemoryQuery(
 }
 
 /** RF-MEM-11: the explicit-question block of the [MEMORY]/[MEMÓRIA] section. */
-export function renderMemoryAnswer(a: MemoryAnswer): string {
-  const lines = ["query: " + a.question, "answer: " + a.answer.replace(/\n+/g, " ")];
+export function renderMemoryAnswer(a: MemoryAnswer, locale?: LocaleId): string {
+  const lines = [t("memory.query", { q: a.question }, locale), t("memory.answer", { a: a.answer.replace(/\n+/g, " ") }, locale)];
   for (const c of a.cited) lines.push("- " + c.key + ": " + neutralize(c.summary).replace(/\n+/g, " "));
-  if (a.degraded) lines.push("degraded: " + a.degraded);
+  if (a.degraded) lines.push(t("memory.degraded", { notice: a.degraded }, locale));
   return lines.join("\n");
 }

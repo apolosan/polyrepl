@@ -44,12 +44,18 @@ import type {
   Theme,
   ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, Text } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
+import { piTui } from "./pi-host.js";
 import { Type } from "typebox";
-import { buildCollapsedPreview, envelopeSectionText, insertGoalSection, insertQueueSection, insertSectionBeforeEnd } from "../repl/envelope.js";
+import { buildCollapsedPreview, conditionsLine, envelopeSectionText, FramedEnvelope, hasEnvelopeSections, insertEnvConditions, insertGoalSection, insertQueueSection, insertSectionBeforeEnd } from "../repl/envelope.js";
 
 import { goalSectionBody } from "../repl/goal-state.js";
 import { appendGoalEvent, clearGoal, recallGoal, resolveAgentKey } from "../repl/goal-store.js";
+import { nextTurnIndex } from "../repl/turn-index.js";
+import { recallClmActive } from "../clm/clm-flag.js";
+import { recallLearningActive, recallLearningMode } from "../repl/learning-flag.js";
+import { recallStrictFollow } from "../repl/strict-follow-flag.js";
+import { recallAsyncMode } from "../repl/state-file.js";
 import { finalizeGoalTurn } from "../repl/goal-runtime.js";
 // RF-WASM-01 (Phase 4): the pi HOST runtime is NEVER imported statically.
 // A static `import { getMarkdownTheme } from "@earendil-works/pi-coding-agent"`
@@ -101,13 +107,12 @@ const CARD_LANGUAGE: Record<PolyreplLanguage, HelperLanguage> = { lua: "lua", py
 // RF-1100/RF-1103: the turn payload seam — a script (default) or an executed tool
 // call. The payload grammar and the seam live in `src/repl/turn-payload.ts`.
 // RF-325: locale-reactive tool metadata (getters re-evaluated on every access).
-import { t } from "../i18n/index.js";
+import { recallLocale, t } from "../i18n/index.js";
 // RF-188: static ESM imports — `require()` is undefined in ESM strict mode
 // (the project is `"type": "module"`), so the old lazy require() pattern was
 // a silent no-op under Node (the runtime that hosts the polyrepl extension).
 import * as fs from "node:fs";
 import { ASYNC_MODE_KEY, readStateFile, writeStatePatch } from "../repl/state-file.js";
-import { recallToolActive, rememberToolActive } from "../repl/tool-active-state.js";
 export { recallToolActive, rememberToolActive } from "../repl/tool-active-state.js";
 import * as path from "node:path";
 
@@ -671,7 +676,7 @@ export const polyreplTool = {
         memoryScope(resolveSessionId(ctx as never).session, activeGoal),
       ).catch((err) => {
         console.warn("polyrepl: memory curation failed", err);
-        return { saved: null, recall: [], degraded: "memory curation failed: " + (err instanceof Error ? err.message : String(err)) };
+        return { saved: null, recall: [], degraded: t("memory.notice.curateFailed", { err: err instanceof Error ? err.message : String(err) }, recallLocale(projectRoot)) };
       }),
       activeGoal
         ? finalizeGoalTurn(activeGoal, evidence, {
@@ -686,15 +691,26 @@ export const polyreplTool = {
       // RF-MEM-11: answered concurrently; never throws (degrades to term overlap with a notice).
       question !== "" ? answerMemoryTurn(projectRoot, question, query) : undefined,
     ]);
-    const memoryBody = [renderMemorySection(curation), memoryAnswer ? renderMemoryAnswer(memoryAnswer) : ""]
+    const memoryBody = [renderMemorySection(curation, recallLocale(projectRoot)), memoryAnswer ? renderMemoryAnswer(memoryAnswer, recallLocale(projectRoot)) : ""]
       .filter((b) => b !== "")
       .join("\n");
     const goalBody = goalSectionBody(activeGoal);
     // Host sections go before [END]; a non-envelope result (no [END]) passes through untouched.
     const endHeader = "## [" + t("env.section.END") + "]";
+    // RF-ENV-COND-03 / RF-TURN-IDX: one index per executed turn; the conditions line names it.
+    const conditions = conditionsLine({
+      turn: nextTurnIndex(projectRoot),
+      locale: recallLocale(projectRoot),
+      clm: recallClmActive(projectRoot),
+      learning: recallLearningActive(projectRoot) && recallLearningMode(projectRoot),
+      strictFollow: recallStrictFollow(projectRoot),
+      async: recallAsyncMode(projectRoot),
+      goal: activeGoal?.status === "active",
+    });
     const decorate = (text: string): string => {
       if (!text.includes(endHeader)) return text;
-      let out = memoryBody ? insertSectionBeforeEnd(text, "MEMORY", memoryBody) : text;
+      let out = insertEnvConditions(text, conditions);
+      out = memoryBody ? insertSectionBeforeEnd(out, "MEMORY", memoryBody) : out;
       if (goalBody) out = insertGoalSection(out, goalBody);
       return out;
     };
@@ -716,7 +732,7 @@ export const polyreplTool = {
   },
 
   renderCall(_args: { code?: string; language?: PolyreplLanguage }, _theme: Theme): Component {
-    return new Text("polyrepl", 0, 0);
+    return new (piTui().Text)("polyrepl", 0, 0);
   },
 
   renderResult(
@@ -746,12 +762,10 @@ export const polyreplTool = {
       "lua";
     const COLLAPSE_MIN_LINES = 25;
     const expanded = options?.expanded ?? envelope.split("\n").length <= COLLAPSE_MIN_LINES;
-    return new Markdown(
-      expanded ? envelope : buildCollapsedPreview(envelope, language),
-      1,
-      1,
-      markdownTheme(),
-    );
+    const shown = expanded ? envelope : buildCollapsedPreview(envelope, language);
+    // RF-PI-FRAME-08: an envelope draws as colored section frames (as in Claude Code); anything else stays Markdown.
+    if (hasEnvelopeSections(shown)) return new FramedEnvelope(shown);
+    return new (piTui().Markdown)(shown, 1, 1, markdownTheme());
   },
 };
 

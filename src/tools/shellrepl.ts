@@ -28,7 +28,6 @@ import { backendTurnTool, resetTurnPipelineForTests, type BackendTurnAdapter, ty
 import { clampTurnTimeoutMs } from "../repl/turn-timing.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import { buildEnvelope, type EnvelopeInput } from "../repl/envelope.js";
 import { mcpSectionForTurn } from "../mcp/runtime.js";
 import { ShellBackend } from "../repl/backend-shell.js";
@@ -41,7 +40,6 @@ import { runBuiltinGuard } from "../repl/builtin-guard.js";
 import {
   buildShellContextReadSnippet,
   buildShellContextWriteSnippet,
-  parseJsContextReadOutput,
 } from "../repl/context.js";
 import { runLearnerPipeline, resetLearnerPipelineForTests } from "../repl/learner-pipeline.js";
 import { appendEvent, journalPathFor } from "../repl/journal.js";

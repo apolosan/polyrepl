@@ -19,6 +19,8 @@ import { recallStrictFollow } from "./strict-follow-flag.js";
 // delegates to it; the TypeScript implementation below remains the executable
 // specification and the fallback (RF-WASM-06).
 import { buildEnvelopeViaCoreSync } from "../wasm/sync-ops.js";
+import type { Component } from "@earendil-works/pi-tui";
+import { highlight, piTui } from "../tools/pi-host.js";
 
 /** S14 (RF-736): hard budget for the [ENV] body, measured in bytes. */
 export const ENV_MAX_BYTES = 240;
@@ -363,6 +365,31 @@ export function insertGoalSection(envelope: string, body: string): string {
 }
 
 /** RF-3222 / RF-MEM-06: insert a host-side section (canonical label, localized header) before `## [END]`. */
+/** RF-ENV-COND-01: the run conditions shown in [ENV], one terse key=value line. */
+export interface RunConditions {
+  turn: number;
+  locale: string;
+  clm: string;
+  learning: false | "knn" | "xmeans";
+  strictFollow: { reflection: boolean; recommended_actions: boolean };
+  async: boolean;
+  goal: boolean;
+}
+export function conditionsLine(c: RunConditions): string {
+  const sf = c.strictFollow;
+  const strict = sf.reflection && sf.recommended_actions ? "on" : sf.reflection ? "reflection" : sf.recommended_actions ? "actions" : "off";
+  const on = (b: boolean) => (b ? "on" : "off");
+  return `turn=#${c.turn} locale=${c.locale} clm=${c.clm} learning=${c.learning ? `on/${c.learning}` : "off"} strict-follow=${strict} async=${on(c.async)} goal=${on(c.goal)}`;
+}
+/** RF-ENV-COND-02: put `line` right after the REPL line of the [ENV] section; anything else is returned unchanged. */
+export function insertEnvConditions(envelope: string, line: string): string {
+  const head = `## [${t("env.section.ENV")}]\n`;
+  const at = envelope.startsWith(head) ? 0 : envelope.indexOf("\n" + head) + 1;
+  if (at <= 0 && !envelope.startsWith(head)) return envelope;
+  const fence = envelope.indexOf("\n", at + head.length);
+  const eol = fence < 0 ? -1 : envelope.indexOf("\n", fence + 1);
+  return eol < 0 ? envelope : `${envelope.slice(0, eol)}\n${line}${envelope.slice(eol)}`;
+}
 export function insertSectionBeforeEnd(envelope: string, label: "GOAL" | "MEMORY" | "OUTPUT", body: string): string {
   const block = renderSection({ label: label as EnvelopeSection["label"], body, lang: "text" });
   const endHeader = `## [${t("env.section.END")}]`;
@@ -540,3 +567,128 @@ export function renderIntelligenceSection(
 
 // Re-export t() for tests + downstream consumers (T-i18n-03).
 export { t } from "../i18n/index.js";
+
+// RF-PI-FRAME-01..08: pi's polyrepl result drawn like the Claude Code plugin row (plugin/hooks/register.tsx):
+// one rounded frame per fenced envelope section in the section's color, `[tag]` subsections bold cyan,
+// `a)` items in gray sub-frames. Loose lines (a collapsed preview's header and hint) stay unboxed.
+// Pattern: Composite (frames nest frames) behind pi-tui's Component (Adapter); the line layout is pure.
+const HEADER = /^## \[([^\]\n]+)\]$/;
+const SUB_TAG = /^(\d+\.\s*)?\[([^\]]+)\]\s?(.*)$/;
+const SUB_ITEM = /^[a-z]\)\s/;
+const SCORE = /\[score:\s*[+-]?\d+\]/g;
+const MIN_WIDTH = 12;
+const SGR = { gray: 90, cyan: 36, magenta: 35, yellow: 33, blue: 34, green: 32, white: 37 } as const;
+type Color = keyof typeof SGR;
+// shortcut: palette duplicated from plugin/hooks/register.tsx (mods cannot import src/); change both together.
+const COLOR: Record<string, Color> = {
+  AMBIENTE: "gray", ENV: "gray", MCP: "gray", AJUDANTES: "gray", HELPERS: "gray", FIM: "gray", END: "gray",
+  SITUACAO: "cyan", "SITUAÇÃO": "cyan", SITUATION: "cyan",
+  CONTEXTO: "magenta", CONTEXT: "magenta",
+  ACOES_RECOMENDADAS: "yellow", "AÇÕES_RECOMENDADAS": "yellow", RECOMMENDED_ACTIONS: "yellow",
+  APRENDIZADO: "blue", LEARNING: "blue", ESTADO: "blue", STATE: "blue",
+  "SAÍDA": "green", OUTPUT: "green", ENTRADA: "white", INPUT: "white",
+  "REFLEXÃO": "yellow", REFLECTION: "yellow", "MEMÓRIA": "magenta", MEMORY: "magenta",
+  OBJETIVO: "cyan", GOAL: "cyan",
+};
+const CLOSING = new Set(["FIM", "END"]);
+// RF-TURN-IDX-04: the [ENV] frame title carries the turn index.
+const ENVS = new Set(["AMBIENTE", "ENV", "ENVIRONMENT"]);
+const TURN = /^turn=#(\d+)\b/m;
+
+// RF-PI-FRAME-09/10: item heads become subtitles in these; code is highlighted in those.
+const ACTIONS = new Set(["ACOES_RECOMENDADAS", "AÇÕES_RECOMENDADAS", "RECOMMENDED_ACTIONS"]);
+const INPUTS = new Set(["ENTRADA", "INPUT"]);
+type Chunk = { name?: string; body: string; lang?: string };
+
+const paint = (c: Color, s: string, bold = false) => `\x1b[${bold ? "1;" : ""}${SGR[c]}m${s}\x1b[0m`;
+const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+
+function chunks(text: string): Chunk[] {
+  const lines = text.split("\n");
+  const out: Chunk[] = [];
+  let loose: string[] = [];
+  const flush = () => {
+    if (loose.some((l) => l.trim() !== "")) out.push({ body: loose.join("\n") });
+    loose = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const m = HEADER.exec(lines[i]!);
+    if (m && lines[i + 1]?.startsWith("```")) {
+      let j = i + 2;
+      while (j < lines.length && lines[j] !== "```") j++;
+      if (j < lines.length) {
+        flush();
+        out.push({ name: m[1]!, body: lines.slice(i + 2, j).join("\n"), lang: lines[i + 1]!.slice(3).trim() });
+        i = j;
+        continue;
+      }
+    }
+    loose.push(lines[i]!);
+  }
+  flush();
+  return out;
+}
+
+const pad = (line: string, w: number) => line + " ".repeat(Math.max(0, w - piTui().visibleWidth(line)));
+const wrap = (line: string, w: number) => (line === "" ? [""] : piTui().wrapTextWithAnsi(line, w));
+const tag = (line: string) => {
+  const m = SUB_TAG.exec(line);
+  // RF-PI-FRAME-11: the verdict's [score: ±N] is drawn like the tag.
+  return m ? `${m[1] ?? ""}${paint("cyan", `[${m[2]}]`, true)} ${m[3]!.replace(SCORE, (s) => paint("cyan", s, true))}` : line;
+};
+const lines = (text: string, w: number) => text.split("\n").flatMap((l) => wrap(tag(l), w));
+
+function frame(color: Color, content: string[], w: number): string[] {
+  const bar = "─".repeat(w - 2);
+  const side = paint(color, "│");
+  return [paint(color, `╭${bar}╮`), ...content.map((l) => `${side} ${pad(l, w - 4)} ${side}`), paint(color, `╰${bar}╯`)];
+}
+
+/** An `a)` item; in the actions section its metrics head (before " -> ") is a subtitle in the title style. */
+function item(p: string, w: number, color: Color, actions: boolean): string[] {
+  const k = actions ? p.indexOf(" -> ") : -1;
+  const content = k > 0 ? [...wrap(paint(color, p.slice(0, k), true), w - 4), ...lines(p.slice(k + 4), w - 4)] : lines(p, w - 4);
+  return frame("gray", content, w);
+}
+function body(c: Chunk, w: number, color: Color): string[] {
+  const text = c.body;
+  if (text.trim() === "") return [dim("—")];
+  if (INPUTS.has(c.name!)) return (highlight(text, c.lang) ?? text.split("\n")).flatMap((l) => wrap(l, w));
+  const paras = text.split(/\n\s*\n/);
+  if (!paras.some((p) => SUB_ITEM.test(p))) return lines(text, w);
+  return paras.flatMap((p) => (SUB_ITEM.test(p) ? item(p, w, color, ACTIONS.has(c.name!)) : lines(p, w)));
+}
+
+function loose(text: string, w: number): string[] {
+  return text.split("\n").flatMap((l) => {
+    if (l.trim() === "") return [];
+    const h = HEADER.exec(l);
+    if (h) return CLOSING.has(h[1]!) ? [] : [pad(paint("gray", h[1]!, true), w)];
+    return wrap(dim(l.replace(/^_(.*)_$/, "$1")), w).map((x) => pad(x, w));
+  });
+}
+
+const title = (c: Chunk) => {
+  const n = ENVS.has(c.name!) ? TURN.exec(c.body)?.[1] : undefined;
+  return n ? `${c.name} #${n}` : c.name!;
+};
+/** Every line exactly `width` columns; null when `text` has no fenced section (the caller keeps Markdown). */
+export function renderEnvelopeFrames(text: string, width: number): string[] | null {
+  const all = chunks(text);
+  if (width < MIN_WIDTH || !all.some((c) => c.name)) return null;
+  return all.flatMap((c) =>
+    c.name === undefined
+      ? loose(c.body, width)
+      : frame(COLOR[c.name] ?? "white", [paint(COLOR[c.name] ?? "white", title(c), true), ...body(c, width - 4, COLOR[c.name] ?? "white")], width),
+  );
+}
+
+export const hasEnvelopeSections = (text: string): boolean => chunks(text).some((c) => c.name !== undefined);
+
+export class FramedEnvelope implements Component {
+  constructor(private readonly text: string) {}
+  render(width: number): string[] {
+    return renderEnvelopeFrames(this.text, width) ?? this.text.split("\n").map((l) => piTui().truncateToWidth(l, width));
+  }
+  invalidate(): void {}
+}

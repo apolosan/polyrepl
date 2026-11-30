@@ -113,10 +113,9 @@ describe("RF-IO-15: the degradation notice speaks the UI locale", () => {
       reflInput(),
       PT,
     );
-    // RF-3116 (2026-11-16, exception d: owner-approved D6 — the deterministic body reads as a 5W2H reading, not an error)
-    expect(merged.analysis).toContain("leitura 5W2H determinística");
-    expect(merged.analysis).toContain("prazo narrativo esgotado");
-    expect(merged.analysis).not.toContain("deterministic 5W2H reading");
+    // RF-3117 (2026-11-29, exception a/d: owner amendment — the degraded analysis is one localized line, no cause text)
+    expect(merged.analysis).toBe("- análise: (sem saída sub-LLM)");
+    expect(merged.cause).toBe("budget");
   });
 
   it("RF-IO-15: the reasoning-only verdict notice is localized", () => {
@@ -136,9 +135,9 @@ describe("RF-IO-15: the degradation notice speaks the UI locale", () => {
       reflInput(),
       EN,
     );
-    // RF-3116 (2026-11-16, exception d: owner-approved D6 — the deterministic body reads as a 5W2H reading, not an error)
-    expect(merged.analysis).toContain("deterministic 5W2H reading");
-    expect(merged.analysis).toContain("narrative deadline exceeded");
+    // RF-3117 (2026-11-29, exception a/d: owner amendment — the degraded analysis is one localized line, no cause text)
+    expect(merged.analysis).toBe("- analysis: (no sub-LLM output)");
+    expect(merged.cause).toBe("budget");
   });
 
   it("RF-IO-15: no locale falls back to en-US (the default product locale)", () => {

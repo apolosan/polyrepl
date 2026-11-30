@@ -1,4 +1,23 @@
 ## [Unreleased]
+## [1.0.0] - 2026-11-29
+First stable release: the `polyrepl` tool contract, the `/polyrepl` meta-command and the envelope sections are the public API (SemVer rule 5).
+### Added
+- **Claude Code plugin host** (ADR 0026) — the pi extension entry runs inside Claude Code over an ExtensionAPI shim: stdio MCP server `repl`, hooks mapped to pi events, `/polyrepl` and `/clm` commands, sub-LLM via `ANTHROPIC_API_KEY`, `claude -p` or pi's own model registry, shared `.agent/` state across hosts, native MCP config read from Claude Code sources (RF-CC-HOST/XHOST/EXCL/MCP/CTL/LLM/PISUB/WAKE/CLM/MCPCFG).
+- **Native `/polyrepl` menu and framed rows in Claude Code** — the panel is pi's own model over the control socket; every turn draws one framed box per section; the model reads a compact copy (RF-CC-PANEL-01..05, RF-CC-COMPACT-01..07, RF-CC-MENU-01..11).
+- **Framed envelope in pi** — `renderResult` draws the same frames as the Claude Code row (RF-PI-FRAME-01..10).
+- **Syntax-highlighted `[INPUT]`/`[ENTRADA]`** — pi's highlighter / the Claude Code `Code` element, in the fence language, text and indentation untouched (RF-PI-FRAME-10, RF-CC-MENU-11).
+- **`[RECOMMENDED_ACTIONS]` metric heads as subtitles** — `a) Score: … | Overall Score: …` drawn bold in the section color (RF-PI-FRAME-09, RF-CC-MENU-10).
+- **Localized `[GOAL]`/`[OBJETIVO]` body** — `Objective:`/`Criteria:`/`Rule:` follow the UI locale (RF-GOAL-I18N-01).
+- **Turn index** — every polyrepl turn reserves a unique, sequential, per-project number (`__polyrepl_turn_seq__`), shown as `turn=#N` in `[ENV]` and as `#N` in the frame title (RF-TURN-IDX-01..06).
+- **Run conditions in `[ENV]`/`[AMBIENTE]`** — one terse line under the REPL line: `turn= locale= clm= learning=on/<knn|xmeans>|off strict-follow= async= goal=` (RF-ENV-COND-01..03).
+- **`[reinforcement]` score highlighted** — `[score: ±N]` drawn like the subsection tag in pi and Claude Code (RF-PI-FRAME-11, RF-CC-MENU-12).
+- **Localized `[MEMORY]`/`[MEMÓRIA]`** — saved and recalled items share one labeled-list layout; labels, deterministic answers, fallback summary and notices follow the UI locale; curator/answer prompts carry the locale directive (RF-MEM-I18N-01..05).
+- WASM core ops `MCP_INPUT_SCHEMA` (80), `TRANSCRIPT_MESSAGES` (81), `CLM_RENDER` (82), `CLM_DIGEST` (83) (RF-WASM-CC-01..03).
+### Changed
+- **BREAKING:** a degraded `[REFLECTION]` (no stage-A prose) is one localized line — `- analysis: (no sub-LLM output)` / `- análise: (sem saída sub-LLM)` — plus the model verdict when present; the evidence dump and deterministic 5W2H questions are gone (RF-3117; RF-3116 retired).
+- pi panel commands page: one accent line per command, description muted below (RF-330-PANEL-CMD-01..03).
+- CLM snapshot rehydrated from `ctx.sessionManager.getBranch()` (RF-W6-CTX); polyrepl owns CLM under Claude Code (RF-CC-CLM-OWN-01..03).
+- `assets/polyrepl_core.wasm` rebuilt (new ops + i18n strings).
 
 ## [0.31.0] - 2026-11-27
 

@@ -8,6 +8,10 @@
 //   3. <root>/.pi/mcp-adapter.json
 //   4. ~/.pi/agent/mcp.json
 //   5. ~/.pi/agent/mcp-adapter.json
+//   then, at the lowest precedence, Claude Code's sources (RF-CC-MCPCFG):
+//   6. ~/.claude.json projects[<root>].mcpServers (local)
+//   7. <root>/.mcp.json (project)
+//   8. ~/.claude.json mcpServers (user)
 //
 // pi parity: an entry without `command`, `url` or `type` is an OVERRIDE-ONLY
 // entry — it mutates `enabled`/`exposure`/`directTools` of the lower-precedence
@@ -204,19 +208,32 @@ export function loadMcpConfig(opts: LoadMcpConfigOptions): McpConfigResult {
     ...MCP_CONFIG_RELATIVE_PATHS.user.map((rel) => path.join(home, ".pi", "agent", rel)),
   ];
 
-  // Lowest precedence first (reverse of the candidate list).
-  const byName = new Map<string, McpServerConfig>();
-  for (const filePath of [...candidates].reverse()) {
+  // RF-CC-MCPCFG-01..05: the MCP servers configured for Claude Code are visible in BOTH hosts
+  // (a server set up in one agent is usable from polyrepl in the other), at the LOWEST
+  // precedence, in Claude Code's own order: user < project (.mcp.json) < local (per project).
+  const parseJson = (filePath: string): unknown => {
     const text = readFile(filePath);
-    if (text === null) continue;
-    let parsed: unknown;
+    if (text === null) return undefined;
     try {
-      parsed = JSON.parse(text);
+      return JSON.parse(text);
     } catch {
       warnings.push(`mcp: ${filePath}: malformed JSON (skipped)`);
-      continue;
+      return undefined;
     }
-    const servers = (parsed as { mcpServers?: unknown } | null)?.mcpServers;
+  };
+  const mcpServersOf = (parsed: unknown): unknown => (parsed as { mcpServers?: unknown } | null | undefined)?.mcpServers;
+  const claudeUserFile = path.join(home, ".claude.json");
+  const claudeUser = parseJson(claudeUserFile) as { projects?: Record<string, unknown> } | undefined;
+  const sources: Array<{ filePath: string; servers: unknown }> = [
+    { filePath: claudeUserFile, servers: mcpServersOf(claudeUser) },
+    { filePath: path.join(projectRoot, ".mcp.json"), servers: mcpServersOf(parseJson(path.join(projectRoot, ".mcp.json"))) },
+    { filePath: `${claudeUserFile}#projects`, servers: mcpServersOf(claudeUser?.projects?.[projectRoot]) },
+    // Lowest precedence first (reverse of the candidate list).
+    ...[...candidates].reverse().map((filePath) => ({ filePath, servers: mcpServersOf(parseJson(filePath)) })),
+  ];
+
+  const byName = new Map<string, McpServerConfig>();
+  for (const { filePath, servers } of sources) {
     if (!servers || typeof servers !== "object" || Array.isArray(servers)) continue;
 
     for (const [name, value] of Object.entries(servers as Record<string, unknown>)) {
@@ -238,6 +255,8 @@ export function loadMcpConfig(opts: LoadMcpConfigOptions): McpConfigResult {
         continue;
       }
       const normalized = normalizeEntry(name, raw, filePath, home, projectRoot, env, warnings);
+      // RF-CC-MCPCFG-05: never re-import polyrepl's own Claude Code server into its MCP layer.
+      if (normalized && normalized.args.some((a) => /claude[\\/]server-main\.js$/.test(a))) continue;
       if (normalized) byName.set(name, normalized);
     }
   }

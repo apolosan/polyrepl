@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "repl": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/claude/server-main.js"
+      ],
+      "env": {
+        "POLYREPL_PROJECT_ROOT": "${CLAUDE_PROJECT_DIR}",
+        "POLYREPL_HOST": "claude-code",
+        "POLYREPL_SUBLLM_MODEL": "${user_config.subllm_model}",
+        "POLYREPL_ENFORCE_EXCLUSIVE": "${user_config.enforce_exclusive}",
+        "POLYREPL_SUBLLM_PROVIDER": "${user_config.subllm_provider}"
+      }
+    }
+  }
+}

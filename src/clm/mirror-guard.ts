@@ -16,10 +16,6 @@ export function endTurnGuard(turnId: string): void {
   byTurn.delete(turnId);
 }
 
-export function resetMirrorGuard(turnId: string): void {
-  byTurn.delete(turnId);
-}
-
 /** RF-CLM-036: returns true if the tool call is allowed. */
 export function canEditMirror(turnId: string, toolName: string): boolean {
   if (toolName === "polyrepl") return true;

@@ -1,0 +1,62 @@
+{
+  "name": "polyrepl",
+  "displayName": "polyrepl",
+  "version": "1.0.0",
+  "description": "Polyglot persistent REPL (shell, Lua, Python, JavaScript, Julia, Common Lisp) as the agent's action surface, with AGENT_STATE persistence, print-gating, RLM narratives, CLM and unsupervised learning. Same engine and project state as the polyrepl pi extension.",
+  "author": {
+    "name": "polyrepl maintainers"
+  },
+  "license": "MIT",
+  "keywords": [
+    "repl",
+    "polyglot",
+    "rlm",
+    "lua",
+    "python",
+    "javascript",
+    "julia",
+    "lisp",
+    "pi"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.332"
+  },
+  "userConfig": {
+    "subllm_provider": {
+      "type": "string",
+      "title": "Sub-LLM provider",
+      "description": "auto = pi's own model when pi is installed (identical narratives to the pi extension), else ANTHROPIC_API_KEY, else claude -p. Force one with pi | api | claude-cli.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "pi",
+        "api",
+        "claude-cli"
+      ]
+    },
+    "subllm_model": {
+      "type": "string",
+      "title": "Sub-LLM model",
+      "description": "Claude model for the api / claude-cli providers (the pi provider uses pi's own default model).",
+      "default": "claude-haiku-5-5"
+    },
+    "enforce_exclusive": {
+      "type": "boolean",
+      "title": "polyrepl as exclusive action surface",
+      "description": "Deny Claude Code built-in tools while '/polyrepl builtin' is off (same contract as the pi extension, RF-12).",
+      "default": true
+    }
+  },
+  "network": {
+    "hosts": [
+      "api.anthropic.com",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "github.com",
+      "objects.githubusercontent.com",
+      "julialang-s3.julialang.org",
+      "downloads.sourceforge.net"
+    ]
+  },
+  "types": "./types/index.d.ts"
+}
