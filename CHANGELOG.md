@@ -1,4 +1,9 @@
 ## [Unreleased]
+## [1.0.3] - 2026-11-30
+### Fixed
+- `[CLM]` reads the session index from one registry (`src/clm/index-store.ts`), independent of the CLM owner (polyrepl, pi-clm or the Claude Code host) and of write order (RF-CLM-IDX-09).
+- An errored polyrepl turn in Claude Code is framed too, keeping `isError` (RF-CC-MENU-15).
+- A control-socket listen failure no longer crashes the Claude Code MCP server; hooks fall back in-process (RF-CC-CTL-01).
 ## [1.0.2] - 2026-11-29
 ### Added
 - **`[CLM]` section** — with CLM `on`, every polyrepl turn (pi and Claude Code) shows the session's current CLM context index (one block header per line) before `[END]`: first 500 bytes, never splitting a UTF-8 sequence, then `...` when longer; a localized notice when no index exists yet (RF-CLM-IDX-01..06).

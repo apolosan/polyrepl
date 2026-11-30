@@ -54,6 +54,14 @@ describe("RF-CLM-IDX-07 skips polyrepl's own call and envelope", () => {
     ] as unknown as LiveContextMessage[]);
     expect(clmLastEntryText(s).startsWith(`${s.blocks[0]!.header}\nfaça X`)).toBe(true);
   });
+  it("RF-CLM-IDX-07: pi shape - a thinking part beside the polyrepl toolCall does not defeat the skip", () => {
+    const s = doc([
+      { role: "user", content: "faça X" },
+      { role: "assistant", content: [{ type: "thinking", thinking: "vou rodar" }, { type: "toolCall", id: "c1", name: "polyrepl", arguments: { code: "1" } }] },
+    ] as unknown as LiveContextMessage[]);
+    expect(clmLastEntryText(s).startsWith(s.blocks[0]!.header + "\nfaça X")).toBe(true);
+  });
+
   it.each([
     "lua=Lua 5.5 rep=/usr/bin/lua5.5 -i polyrepl=1.0.2",
     "lang=js node=22.1.0 rep=bridge.mjs polyrepl=0.30.5",
@@ -67,6 +75,7 @@ describe("RF-CLM-IDX-07 skips polyrepl's own call and envelope", () => {
   });
   it.each([
     ["a call to ANOTHER tool", [{ type: "text", text: "[tool_use Read]" }]],
+    ["a call to another plugin tool whose name merely contains polyrepl", [{ type: "text", text: "[tool_use mcp__plugin_polyrepl_repl__live_context_annotate]" }]],
     ["text next to the polyrepl call", [{ type: "text", text: "vou rodar[tool_use mcp__plugin_polyrepl_repl__polyrepl]" }]],
     ["a pi toolCall to another tool", [{ type: "toolCall", id: "c2", name: "read", arguments: {} }]],
     ["plain text that mentions polyrepl without a version", "use polyrepl= para tudo"],

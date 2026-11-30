@@ -2,6 +2,9 @@
 // Integration contract: installClmExtension(pi) wires the CLM into a pi ExtensionAPI.
 // This is the function the integration test exercises end-to-end.
 import { liveContextTool } from "./live-context-tool.js";
+import { entryFromMessages } from "./last-entry.js";
+import { writeIndexEntry } from "./index-store.js";
+import { recallClmActive } from "./clm-flag.js";
 import { liveContextAnnotateTool } from "./live-context-annotate.js";
 import { liveContextRecallTool } from "./live-context-recall.js";
 import { runAnnotationsCommand } from "./annotation-commands.js";
@@ -197,3 +200,19 @@ export function installClmEarlyHooks(pi: MinimalExtensionAPI): void {
  * Convenience: apply size trailer to all blocks in a snapshot that exceed
  * the limits. Returns a new snapshot (does not mutate).
  */
+// RF-CLM-IDX-09: the [CLM] index collector. Registered UNCONDITIONALLY and gated only by the
+// persisted /clm switch — never by CLM ownership, which is what made the section empty whenever
+// pi-clm claimed the domain. It writes the last assistant text of every turn to one registry.
+const clmCollectorMounted = new WeakSet<object>();
+
+export function registerClmCollector(pi: MinimalExtensionAPI, projectRoot: string = process.cwd()): void {
+  const key: object = pi as unknown as object;
+  if (clmCollectorMounted.has(key)) return;
+  clmCollectorMounted.add(key);
+  pi.on("context", async (event: { messages?: unknown }, ctx?: { sessionManager?: { getSessionId?: () => unknown } | null }) => {
+    if (recallClmActive(projectRoot) !== "on") return;
+    const text = entryFromMessages(event?.messages);
+    if (text === "") return;
+    writeIndexEntry(projectRoot, clmSessionId(ctx), { role: "assistant", text, source: "polyrepl" });
+  });
+}

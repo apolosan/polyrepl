@@ -10,13 +10,13 @@ export const CLM_INDEX_MAX_BYTES = 500;
 // envelope result (every backend's [ENV] line carries `polyrepl=<semver>`) never count as "the last entry".
 // RF-CLM-IDX-08: the body must BE an envelope (header + fence + [ENV] line), not merely quote one.
 const POLYREPL_ENVELOPE = /^(?:Error: )?## \[[^\]\n]+\]\n```[^\n]*\n[^\n]* polyrepl=\d+\.\d+\.\d+/;
-const POLYREPL_CALL = /\[tool_use [^\]]*polyrepl[^\]]*\]/g;
+const POLYREPL_CALL = /\[tool_use (?:\S*__)?polyrepl\]/g;
 
 function partsText(body: string): string {
   try {
     const parts: unknown = JSON.parse(body);
     if (!Array.isArray(parts)) return body;
-    return parts.map((p: any) => (p?.type === "toolCall" ? `[tool_use ${p.name ?? ""}]` : p?.type === "text" ? (p.text ?? "") : "?")).join("");
+    return parts.map((p: any) => (p?.type === "toolCall" ? `[tool_use ${p.name ?? ""}]` : p?.type === "text" ? (p.text ?? "") : "")).join("");
   } catch {
     return body;
   }
@@ -45,8 +45,14 @@ export function capUtf8(text: string, max = CLM_INDEX_MAX_BYTES): string {
 }
 
 /** undefined when CLM is not "on" (no section); a localized notice when there is no index yet. */
-export function clmSectionBody(mode: string, snap: ContextDocumentSnapshot | undefined, locale?: LocaleId): string | undefined {
+export function clmSectionBody(
+  mode: string,
+  snap: ContextDocumentSnapshot | undefined,
+  locale?: LocaleId,
+  fallbackEntry?: string,
+): string | undefined {
   if (mode !== "on") return undefined;
-  const entry = clmLastEntryText(snap);
+  const entry = clmLastEntryText(snap) || (fallbackEntry ?? "");
   return entry ? capUtf8(entry) : t("clm.index.empty", undefined, locale);
 }
+

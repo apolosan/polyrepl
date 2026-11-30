@@ -711,7 +711,14 @@ export const polyreplTool = {
     const clmMode = recallClmActive(projectRoot);
     const clmBody = clmMode === "on"
       ? await Promise.all([import("../clm/index-section.js"), import("../clm/live-context-tool.js")])
-          .then(([{ clmSectionBody }, lc]) => clmSectionBody(clmMode, lc.getClmSnapshotForSession(lc.clmSessionId(ctx as never)), recallLocale(projectRoot)))
+          .then(async ([{ clmSectionBody }, lc]) => {
+            const sid = lc.clmSessionId(ctx as never);
+            const { readIndexEntry } = await import("../clm/index-store.js");
+            const { entryFromSessionEntries } = await import("../clm/last-entry.js");
+            const live = readIndexEntry(projectRoot, sid)?.text
+              ?? entryFromSessionEntries((ctx as { sessionManager?: { getEntries?: () => unknown } } | undefined)?.sessionManager?.getEntries?.());
+            return clmSectionBody(clmMode, lc.getClmSnapshotForSession(sid), recallLocale(projectRoot), live || undefined);
+          })
           .catch((err) => { console.warn("polyrepl: CLM index unavailable", err); return undefined; })
       : undefined;
     const decorate = (text: string): string => {

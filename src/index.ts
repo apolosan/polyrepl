@@ -20,7 +20,7 @@ import {
 import { setToolRegistryApi } from "./repl/builtin-guard.js";
 import { isPolyreplActive } from "./repl/tool-active-state.js";
 import { applyProvisionedEnv, autoProvisionToolchains } from "./repl/toolchain-bootstrap.js";
-import { installClmEarlyHooks, registerClmSurface } from "./clm/wiring.js";
+import { installClmEarlyHooks, registerClmCollector, registerClmSurface } from "./clm/wiring.js";
 import { isClmEnabled } from "./clm/config.js";
 import {
   flushClmEdits,
@@ -185,6 +185,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     const clmResolution = detectClmProviderWithRegistry(registeredToolNames, sessionRoot);
     setSessionClmProvider(clmResolution);
     if (isClmEnabled() && !clmSurfaceMounted.has(pi)) {
+      registerClmCollector(pi as unknown as Parameters<typeof registerClmCollector>[0]);
       registerClmSurface(pi as unknown as Parameters<typeof registerClmSurface>[0]);
       registerClmRuntimeHooks(pi);
       clmSurfaceMounted.add(pi);
@@ -325,6 +326,7 @@ export default function polyreplExtension(pi: ExtensionAPI): void {
     const loadResolution = detectClmProviderWithRegistry(loadRegistry);
     setSessionClmProvider(loadResolution);
     if (isClmEnabled()) {
+      registerClmCollector(pi as unknown as Parameters<typeof registerClmCollector>[0]);
       registerClmSurface(pi as unknown as Parameters<typeof registerClmSurface>[0]);
       registerClmRuntimeHooks(pi);
       clmSurfaceMounted.add(pi);

@@ -1,7 +1,7 @@
 {
   "name": "polyrepl",
   "displayName": "polyrepl",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Polyglot persistent REPL (shell, Lua, Python, JavaScript, Julia, Common Lisp) as the agent's action surface, with AGENT_STATE persistence, print-gating, RLM narratives, CLM and unsupervised learning. Same engine and project state as the polyrepl pi extension.",
   "author": {
     "name": "polyrepl maintainers"
