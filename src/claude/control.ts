@@ -51,6 +51,8 @@ export function serveControl(socketPath: string, handle: (req: ControlRequest) =
     });
     conn.on("error", () => undefined);
   });
+  // RF-CC-CTL-01: a listen failure must not become an uncaught 'error' that kills the MCP server; hooks fall back in-process.
+  server.on("error", (err) => console.error(`polyrepl: control socket ${socketPath} unavailable`, err));
   server.listen(socketPath, () => {
     try {
       fs.chmodSync(socketPath, 0o600);

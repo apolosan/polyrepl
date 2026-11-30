@@ -707,7 +707,7 @@ export const polyreplTool = {
       async: recallAsyncMode(projectRoot),
       goal: activeGoal?.status === "active",
     });
-    // RF-CLM-IDX-06: [CLM] = this session's current CLM index (first 500 bytes); one path for pi and the Claude Code host.
+    // RF-CLM-IDX-06: [CLM] = the last entry of this session's CLM index + its content (first 500 bytes); one path for pi and the Claude Code host.
     const clmMode = recallClmActive(projectRoot);
     const clmBody = clmMode === "on"
       ? await Promise.all([import("../clm/index-section.js"), import("../clm/live-context-tool.js")])

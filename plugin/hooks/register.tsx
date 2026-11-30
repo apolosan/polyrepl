@@ -164,14 +164,14 @@ export const register: Register = (on) => {
   // The model reads the compact copy; the full envelope is kept for the row below.
   on("tool.call", { tool: OWN }, async ($, e, next) => {
     const ran = await next(e);
-    if (!("result" in ran) || ran.result === undefined || ran.isError) return ran;
+    if (!("result" in ran) || ran.result === undefined) return ran; // RF-CC-MENU-15: an errored turn is framed too
     const full = textOf(ran.result);
     const compact = compactEnvelope(full);
     if (compact === full) return ran;
     const keys = [e.tool_use_id, codeKey(e)].filter((k): k is string => Boolean(k));
     await update($, turns, (m) => Object.fromEntries([...Object.entries(m ?? {}), ...keys.map((k) => [k, full])].slice(-MAX_TURNS * 2)));
     if (!framedShown) return ran; // the user has not seen a framed row yet: keep the narrative in the visible result
-    return { result: mapStrings(ran.result, compactEnvelope) as typeof ran.result, ...(ran.context ? { context: ran.context } : {}) };
+    return { ...ran, result: mapStrings(ran.result, compactEnvelope) as typeof ran.result }; // keeps isError
   }).catch(($, e, next) => next(e));
 
   // Every section of the turn as a framed box (subsections highlighted inside). The frame already

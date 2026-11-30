@@ -1,13 +1,38 @@
 // src/clm/index-section.ts
-// RF-CLM-IDX-01..04: body of the [CLM] envelope section — the current CLM context index
-// (one header per block, never bodies), capped at the first 500 bytes with "..." when longer.
+// RF-CLM-IDX-01..04 (amended 2026-11-30): body of the [CLM] envelope section — ONLY the last CLM
+// index entry (its header) followed by its content, capped at the first 500 bytes with "..." when longer.
 import type { ContextDocumentSnapshot } from "./types.js";
 import { t, type LocaleId } from "../i18n/index.js";
 
 export const CLM_INDEX_MAX_BYTES = 500;
 
-export function clmIndexText(snap: ContextDocumentSnapshot | undefined): string {
-  return snap?.blocks.map((b) => b.header).join("\n") ?? "";
+// RF-CLM-IDX-07: polyrepl's own call (Claude Code `[tool_use …polyrepl]`, pi `toolCall` named polyrepl) and its
+// envelope result (every backend's [ENV] line carries `polyrepl=<semver>`) never count as "the last entry".
+// RF-CLM-IDX-08: the body must BE an envelope (header + fence + [ENV] line), not merely quote one.
+const POLYREPL_ENVELOPE = /^(?:Error: )?## \[[^\]\n]+\]\n```[^\n]*\n[^\n]* polyrepl=\d+\.\d+\.\d+/;
+const POLYREPL_CALL = /\[tool_use [^\]]*polyrepl[^\]]*\]/g;
+
+function partsText(body: string): string {
+  try {
+    const parts: unknown = JSON.parse(body);
+    if (!Array.isArray(parts)) return body;
+    return parts.map((p: any) => (p?.type === "toolCall" ? `[tool_use ${p.name ?? ""}]` : p?.type === "text" ? (p.text ?? "") : "?")).join("");
+  } catch {
+    return body;
+  }
+}
+
+function isPolyreplTraffic(body: string): boolean {
+  const text = partsText(body);
+  if (POLYREPL_ENVELOPE.test(text.trimStart())) return true;
+  const rest = text.replace(POLYREPL_CALL, "");
+  return rest !== text && !rest.trim();
+}
+
+export function clmLastEntryText(snap: ContextDocumentSnapshot | undefined): string {
+  const blocks = snap?.blocks ?? [];
+  const last = [...blocks].reverse().find((b) => !isPolyreplTraffic(b.body)) ?? blocks.at(-1);
+  return last ? `${last.header}\n${last.body}` : "";
 }
 
 /** First `max` bytes of `text` (never splitting a UTF-8 sequence) + "..." when it was longer. */
@@ -22,6 +47,6 @@ export function capUtf8(text: string, max = CLM_INDEX_MAX_BYTES): string {
 /** undefined when CLM is not "on" (no section); a localized notice when there is no index yet. */
 export function clmSectionBody(mode: string, snap: ContextDocumentSnapshot | undefined, locale?: LocaleId): string | undefined {
   if (mode !== "on") return undefined;
-  const index = clmIndexText(snap);
-  return index ? capUtf8(index) : t("clm.index.empty", undefined, locale);
+  const entry = clmLastEntryText(snap);
+  return entry ? capUtf8(entry) : t("clm.index.empty", undefined, locale);
 }

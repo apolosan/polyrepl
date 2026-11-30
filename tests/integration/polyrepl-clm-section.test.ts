@@ -1,5 +1,5 @@
 // RF-CLM-IDX-06: through the real polyrepl tool (the same execute() serves pi and the Claude Code plugin host),
-// CLM on shows [CLM] with the session's current index (500-byte cap); CLM off shows none. Real JS backend.
+// CLM on shows [CLM] with ONLY the session's last index entry + its content (500-byte cap); CLM off shows none. Real JS backend.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -28,9 +28,13 @@ describe("RF-CLM-IDX-06 [CLM] in the live envelope", () => {
     rememberLanguage("js", root);
     rememberClmActive("on", root);
     _setClmSnapshotForTests(clmSessionId(ctx), renderContextDocument(msgs(3), { revision: 1, documentSeed: "t" }));
-    expect(section(await run("clm-1"))).toBe("[0] user (b-0-user, protected)\n[1] assistant (b-1-assistant)\n[2] user (b-2-user, protected)");
-    _setClmSnapshotForTests(clmSessionId(ctx), renderContextDocument(msgs(40), { revision: 2, documentSeed: "t" }));
+    const first = section(await run("clm-1"))!;
+    expect(first.startsWith("[2] user (b-2-user, protected)\n")).toBe(true);
+    expect(first).toContain("b2");
+    expect(first).not.toMatch(/\[[01]\] /);
+    _setClmSnapshotForTests(clmSessionId(ctx), renderContextDocument([...msgs(3), { role: "assistant", content: "z".repeat(3000) } as LiveContextMessage], { revision: 2, documentSeed: "t" }));
     const big = section(await run("clm-2"))!;
+    expect(big.startsWith("[3] assistant (b-3-assistant")).toBe(true);
     expect(big.endsWith("...")).toBe(true);
     expect(Buffer.byteLength(big.slice(0, -3), "utf8")).toBe(500);
     rememberClmActive("off", root);
