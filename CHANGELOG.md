@@ -1,4 +1,7 @@
 ## [Unreleased]
+## [1.1.1] - 2026-12-09
+### Fixed
+- **Published metadata pointed at a repository that does not exist** — `repository.url`, `homepage` and `bugs.url` named `github.com/einar/polyrepl` (HTTP 404); the source lives at `github.com/apolosan/polyrepl`. The pi package gallery renders those fields verbatim, so every visitor landed on a dead repository link. No API or behavior change.
 ## [1.1.0] - 2026-12-09
 ### Added
 - **OpenCode V2 plugin host** — the same extension entry runs as an OpenCode plugin (server, TUI and RPC parts) over the ExtensionAPI shim, sharing `.agent/` state with pi and Claude Code; assembled by `bun run build:opencode-plugin` (RF-OC-01..11, RNF-OC-02).

@@ -14,7 +14,7 @@ The same engine also runs as a **Claude Code plugin** and an **OpenCode V2 plugi
 | Default backend | Lua (`DEFAULT_REPL`, `src/tools/repl-toggle.ts`) |
 | Persistent state | `AGENT_STATE` + `.agent/snapshots/agent_state.json` |
 | Learning store | `.agent/learning/learning.sqlite` |
-| Version | 1.1.0 |
+| Version | 1.1.1 |
 
 ---
 
@@ -58,7 +58,7 @@ Each `polyrepl` call produces one **envelope** rendered in the TUI and mirrored 
 
 ```
 [ENV]        turn=#41 locale=en-us clm=on learning=on/knn strict-follow=off async=off goal=off
-             lang=lua lua=5.5.1 rep="lua5.5 -i" polyrepl=1.1.0
+             lang=lua lua=5.5.1 rep="lua5.5 -i" polyrepl=1.1.1
 [MCP]        (conditional) native MCP surface state
 [HELPERS]    one-shot helper catalog
 [SITUATION]  what the execution environment was — model-written
@@ -382,7 +382,7 @@ Tests: 558 files, zero `.skip` / `.todo` / `.only`. Traceable requirements live 
 
 ## Versioning and license
 
-Current release **1.1.0** — `package.json` is the single source of truth; see [CHANGELOG.md](CHANGELOG.md). The tool contract, the `/polyrepl` meta-command, and the envelope sections are the public API (SemVer rule 5). The repository is a colocated jj/git repo: the agent uses `jj`, `git` is the user's tool.
+Current release **1.1.1** — `package.json` is the single source of truth; see [CHANGELOG.md](CHANGELOG.md). The tool contract, the `/polyrepl` meta-command, and the envelope sections are the public API (SemVer rule 5). The repository is a colocated jj/git repo: the agent uses `jj`, `git` is the user's tool.
 
 MIT — see [LICENSE](LICENSE).
 

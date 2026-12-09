@@ -1,16 +1,16 @@
 {
   "name": "polyrepl",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "license": "MIT",
   "author": "polyrepl contributors",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/einar/polyrepl.git"
+    "url": "git+https://github.com/apolosan/polyrepl.git"
   },
-  "homepage": "https://github.com/einar/polyrepl#readme",
+  "homepage": "https://github.com/apolosan/polyrepl#readme",
   "bugs": {
-    "url": "https://github.com/einar/polyrepl/issues"
+    "url": "https://github.com/apolosan/polyrepl/issues"
   },
   "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; the Lua REPL is the shipped default (RF-140, amended 2026-11-20).",
   "keywords": [
