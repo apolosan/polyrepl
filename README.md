@@ -1,12 +1,133 @@
 # polyrepl
 
-> pi extension: **polyglot REPL execution** (Lua + Python + JavaScript + Julia + Common Lisp + POSIX shell) with persistent agent state, print-gating, and episodic memory. Replaces granular tools — the agent's exclusive action surface. **JavaScript** runs via Node.js >= 18 (switch with `/polyrepl js on`); uses a child-process bridge (`src/js/bridge.mjs`, sentinel+nonce protocol, TLA support via `AsyncFunction`); zero new npm dependencies. **Shell (SHREPL)** runs a persistent `bash` (switch with `/polyrepl shell on`), keeps vars/functions/aliases/cwd across turns, snapshots `AGENT_STATE` to `.agent/snapshots/agent_state.sh`, strips secret env vars and gates destructive commands (`src/shell/bridge.mjs`).
+> **One durable action surface for an AI coding agent: a persistent polyglot REPL, project-scoped state, per-turn narration, and a learner that feeds past experience back into the next decision.**
 
-## Overview
+`polyrepl` is a [pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) extension that registers the tool `polyrepl` and the `/polyrepl` meta-command. The tool executes code in a **persistent REPL** running in one of six runtimes — POSIX shell, Lua, Python, JavaScript, Julia, or Common Lisp (SBCL) — and every call returns a structured envelope: the script, its output, the project's state, the model's reading of what just happened, and the strategies that worked in similar situations before.
 
-polyrepl provides the agent with a **persistent REPL** in one of six backends (POSIX shell, Lua, Python, JavaScript, Julia, Common Lisp). At any moment exactly one is active, controlled by the `/polyrepl` meta-command. **Lua is the shipped default on every platform** (RF-140, amended 2026-11-20: a fresh install lands in the Lua REPL, so a Lua 5.x interpreter must be on `PATH` — override with `LUAREPL_LUA`). Every other backend is one command away: `/polyrepl shell on`, `/polyrepl python on`, `/polyrepl lua on`, `/polyrepl julia on`, `/polyrepl lisp on`.
+The same engine also runs as a **Claude Code plugin** and an **OpenCode V2 plugin**, sharing the project's `.agent/` directory with the pi extension: state written in one host is visible in the other.
 
-State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contract are identical across all six backends.
+| Fact | Value |
+|---|---|
+| Runtime backends | 6 (shell, Lua, Python, JavaScript, Julia, SBCL) |
+| Registered tools | `polyrepl` (the REPL) + 3 CLM tools (see [Tools](#tools)) |
+| Commands | `/polyrepl`, `/clm` |
+| Default backend | Lua (`DEFAULT_REPL`, `src/tools/repl-toggle.ts`) |
+| Persistent state | `AGENT_STATE` + `.agent/snapshots/agent_state.json` |
+| Learning store | `.agent/learning/learning.sqlite` |
+| Version | 1.1.0 |
+
+---
+
+## When to use polyrepl — and when not to
+
+**polyrepl is for complex, long-running work only.** It is the right surface when a task cannot be finished in one shot: multi-stage refactors, migrations, investigations, builds, benchmark loops, anything that needs a decision remembered across dozens of turns or several sessions, and anything where the context window would otherwise overflow.
+
+**Simple tasks must not use it.** It is a comparatively heavy tool: it keeps an interpreter process alive, writes a journal entry per turn, spends model calls on the narrative sections, and (with the learner on) consolidates telemetry between turns. For a one-file read, a single `grep`, one shell command, or a trivial patch, that overhead is pure waste — the harness's own built-in tools are faster, cheaper, and just as correct.
+
+| Use polyrepl when | Do not use polyrepl when |
+|---|---|
+| The work spans many turns, phases, or sessions | The request is a single action (read, edit, search, one command) |
+| State must survive between turns (`AGENT_STATE`) | Nothing has to be remembered after the reply |
+| The task needs real computation (data, parsing, benchmarks, builds) | The answer is a short explanation or a two-line change |
+| The same class of action repeats, so past experience pays off | The task is a one-off with no follow-up |
+| The input is too large for the context window | The input is a sentence |
+| A cheap/small model needs scaffolding to do complex work | You are already inside a purpose-built tool that does the job |
+
+Rule of thumb: if you would not open a terminal to do it, do not open a REPL for it either.
+
+---
+
+## Built for small models and low-cost projects
+
+polyrepl was designed so that a **weaker, cheaper model can attempt work normally reserved for a frontier model**. The extension supplies the scaffolding the model would otherwise have to invent every turn:
+
+- **Print-gating** — only what the program prints enters the context. The model inspects large data by `type()`, length, and slices instead of pasting it.
+- **A stable helper catalog** (`fs`, `json`, `path`, `sh`, `crypto`, plus runtime discovery) with the same names in all six runtimes, so a small model does not have to rediscover an API per language.
+- **Guard rails** — output caps (50 KB / 2000 lines), per-turn timeouts, sanitized environment, destructive-command approval.
+- **Narration** — the runtime tells the model (and the user) what just happened, in prose, instead of leaving it to infer from raw bytes.
+- **Recommendations** — past successful strategies for the current situation are handed to the model *before* it plans the turn.
+- **No infrastructure bill** — no GPU, no vector database service, no hosted memory. State is files under `.agent/`; the learner is CPU-only Python.
+
+The cheapest correct model plus this scaffold routinely beats an expensive model flailing at raw tools, because the hard part of agentic coding is not the token generation — it is knowing what happened and what to do next.
+
+---
+
+## Every turn explains itself
+
+Each `polyrepl` call produces one **envelope** rendered in the TUI and mirrored to the model. It is deliberately redundant with the raw output: the raw output says *what happened*; the envelope says *what it means*.
+
+```
+[ENV]        turn=#41 locale=en-us clm=on learning=on/knn strict-follow=off async=off goal=off
+             lang=lua lua=5.5.1 rep="lua5.5 -i" polyrepl=1.1.0
+[MCP]        (conditional) native MCP surface state
+[HELPERS]    one-shot helper catalog
+[SITUATION]  what the execution environment was — model-written
+[LEARNING]   learner status, read before the model plans
+[STATE]      AGENT_STATE keys: [...] (n entries, AGENT_VERSION=k)
+[QUEUE]      (conditional) async job lane
+[INPUT]      the script, syntax-highlighted in the active language
+[RECOMMENDED_ACTIONS]  past strategies for similar (environment, action) pairs
+[OUTPUT]     stdout + result + error, in arrival order
+[REFLECTION] what this turn did, and why it failed if it failed
+[CONTEXT]    the action interpreted in natural language
+[MEMORY]     (conditional) answer to `memory_query`
+[GOAL]       (conditional) the active goal
+[CLM]        (conditional) the session's context index
+[END]
+```
+
+So the user watching the session sees, in the same frame, the code, the result, and the model's explicit interpretation of both — not a wall of untranslated bytes. `[REFLECTION]` and `[CONTEXT]` are the sections that carry that interpretation; `[RECOMMENDED_ACTIONS]` carries the accumulated experience. Under a non-English UI locale (`/polyrepl locale pt-br`) the labels and the narrative prose follow the locale.
+
+---
+
+## One project state, six runtimes
+
+`AGENT_STATE` is the agent's working memory for the project. It is a table/dict/object/hash-table in the active runtime, and it is **persisted and shared**, not trapped in one interpreter:
+
+| Layer | Location |
+|---|---|
+| Native per-runtime snapshot | `.agent/snapshots/agent_state.{lua,py,js,sh}` |
+| Canonical cross-runtime map | `.agent/snapshots/agent_state.json` |
+| Journal (append-only) | `.agent/events.log` |
+
+Switch runtimes with `/polyrepl python on` and the keys written by Lua are there. JSON-shaped values round-trip through the canonical map — written under a lock, replaced atomically, mode `0600`; functions, cycles, `NaN`, and depth > 32 are omitted instead of corrupting the map. Resolution order differs by backend (native wins in Lua/Python/shell; canonical wins for missing keys in JS/Julia/SBCL), but the invariant is stable: **disjoint keys are always preserved, and a dropped key is dropped everywhere the writer owns it.**
+
+Pick the runtime that suits the job — shell for the system, Python for data and libraries, Lua for speed and a minimal footprint, Julia for numerics, SBCL for symbolic work, JavaScript for the Node ecosystem — and the tool carries the state, the journal, the helpers, and the envelope across the switch. There is no per-language tool to learn: the tool name stays `polyrepl`, and only the backend underneath changes.
+
+---
+
+## It learns from the project's own history
+
+With the learner on (the default), every turn records telemetry: what was attempted, in what environment, how it scored. Between turns a small pipeline embeds that history, clusters it, and stores `(environment, action, score)` pairs in `.agent/learning/learning.sqlite`. On the next similar situation, the stored **action narratives** that previously scored well are rendered as `[RECOMMENDED_ACTIONS]` — before the model plans, not after it fails.
+
+- **Cheap by construction.** A numpy autoencoder and a k-NN / X-Means clustering pass. It runs on any CPU, uses no GPU, downloads no model, and calls no external service. When numpy or `python3` is absent the pipeline stays idle instead of failing the turn.
+- **Unsupervised.** No labels, no reward model, no human annotation: the `[reinforcement]` score the harness already computes is the only signal.
+- **Scoped to the project.** The database lives in `.agent/`; nothing leaves the machine.
+- **Knobs.** `/polyrepl learning on|off`, `top-k <N>`, `min-samples <N>`, `mode <knn|xmeans>`, `weights <s> <t> <si>`. `strict-follow recommended_actions on` turns the advisory list into a mandatory strategy to adopt.
+
+The practical effect: the project gets better at *this project* the longer it is worked on, and the improvement costs nothing per turn.
+
+---
+
+## RLM and CLM — two state-of-the-art techniques, used natively
+
+polyrepl builds on two published research lines rather than on ad-hoc prompting.
+
+### RLM — deep, guided reflection on the current action
+
+> Alex L. Zhang, Tim Kraska, Omar Khattab. **Recursive Language Models.** arXiv:[2512.24601](https://arxiv.org/abs/2512.24601) (2025).
+
+RLM treats the prompt as part of an external environment: the model programmatically examines, decomposes, and recursively calls itself over pieces of it, and can therefore reason over inputs far larger than its window. polyrepl applies that paradigm to the turn itself — `[REFLECTION]`, `[CONTEXT]`, and `[SITUATION]` are produced by recursive sub-LLM calls over the turn's own material (instruction, script, output, state delta, environment), under explicit deadline and lease budgets so a slow provider degrades to a notice instead of stalling the session. The result is the analytical, guided reading of the current action that makes `[CONTEXT]` worth reading.
+
+### CLM — the model edits its own context window
+
+> Rulin Shao et al. **Context Language Models.** arXiv:[2609.37725](https://arxiv.org/abs/2609.37725) (2026). Implementation lineage: [`pi-clm`](https://github.com/lolipopshock/pi-clm) (`@lolipopshock/pi-clm`).
+
+A CLM mirrors the next request's context to a file the model can edit with ordinary tools; the edited version becomes the next input. Context management stops being "hope the truncation kept the right part" and becomes an explicit, inspectable edit. polyrepl implements this natively (`src/clm/`, tools `live_context`, `live_context_annotate`, `live_context_recall`, command `/clm`, `[CLM]` envelope section, `/polyrepl clm on|off`), and **yields the whole domain when the upstream `pi-clm` extension is installed** — the two never register conflicting tools. Escape hatch: `POLYREPL_CLM_PROVIDER=auto|polyrepl|pi-clm`.
+
+The payoff is the one the papers predict: fewer hallucinations and fewer failures caused by dropping relevant information mid-session, because the window is curated per turn instead of truncated blindly.
+
+---
 
 ## Installation
 
@@ -14,332 +135,257 @@ State (`AGENT_STATE`), the helper catalog, the journal, and the envelope contrac
 pi install npm:polyrepl          # from the registry (recommended)
 ```
 
-From a checkout of this repository:
+From a checkout:
 
 ```bash
 bun install && bun run build
 pi install .
 ```
 
-Runtime requirements — the package does not bundle interpreters:
+The package does not bundle interpreters. Only the backend you select has to exist, and a missing one is a one-line install hint, never a crash.
 
-| Backend | Needs |
+| Backend | Requires |
 |---|---|
 | Lua (**default**) | a `lua5.x` binary on `PATH` (`LUAREPL_LUA` overrides) |
-| Python | `python3` (3.11+) and `ipykernel` (`PYREPL_PYTHON` overrides) |
+| Python | `python3` ≥ 3.11 and `ipykernel` (`PYREPL_PYTHON` overrides) |
 | JavaScript | Node.js ≥ 18 (`POLYREPL_NODE` overrides) |
 | POSIX shell | `bash` |
-| Julia / Common Lisp | provisioned automatically (next section) |
+| Julia / SBCL | provisioned automatically (below) |
 
-The unsupervised-learning pipeline also shells out to `python3`; without it the
-pipeline stays idle instead of failing the turn. Only ONE backend is active at a
-time, and a missing interpreter is reported as a one-line install hint (RF-08)
-rather than a crash.
+The learner shells out to `python3`; without it the pipeline stays idle.
 
-### Julia and SBCL toolchains (automatic)
+### Julia and SBCL toolchains
 
-Installing the package also provisions the interpreters required by `juliaRepl`/`sbclRepl`. Three fail-soft layers:
+Installing also provisions the Julia and SBCL interpreters, fail-soft, in three layers:
 
-1. **`postinstall`** (best effort, only when npm runs lifecycle scripts): starts a detached background provisioning and returns immediately, so `pi install` never blocks on a download.
-2. **Background bootstrap on `session_start`**: applies the recorded paths and keeps provisioning when needed. Opt out with `POLYREPL_AUTOINSTALL_BINARIES=0`.
-3. **`/polyrepl binaries install|status`**: synchronous provisioning with progress, or a report of what is recorded.
+1. `postinstall` — a **detached** best-effort bootstrap; `pi install` never blocks on a download.
+2. `session_start` — applies recorded paths and resumes provisioning. Opt out with `POLYREPL_AUTOINSTALL_BINARIES=0`.
+3. `/polyrepl binaries install|status` — **synchronous** provisioning with progress, or a report.
 
-The provisioner tries the system package manager first (`brew` on macOS, `apt-get`/`dnf`/`yum` as root on Linux, `juliaup` for Julia) and falls back to pinned official tarballs (Julia 1.10.10, SBCL 2.4.0). Toolchains live outside the project (`$XDG_DATA_HOME/polyrepl/toolchains`, `%LOCALAPPDATA%\polyrepl\toolchains` on Windows) and their absolute paths are recorded in `state.json` and exported as `POLYREPL_JULIA` / `POLYREPL_SBCL`.
+The provisioner prefers the system package manager (`brew`, `apt-get`/`dnf`/`yum` as root, `juliaup`) and falls back to pinned official tarballs (Julia 1.10.10, SBCL 2.4.0). Toolchains live outside the project (`$XDG_DATA_HOME/polyrepl/toolchains`) and their paths are exported as `POLYREPL_JULIA` / `POLYREPL_SBCL`.
 
 | Variable | Effect |
 |---|---|
-| `POLYREPL_AUTOINSTALL_BINARIES=0` | Disable the background bootstrap (explicit install still works). |
-| `POLYREPL_TOOLCHAIN_DIR` | Override the toolchain directory. |
-| `POLYREPL_JULIA_URL` / `POLYREPL_SBCL_URL` | Override the pinned tarball URLs (mirrors/proxies). |
-| `POLYREPL_JULIA` / `POLYREPL_SBCL` | Point at an existing interpreter (wins over everything). |
+| `POLYREPL_AUTOINSTALL_BINARIES=0` | Disable the background bootstrap |
+| `POLYREPL_TOOLCHAIN_DIR` | Override the toolchain directory |
+| `POLYREPL_JULIA_URL` / `POLYREPL_SBCL_URL` | Override the pinned tarball URLs |
+| `POLYREPL_JULIA` / `POLYREPL_SBCL` | Use an existing interpreter (wins over everything) |
 
-Windows has no official SBCL binary in this contract: `/polyrepl binaries status` reports it as failed with the precise reason instead of guessing.
+Windows has no official SBCL binary in this contract: `binaries status` reports the precise reason instead of guessing.
 
-### Claude Code plugin
+### Claude Code and OpenCode
 
-The same engine also runs as a Claude Code plugin and shares `.agent/` state with the pi extension (details: `docs/CLAUDE_CODE_PLUGIN.md`).
+Both hosts run the same engine over an `ExtensionAPI` shim and share `.agent/` with pi.
 
 ```bash
 bun run build:claude-plugin
 claude plugin marketplace add ./
 claude plugin install polyrepl@polyrepl
 ```
-In Claude Code each polyrepl turn is drawn as one framed box per envelope section; `[INPUT]` is syntax-highlighted by the engine, `[RECOMMENDED_ACTIONS]` metric heads render as subtitles, and the model reads a compact copy without the user-facing narrative sections. Bare `/polyrepl` opens the same menu panel as pi.
-
-### OpenCode plugin
-
-The engine also runs as an OpenCode V2 plugin (server, TUI and RPC parts) sharing the same `.agent/` state (details: `docs/OPENCODE_PLUGIN.md`).
 
 ```bash
 bun run build:opencode-plugin
 cp -R plugin-opencode <project>/.opencode/plugins/polyrepl
 ```
 
+In Claude Code each turn is drawn as one framed box per envelope section, `[INPUT]` is syntax-highlighted by the engine, and the model reads a compact copy without the user-facing narrative blocks. Bare `/polyrepl` opens the same menu panel as in pi.
+
+---
+
 ## Quickstart
 
 ```
-# In a pi session:
-/polyrepl shell on           # switch to the shell REPL (the shipped default is Lua)
-/polyrepl python on          # switch to the Python REPL
-/polyrepl lua on             # switch to the Lua REPL
-/polyrepl julia on           # switch to the Julia REPL
-/polyrepl lisp on            # switch to the Common Lisp (SBCL) REPL
-
-polyrepl({ code: "AGENT_STATE['counter'] = 41" })          # runs in the active backend
+/polyrepl lua on        # default; also: python | js | julia | lisp | shell
+/polyrepl goal "port the ingestion pipeline to streaming"       # pins the objective
+polyrepl({ code: "AGENT_STATE['counter'] = (AGENT_STATE['counter'] or 0) + 1\nprint(AGENT_STATE['counter'])" })
 ```
+
+The next turn, in any backend, still sees `counter`.
+
+---
 
 ## Tools
 
-Only ONE tool is registered: `polyrepl` (RF-99). The historical per-language tool names (`pyrepl`, `luarepl`, `jsrepl`, `shellrepl`, `juliaRepl`, `sbclRepl`) still exist as internal backend modules and are NOT registered with pi — the backend is selected ONLY by the persisted language hint set with `/polyrepl <lang> on` (RF-184: there is no per-call `language` argument).
-
-### `polyrepl` — the single registered tool
+### `polyrepl` — the REPL
 
 ```
 polyrepl({
-  code: "AGENT_STATE['counter'] = AGENT_STATE.get('counter', 0) + 1\nprint(AGENT_STATE['counter'])",
+  code: "local rows = read_rows('data.csv')\nprint(#rows)",
   timeout_ms: 15_000,
+  memory_query: "what did we decide about the CSV dialect?",
 })
 ```
 
-- `AGENT_STATE` persists across turns (dict / table / object / hash-table, per backend).
-- Only printed output enters the context window (print-gating).
-- Output truncated at 50KB / 2000 lines; full output lands at `.agent/last-full-output.log`.
-- Per-turn journal at `.agent/events.log`; auditable envelope.
-
-### Turn timeout
-
-All six backends share one contract (PRE-3, RF-NARR-TOLERANCE-01): `timeout_ms` defaults to 120 000 ms and is clamped to [100, 1 800 000]. An unlabelled turn is bounded by the 60 s turn ceiling (the script gets at most 59.5 s); a `timeout_ms` above 60 000 is the explicit grant and is honored verbatim. The narrative sections (`[CONTEXT]`, `[SITUATION]`, `[REFLECTION]`) share a budget capped at 60 s (`POLYREPL_NARRATIVE_TOTAL_MS` may only lower it); the post-script part is re-anchored at script end, so a long labelled turn still gets its scored `[reinforcement]`.
-
-## Native MCP surface
-
-MCP servers configured in `.pi/mcp.json` are callable from every backend. Exactly ONE `tools/call` is allowed per `polyrepl` execution (RF-NMCP-020); discovery is free. A dispatch that failed before `tools/call` was sent (spawn, connect, `tools/list`) refunds the slot (RF-NMCP-028).
-
-| Backend | Call | Discovery |
-|---|---|---|
-| Lua / Python | `mcp.call(server, tool, args)` | `mcp.servers()`, `mcp.tools(server)` |
-| JavaScript | `await mcp.call(server, tool, args)` | `await mcp.servers()`, `await mcp.tools(server)` |
-| Julia | `mcp.call(server, tool, args)` — `args` a JSON string, `Dict` or `NamedTuple` (legacy `mcp_call`) | `mcp.servers()`, `mcp.tools(server)` |
-| Common Lisp | `(mcp:call server tool args)` — `args` a JSON string or hash-table, default `{}` (legacy `mcp-call`) | `(mcp:servers)`, `(mcp:tools server)` |
-| Shell | `mcp_call server tool '<json>'` | `mcp_servers`, `mcp_tools server` |
-
-Julia, Lisp and shell reach a per-project broker over a unix socket (token-authenticated), with a CLI fallback. Kill switches: `POLYREPL_MCP=0` disables native MCP; `POLYREPL_MCP_SOCKET=0` forces the CLI path.
-
-### Lua backend
-
-The default backend. `polyrepl({ code = "AGENT_STATE.total = 41" })` runs in a
-persistent `lua -i` process; `AGENT_STATE` is a Lua table that survives turns.
-
-### POSIX shell backend
-
-```
-/polyrepl shell on          # aliases: /polyrepl bash on, /polyrepl sh on
-polyrepl({ code: "make -j4 2>&1 | tail -20", timeout_ms?: 10000 })
-```
-
-- Persistent `bash` subprocess: plain variables, functions, aliases (`expand_aliases`) and cwd survive across turns (RF-SH-011..014).
-- `AGENT_STATE` is a bash associative array snapshotted via `declare -p` to `.agent/snapshots/agent_state.sh` after every turn and restored when bash respawns (RF-SH-010); `shopt` options and cwd round-trip too (audit P-08). It also joins the canonical cross-REPL map `.agent/snapshots/agent_state.json` (RF-XLANG-02): keys written by Lua/Python/JS/Julia/SBCL are injected before each turn (native values win) and the post-turn state is merged back, so `unset` in the shell also removes the key from the map (RF-XLANG-04).
-- Parent env is sanitized (whitelist + secret regex; TOKEN/KEY/PASSWORD never reach bash, RF-SH-029) and destructive commands (`rm -rf`, `dd of=/dev/*`, `mkfs`, `find / -delete`, `shutil.rmtree('/')`, fork bombs) are blocked unless the user arms the one-shot approval with `/polyrepl unsafe` (or passes `unsafe_confirm: true` to the direct `shellrepl` tool) — RF-SH-020/021 + audit P-07).
-- Full learner/JEV parity with the other backends: `[CONTEXT]`/`[SITUATION]`/`[RECOMMENDED_ACTIONS]`/`[LEARNING]`/`[REFLECTION]`, telemetry, pair recording and consolidation; shell failures (`command not found`, path/permission, syntax) classify as `DEGRADED`.
-- Every turn is wrapped in a monotonic `MARK_<turn>_<pid>` sentinel; timeout/abort SIGTERM/SIGKILL the whole process group (RF-SH-018, P-05). Switching off returns to Lua (`COMPLEMENT_REPL.shell`).
-
-## Cross-REPL AGENT_STATE sharing
-
-All six runtimes exchange JSON-shaped values through the raw UTF-8 map `.agent/snapshots/agent_state.json` (RF-95/RF-200/RF-XLANG-01..04). Writers merge the latest map under the sibling `.lock` directory and replace it atomically (temp + rename, mode 0600); runtime-only values (functions, cycles, NaN/Infinity, depth > 32) are omitted and a corrupt map degrades to `{}`.
-
-| Backend | Native snapshot | Mid-session refresh | Same-key precedence |
-|---|---|---|---|
-| Lua | `agent_state.lua` | respawn per turn (restore) | native > canonical |
-| Python | `agent_state.py` | respawn per turn (restore) | native > canonical |
-| JS | `agent_state.js` | pooled session: refresh before each turn (RF-XLANG-03) | canonical > native, live > canonical |
-| Julia | canonical JSON only | pooled bridge: missing-key merge per frame (RF-XLANG-03) | local > canonical |
-| SBCL | canonical JSON only | pooled bridge: missing-key merge per frame (RF-XLANG-03) | local > canonical |
-| Shell | `agent_state.sh` | pooled session: injection before each turn (RF-XLANG-02) | native > canonical |
-
-Invariants: disjoint keys are always preserved; a key dropped locally (`unset` in the shell) is removed from the canonical map by the shell bridge (other writers keep merge-only semantics); the [DUMP] section reports the canonical merge (`shared=<path> keys=N` or `shared=ERROR <reason>`) and merge failures are journaled (`shell_shared_state_merge_failed`).
-
-## Cross-REPL helper parity
-
-All six runtimes expose the same canonical helper catalog (`src/repl/helper-catalog.ts`, RF-HELPER-PARITY-01..08): `fs.read_file`, `fs.write_file`, `fs.ls`, `json.encode`, `json.decode`, `json.pretty`, `path.join`, `path.basename`, `path.dirname`, `sh.run`, `sh.has`, `crypto.sha256` and `crypto.random_uuid`. Lua/Python/JS use the `helpers.<pack>.<fn>` namespace; Julia aliases `PolyreplHelpers` as `helpers` in `Main`; SBCL defines dotted symbols plus the historical bare names; the shell bundle mirrors the Lua pack set (`fs`, `json`, `path`, `sh`, `state`, `time`, `sys`, `proc`, `bench`, `crypto`).
-
-The native symbol per backend and the per-helper guarantees are recorded in **`docs/HELPERS_PARITY.md`**; `tests/unit/repl/helper-parity.test.ts` fails by name when any backend is missing a catalogued helper. Python packs whose optional third-party dependency is absent stay registered and degrade with a clear `RuntimeError` (`RF-HELPER-AVAIL`) instead of vanishing from `helpers.*`.
-
-Every backend also exposes runtime discovery: `helpers.catalog` / `helpers.list [pack]` / `helpers.search <keyword>` / `helpers.help <name>` (Lua, Python, JS and Julia return values; SBCL and the POSIX shell print text). In SHREPL the discovery functions introspect the loaded `*.sh` packs at runtime — no host round trip.
-
-## Web search (`web.search`, Lua helper)
-
-`web.search(query, n)` needs **no installation and no key**: it fetches DuckDuckGo's HTML results through the
-[Jina Reader](https://jina.ai/reader) proxy (`r.jina.ai`) with `curl`. Both are remote third-party services —
-nothing of theirs is bundled or redistributed by polyrepl.
-
-| Setting | Effect |
+| Parameter | Meaning |
 |---|---|
-| *(nothing)* | Anonymous access. Jina documents ~20 requests/minute per IP without a key, and a keyless IP can be blocked for a while (the helper then answers `403`/`429` and says so). |
-| `JINA_API_KEY=<key>` | Sent as `Authorization: Bearer <key>`; Jina then rate-limits per key instead of per IP. Create a key on jina.ai. |
+| `code` | Script executed on the **active** backend |
+| `timeout_ms` | Per-turn timeout in ms. Default 120 000; clamped to [100, 1 800 000]. An unlabelled turn is bounded by the 60 s ceiling; a value above 60 000 is an explicit grant and is honoured |
+| `memory_query` | ≤ 500 chars. A question about anything in the stored memory; answered in `[MEMORY]` on the same turn |
 
-Third-party terms (checked 2026-11-21, not legal advice — read the current texts before relying on them):
-Jina states the Reader is free and keyless, and that its *free trial key* is for non-commercial use only; DuckDuckGo
-has no official web-search API (its Instant Answer API is not a SERP), its Acceptable Use Policy applies, and its HTML
-endpoint is unofficial and actively rate-limited. Use `web.search` for interactive agent work, keep volume low, and
-use a paid search API (e.g. Brave Search API, which no longer offers a free tier to new users) for production or
-commercial automation. The integration test `helpers-web-relevance` calls these services live, so it can fail while
-they block your IP.
+There is no `language` parameter. The backend is decided **exclusively** by the persisted hint written by `/polyrepl <lang> on` (RF-184) — no content sniffing, no per-call override. Sending Lua to a Python-active REPL is a syntax error, by design.
+
+Output is truncated at 50 KB / 2000 lines; the complete output is written to `.agent/last-full-output.log`.
+
+### CLM tools
+
+Registered only when polyrepl owns the CLM domain (i.e. `pi-clm` is not installed): `live_context`, `live_context_annotate`, `live_context_recall`.
+
+---
 
 ## The `/polyrepl` meta-command
 
 | Subcommand | Effect |
 |---|---|
-| `/polyrepl` (no args) | Localized menu: version, live status, subdomain list. |
-| `/polyrepl <lang> on\|off` | Switch the active backend: `lua`, `python`, `js` (`javascript`), `julia`, `lisp`, `shell` (`bash`, `sh`). Auto-exclusive. |
-| `/polyrepl on\|off` | Add / remove the `polyrepl` tool itself (RF-189; lockout guard keeps a usable tool set). |
-| `/polyrepl goal <TEXT>\|status\|clear` | Set, inspect or release the single ACTIVE GOAL that constrains every execution. |
-| `/polyrepl builtin on\|off` | Restore / remove pi built-in tools. |
-| `/polyrepl extension on\|off` | Restore / remove tools from other extensions/MCP. |
-| `/polyrepl locale [<id>]` | List or switch the UI locale (`en-us`, `pt-br`). |
-| `/polyrepl learning on\|off` \| `top-k <N>` \| `min-samples <N>` \| `mode <knn\|xmeans>` | Unsupervised learner (ON by default) and its knobs. |
-| `/polyrepl reflection on\|off` | The `[REFLECTION]` section. |
-| `/polyrepl strict-follow [reflection\|recommended_actions] on\|off` | Make the closing notice mandatory instead of advisory. |
-| `/polyrepl libraries install\|status` | Synchronous library provisioning. |
-| `/polyrepl binaries install\|status` | Synchronous Julia/SBCL toolchain provisioning. |
-| `/polyrepl caps [learn\|json]` | Capability index. |
-| `/polyrepl clm on\|off` | CLM learner flag. |
-| `/polyrepl unsafe` | Arm ONE destructive turn (shell gate, `destructiveHint` MCP tools). |
-| `/polyrepl probe narrative` | Run the narrative provider matrix and write `.agent/probe/<ts>.json`. |
+| `/polyrepl` | Localized menu: version, live status, subdomains |
+| `/polyrepl lua\|python\|js\|julia\|lisp\|shell on\|off` | Switch the active backend (auto-exclusive) |
+| `/polyrepl on\|off` | Add / remove the `polyrepl` tool itself (lockout guard keeps a usable tool set) |
+| `/polyrepl goal <text>\|status\|clear` | Set, inspect, release the active goal that constrains every execution |
+| `/polyrepl builtin on\|off` | Restore / remove pi built-in tools |
+| `/polyrepl extension on\|off` | Restore / remove tools from other extensions/MCP |
+| `/polyrepl locale [en-us\|pt-br]` | List or switch the UI locale |
+| `/polyrepl learning on\|off` \| `top-k <N>` \| `min-samples <N>` \| `mode <knn\|xmeans>` \| `weights <s> <t> <si>` | Learner and its knobs |
+| `/polyrepl reflection on\|off` | The `[REFLECTION]` section |
+| `/polyrepl async on\|off` | 40 s window + job lane for long scripts |
+| `/polyrepl strict-follow [reflection\|recommended_actions] on\|off` | Make the closing notice mandatory instead of advisory |
+| `/polyrepl libraries install\|status` | Synchronous library provisioning |
+| `/polyrepl binaries install\|status` | Synchronous Julia/SBCL toolchain provisioning |
+| `/polyrepl caps [learn\|json]` | Capability index |
+| `/polyrepl clm on\|off` | CLM flag |
+| `/polyrepl unsafe` | Arm ONE destructive turn (shell gate, `destructiveHint` MCP tools) |
+| `/polyrepl probe narrative` | Run the narrative provider matrix, write `.agent/probe/<ts>.json` |
 
-Aliases: `on` ⇄ `activate`, `off` ⇄ `deactivate`. Authoritative inventory: `src/tools/builtin-toggle.ts`.
+`on` ⇄ `activate`, `off` ⇄ `deactivate`. Authoritative router: `src/tools/builtin-toggle.ts`.
 
-## Envelope (identical for all six backends)
+---
 
-```
-[ENV]       lang=python py=<v> ipykernel=<v> jc=<v> zmq=<v> rep=<bridge>
-            OR lua=<version> rep="<interp> -i" luarepl=<version>
-[HELPERS]   one-shot helper catalog (re-armed on session_start / session_compact)
-[STATE]     AGENT_STATE keys: <list> (N entries, AGENT_VERSION=<n>)
-[INPUT]     <executed script>
-[OUTPUT]    <stream + execute_result + error in arrival order>
-[REFLECTION] execution reflection (sub-LLM generated or degradation notice)
-[CONTEXT]   rolling session context — context_general only
-[DUMP]      path=<abs> bytes=<n> keyCount=<k>  |  [DUMP][ERROR] <reason>
-[END]
-```
+## Backends
 
-## Python REPL backend (M3b)
+| Backend | Binary | Sentinel | Native state |
+|---|---|---|---|
+| POSIX shell | `bash` | `MARK_<turn>_<pid>` | bash associative array → `declare -p` |
+| Lua | `lua` 5.x | `<<LUAREPL:n:KIND:payload>>` | Lua table |
+| Python | `python3` ≥ 3.11 + `ipykernel` | `<<PYREPL:n:KIND:payload>>` over ZMQ | kernel global dict |
+| JavaScript | `node` ≥ 18 | `<<JSREPL:n:KIND:payload>>` | `globalThis.AGENT_STATE` |
+| Julia | `julia` ≥ 1.10 | `<<JULIAREPL:n:KIND:payload>>` | `Dict{String,Any}` |
+| Common Lisp | `sbcl` ≥ 2.4 | `<<LISPREPL:n:KIND:payload>>` | `*agent-state*` hash-table |
 
-`pyrepl` spawns `bridge.py` — a thin ZeroMQ-aware Python bridge — which launches an `ipykernel` subprocess, signs the Jupyter connection file with `hmac-sha256`, and runs every user turn inside that kernel.
+All six share one turn pipeline (`src/tools/turn-pipeline.ts`) and the same envelope, helper catalog, journal, learner, and state contract. Timeout and abort SIGTERM/SIGKILL the whole process group.
 
-### Discovery (RF-79)
+### Cross-runtime helpers
 
-`PYREPL_PYTHON=/path/to/python` overrides the resolver. Otherwise the bridge looks for a `uv`-managed interpreter pinned in `src/python/requirements.txt`, then falls back to system `python3`. Hermetic CI: `PYREPL_UV_NO_DOWNLOAD=1` (refuse uv downloads).
+The canonical catalog (`src/repl/helper-catalog.ts`) is identical in all six runtimes: `fs.read_file`, `fs.write_file`, `fs.ls`, `json.encode`, `json.decode`, `json.pretty`, `path.join`, `path.basename`, `path.dirname`, `sh.run`, `sh.has`, `crypto.sha256`, `crypto.random_uuid`. Lua/Python/JS expose them as `helpers.<pack>.<fn>`; Julia aliases `PolyreplHelpers` as `helpers`; SBCL defines dotted symbols plus the historical bare names; the shell bundle mirrors the pack set (`fs`, `json`, `path`, `sh`, `state`, `time`, `sys`, `proc`, `bench`, `crypto`). All six also expose runtime discovery: `helpers.catalog`, `helpers.list [pack]`, `helpers.search <kw>`, `helpers.help <name>`.
 
-### Wire protocol (RF-80)
+A pack whose optional dependency is missing stays registered and raises a clear error instead of vanishing.
 
-- TS ↔ bridge: one hex-framed JSON command per physical line (`<<PYREPL:CMD:HEX>>`).
-- bridge ↔ kernel: standard Jupyter `execute_request` / iopub.
-- Each kernel turn is keyed by a fresh nonce; the bridge routes iopub messages back as `<<PYREPL:NONCE:MSG:HEX>>`, `<<PYREPL:NONCE:RET:HEX>>`, or `<<PYREPL:NONCE:OK>>`.
+### Native MCP
 
-### State persistence
+MCP servers configured in `.pi/mcp.json` are callable from every backend. Exactly **one** `tools/call` per `polyrepl` execution (discovery is free; a dispatch that fails before sending the call refunds the slot).
 
-- `AGENT_STATE` survives across turns inside the kernel process (RF-82).
-- `persistSnapshot()` writes `agent_state.py` (native repr) and optionally `agent_state.json` (canonical exchange, shared with the Lua backend). The host enforces `0600` on both files (RNF-24).
-- On kernel restart the bridge emits `<<PYREPL:NOTICE:kernel restarted>>` (RF-86); the next turn restores `AGENT_STATE` from the most recent snapshot and prepends a `kernel restarted` notice.
+| Backend | Call |
+|---|---|
+| Lua / Python | `mcp.call(server, tool, args)` |
+| JavaScript | `await mcp.call(server, tool, args)` |
+| Julia | `mcp.call(server, tool, args)` — JSON string, `Dict` or `NamedTuple` |
+| Common Lisp | `(mcp:call server tool args)` |
+| Shell | `mcp_call server tool '<json>'` |
 
-### Errors
+Julia, Lisp and shell reach a per-project broker over a token-authenticated unix socket, with a CLI fallback. Kill switches: `POLYREPL_MCP=0`, `POLYREPL_MCP_SOCKET=0`.
 
-Classified as `[SYNTAX]` (SyntaxError / IndentationError / TabError) or `[RUNTIME]` (anything else), with the native traceback inlined.
+### `web.search`
 
-### Caveats
+`web.search(query, n)` needs no install and no key: it fetches DuckDuckGo HTML results through the [Jina Reader](https://jina.ai/reader) proxy (`r.jina.ai`) with `curl`. Both are third-party remote services — nothing of theirs is bundled. Anonymous use is rate-limited per IP; `JINA_API_KEY` moves the limit to per-key. DuckDuckGo has no official search API and its HTML endpoint is unofficial: keep volume low, and use a paid API for production automation. The live integration test can fail when either service blocks your IP.
 
-- The first user turn after a kernel (re)start may take a few hundred milliseconds to warm the kernel; subsequent turns are sub-100 ms.
-- `persistSnapshot()` against a freshly-active kernel may briefly time out at 60 s (open RF-82 follow-up).
+---
 
-## Lua REPL backend
+## Learning pipeline
 
-`luarepl` spawns the pure Lua interpreter in `-i` mode with a per-turn sentinel-nonce protocol. `AGENT_STATE` is a Lua table; helpers live in `src/lua/helpers/*.lua`.
+| Stage | What happens |
+|---|---|
+| Telemetry | Each turn records the action, the environment, the outcome, and the `[reinforcement]` score |
+| Encode | Narratives → latent vectors (autoencoder, numpy; optional Keras) |
+| Cluster | k-NN or X-Means over the situation universe |
+| Pair | `(env_id, action_id, score)` → `.agent/learning/learning.sqlite` |
+| Recommend | Top-K pairs for the current situation → `[RECOMMENDED_ACTIONS]` |
+| Consolidate | Periodic compaction of the store, off the turn's critical path |
+
+The score is mandatory: pairs whose score is absent or out of range are rejected, never coerced.
+
+---
 
 ## Architecture
 
 | Layer | File(s) |
 |---|---|
-| Tool definitions | `src/tools/{luarepl,pyrepl}.ts`, `src/tools/{builtin,extension,repl}-toggle.ts` |
-| Backend seam (InterpreterBackend) | `src/repl/backend.ts` |
-| Lua backend | `src/repl/backend-lua.ts` |
-| Python/Jupyter backend | `src/repl/backend-python.ts`, `src/python/bridge.py` |
-| Julia backend | `src/repl/julia-session.ts`, `src/julia/bridge.jl` |
-| Common Lisp (SBCL) backend | `src/repl/sbcl-session.ts`, `src/sbcl/bridge.lisp` |
-| Shell backend | `src/repl/backend-shell.ts`, `src/shell/bridge.mjs` |
-| JavaScript backend (JSREPL) | `src/repl/backend-js.ts`, `src/js/bridge.mjs` (Node.js >= 18) |
-| Session orchestrator | `src/repl/session.ts` |
-| Wire codecs | `src/repl/protocol.ts` (Lua), `src/repl/jupyter-wire.ts` (Python) |
-| Envelope + reflection + context | `src/repl/{envelope,reflection,context}.ts` |
-| RLM (sub-LLM, chunking, JIT, memory) | `src/rlm/*.ts` |
-| WASM core (pure domain, Rust) | `crates/polyrepl-core/` -> `assets/polyrepl_core.wasm`, bridged by `src/wasm/*.ts` |
-| Output truncation (50KB/2000-line cap) | `src/repl/truncate.ts` |
-| Entry point | `src/index.ts` (registers the `polyrepl` tool + the `/polyrepl` command) |
-| Unsupervised learner | `src/python/learning/*.py` -> `.agent/learning/learning.sqlite` (the only store) |
+| Entry point | `src/index.ts` (registers `polyrepl`, the CLM surface, `/polyrepl`, `/clm`) |
+| Tool contract | `src/tools/polyrepl.ts` |
+| Turn pipeline (all six backends) | `src/tools/turn-pipeline.ts` |
+| Backend adapters | `src/tools/{luarepl,pyrepl,jsrepl,juliaRepl,sbclRepl,shellrepl}.ts` |
+| Backend seam (`InterpreterBackend`) | `src/repl/backend.ts` + `src/repl/backend-{lua,python,js,shell}.ts` |
+| Julia / SBCL sessions | `src/repl/julia-session.ts`, `src/repl/sbcl-session.ts` |
+| Bridges | `src/python/bridge.py`, `src/js/bridge.mjs`, `src/julia/bridge.jl`, `src/sbcl/bridge.lisp`, `src/shell/bridge.mjs` — Lua needs none (bare `lua -i` + `src/lua/helpers/*.lua`) |
+| Envelope, reflection, context | `src/repl/{envelope,reflection,context,situation}.ts` |
+| State, truncation, journal | `src/repl/{agent-state,session,truncate,journal}.ts` |
+| RLM | `src/rlm/*` |
+| CLM | `src/clm/*` |
+| Learner | `src/python/learning/*` |
+| MCP bridge | `src/mcp/*` |
+| WASM core | `crates/polyrepl-core/` → `assets/polyrepl_core.wasm`, bridged by `src/wasm/*` |
+| Hosts | `src/claude/*`, `src/opencode/*` |
 
-### WASM core (ADR-0025)
+> Note: `InterpreterBackend` is implemented today by shell, Lua, Python and JavaScript. Julia and Common Lisp/SBCL still run their own session lifecycle alongside it; do not assume the seam is uniform.
 
-The extension's PURE domain logic — the REPL framing protocol, the envelope builder,
-the chunking strategies, the output truncation, the narrative fallback and the message catalogs — is compiled
-from Rust to a `wasm32-unknown-unknown` module and shipped as `dist/polyrepl_core.wasm`.
+### WASM core
+
+Pure domain logic — framing, envelope building, chunking, truncation, narrative fallback, message catalogs — is compiled from Rust to `wasm32-unknown-unknown` and shipped as a committed artifact.
 
 | Property | Value |
 |---|---|
-| Host imports | **zero** (no WASI, no `wasmtime`, no runtime dependency) |
-| Instantiation | 0.12 ms (plain `WebAssembly.instantiate`) |
-| Conformance | 63 golden cases replayed by `cargo test` AND by the shipped binary |
-| Fallback | the TypeScript implementation (the executable specification) |
+| Host imports | zero (no WASI, no runtime dependency) |
+| Golden conformance cases | 65, replayed by `cargo test` and by the shipped binary |
+| Fallback | the TypeScript implementation, which is the executable specification |
+| Build required by consumers | none |
 
-The core is OPTIONAL: a missing or corrupt binary degrades to the TypeScript path
-and the session never breaks. Consumers never need a compiler — the artifact is
-committed and copied into `dist/` by the build.
+A missing or corrupt binary degrades to the TypeScript path; the session never breaks.
+
+---
 
 ## Development
 
 | Command | Action |
 |---|---|
 | `bun run test` | vitest suite (unit + integration, real spawn) |
-| `bunx tsc --noEmit` | lint (0 errors / 0 warnings gate) |
+| `bun run lint` | `tsc --noEmit` (0 errors / 0 warnings gate) |
 | `bun run build` | build to `dist/` (no Rust required) |
-| `bun run build:wasm` | rebuild the WASM core (requires Rust; optional) |
-| `bun run test:wasm` | the Rust core's own tests + the golden-corpus replay |
-| `bun run gen:wasm-golden` | regenerate the golden-vector corpus from the TypeScript spec |
-| `bun run bench:startup` | measure the extension's startup cost (pi A/B + `PI_TIMING`) |
-| `bun run smoke` | smoke (`pi -e ./dist/index.js --print "smoke: list your tools"`) |
+| `bun run smoke` | `pi -e ./dist/index.js --print "smoke: list your tools"` |
+| `bun run build:wasm` | rebuild the WASM core (requires Rust) |
+| `bun run test:wasm` | Rust unit tests + golden-corpus replay |
+| `bun run gen:wasm-golden` | regenerate the golden corpus from the TypeScript spec |
+| `bun run audit:requirements` | RF/RNF traceability gate |
+| `bun run bench:startup` | startup cost (pi A/B + `PI_TIMING`) |
 | `bun run bench` | OOLONG-lite benchmark |
+| `bash e2e/install/run.sh [pi\|claude\|opencode]` | install the packed tarball in a virgin container per host and assert the agent registers and executes `polyrepl` |
 
-Traceable requirements: [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md). Project directives: [`AGENTS.md`](AGENTS.md).
+Tests: 558 files, zero `.skip` / `.todo` / `.only`. Traceable requirements live in [`tests/REQUIREMENTS.md`](tests/REQUIREMENTS.md).
 
-## Versioning
+---
 
-Colocated repo (`jj git init --colocate`). The agent uses **jj** exclusively; `git` is the user's tool.
+## Known limitations
 
-Current release: **1.0.3** (public API declared stable in 1.0.0) — see [CHANGELOG.md](CHANGELOG.md). The `package.json` version is the single source of truth (RF-96).
+- The first turn after a Python kernel (re)start pays a warm-up of a few hundred ms; later turns are sub-100 ms.
+- `persistSnapshot()` against a freshly active kernel can hit its 60 s ceiling (open follow-up to RF-82).
+- Narrative sections are bounded by a shared budget (`POLYREPL_NARRATIVE_TOTAL_MS` can only lower it); a slow or unavailable provider yields a degradation notice, not a retry loop.
+- Without `python3` the learner is inert; without numpy the encoder falls back to a pure-Python path and slows down.
+- `web.search` depends on two third-party services that may rate-limit or block an IP.
+- Windows: no official SBCL binary in the provisioning contract.
+
+---
+
+## Versioning and license
+
+Current release **1.1.0** — `package.json` is the single source of truth; see [CHANGELOG.md](CHANGELOG.md). The tool contract, the `/polyrepl` meta-command, and the envelope sections are the public API (SemVer rule 5). The repository is a colocated jj/git repo: the agent uses `jj`, `git` is the user's tool.
+
+MIT — see [LICENSE](LICENSE).
 
 ## Language
 
-All authored content (code, comments, docs, commit messages, envelopes) MUST be in American English (en-US). See AGENTS.md Restriction 13.
-
-## REPL Backends
-
-`polyrepl` ships adapters for six REPL languages:
-
-| Backend | Binary | Sentinel | State format |
-|---|---|---|---|
-| Shell | `bash` | `MARK_<turn>_<pid>` | `declare -p` snapshot → JSON |
-| Lua | `lua` (any 5.x) | `<<LUAREPL:n:KIND:payload>>` | `AGENT_STATE={k=v,...}` |
-| Python | `python3` (3.11+) | `<<PYREPL:n:KIND:payload>>` via ZMQ | JSON via `_pyrepl_state` |
-| JavaScript | `node` (18+) | `<<JSREPL:n:KIND:payload>>` | JSON via `globalThis.AGENT_STATE` |
-| Julia | `julia` (1.10+) | `<<JULIAREPL:n:KIND:payload>>` | `Dict{String,Any}` → JSON |
-| SBCL (Common Lisp) | `sbcl` (2.4+) | `<<LISPREPL:n:KIND:payload>>` | `*agent-state*` hash-table → JSON |
-
-All backends persist to the same canonical `AgentStateDocument` JSON in `.agent/agent_state.json` (see `src/repl/agent-state.ts`). The host invokes each REPL via `src/<lang>/bridge.<ext>` (e.g. `src/julia/bridge.jl`, `src/sbcl/bridge.lisp`).
-
-Switch backends at runtime with:
-- `/polyrepl lua on` / `off`
-- `/polyrepl python on` / `off`
-- `/polyrepl js on` / `off`
-- `/polyrepl julia on` / `off`
-- `/polyrepl lisp on` / `off`
-- `/polyrepl shell on` / `off`
-
-Note: Julia and SBCL are provisioned automatically (see Installation) or taken from `POLYREPL_JULIA` / `POLYREPL_SBCL` / `PATH`.
+All authored content (code, comments, documentation, commit messages, envelopes) is in American English (en-US). The runtime UI locale (`en-us`, `pt-br`) is a separate, user-facing setting.
