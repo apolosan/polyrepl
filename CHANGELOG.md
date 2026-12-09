@@ -1,4 +1,7 @@
 ## [Unreleased]
+## [1.1.2] - 2026-12-09
+### Fixed
+- **Manifest violated the host-dependency contract, so every session loaded with a warning and the pi gallery never listed the package** — `@sinclair/typebox` and `typebox` sat in `dependencies`, which `docs/packages.md` forbids for host-provided packages and `HOST_PROVIDED_EXTENSION_PACKAGES` (pi's `resource-loader`) flags. Both moved to `peerDependencies` with a `"*"` range (kept in `devDependencies` for local builds), and `dependencies` is now empty: the pi loader no longer reports the duplicate-module warning. The npm `description` also drops the internal requirement id.
 ## [1.1.1] - 2026-12-09
 ### Fixed
 - **Published metadata pointed at a repository that does not exist** — `repository.url`, `homepage` and `bugs.url` named `github.com/einar/polyrepl` (HTTP 404); the source lives at `github.com/apolosan/polyrepl`. The pi package gallery renders those fields verbatim, so every visitor landed on a dead repository link. No API or behavior change.
