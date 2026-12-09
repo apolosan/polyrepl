@@ -12,6 +12,8 @@
 //   6. ~/.claude.json projects[<root>].mcpServers (local)
 //   7. <root>/.mcp.json (project)
 //   8. ~/.claude.json mcpServers (user)
+//   then, below everything, OpenCode's sources (RF-OC-MCPCFG), `mcp.servers` (V2) or `mcp` (V1):
+//   9. <root>/.opencode/opencode.json(c)  10. <root>/opencode.json(c)  11. ~/.config/opencode/opencode.json(c)
 //
 // pi parity: an entry without `command`, `url` or `type` is an OVERRIDE-ONLY
 // entry — it mutates `enabled`/`exposure`/`directTools` of the lower-precedence
@@ -127,6 +129,55 @@ function expandRecord(
   return out;
 }
 
+/** JSONC -> JSON: comments outside strings removed, trailing commas dropped. */
+function stripJsonc(text: string): string {
+  let out = "";
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (inStr) {
+      out += c;
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; out += c; continue; }
+    if (c === "/" && text[i + 1] === "/") { while (i < text.length && text[i] !== "\n") i++; out += "\n"; continue; }
+    if (c === "/" && text[i + 1] === "*") { i += 2; while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++; i++; continue; }
+    out += c;
+  }
+  // shortcut: a ",}" / ",]" sequence inside a string value is also rewritten; none in MCP configs so far.
+  return out.replace(/,(\s*[}\]])/g, "$1");
+}
+
+/** OpenCode `{env:VAR}` placeholders -> this loader's `${VAR}` (expanded in env/headers only). */
+function fromOpenCodeEnv(record: unknown): Record<string, string> | undefined {
+  if (!record || typeof record !== "object") return undefined;
+  return Object.fromEntries(Object.entries(record as Record<string, unknown>).map(([k, v]) => [k, String(v).replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "${$1}")]));
+}
+
+/** OpenCode server map (V2 `mcp.servers`, V1 `mcp`) -> this loader's entry shape. */
+function openCodeServers(parsed: unknown): Record<string, unknown> | undefined {
+  const mcp = (parsed as { mcp?: Record<string, unknown> } | null | undefined)?.mcp;
+  if (!mcp || typeof mcp !== "object") return undefined;
+  const map = (mcp.servers && typeof mcp.servers === "object" ? mcp.servers : mcp) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(map)) {
+    const v = value as Record<string, unknown> | null;
+    if (!v || typeof v !== "object" || (v.type !== "local" && v.type !== "remote")) continue;
+    const enabled = v.disabled !== true && v.enabled !== false;
+    if (v.type === "remote") {
+      out[name] = { type: "remote", url: v.url, headers: fromOpenCodeEnv(v.headers), enabled };
+      continue;
+    }
+    const cmd = Array.isArray(v.command) ? v.command.map(String) : typeof v.command === "string" ? [v.command] : [];
+    out[name] = { command: cmd[0], args: cmd.slice(1), env: fromOpenCodeEnv(v.environment), cwd: v.cwd, enabled };
+  }
+  return out;
+}
+
 function isOverrideOnly(raw: Record<string, unknown>): boolean {
   return raw.command === undefined && raw.url === undefined && raw.type === undefined;
 }
@@ -224,7 +275,22 @@ export function loadMcpConfig(opts: LoadMcpConfigOptions): McpConfigResult {
   const mcpServersOf = (parsed: unknown): unknown => (parsed as { mcpServers?: unknown } | null | undefined)?.mcpServers;
   const claudeUserFile = path.join(home, ".claude.json");
   const claudeUser = parseJson(claudeUserFile) as { projects?: Record<string, unknown> } | undefined;
+  // RF-OC-MCPCFG-01..06: OpenCode's servers sit below every other source (global < project < .opencode/).
+  const parseJsonc = (filePath: string): unknown => {
+    const text = readFile(filePath);
+    if (text === null) return undefined;
+    try {
+      return JSON.parse(stripJsonc(text));
+    } catch {
+      warnings.push(`mcp: ${filePath}: malformed JSON (skipped)`);
+      return undefined;
+    }
+  };
+  const openCodeDir = path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode");
+  const openCodeFiles = [openCodeDir, projectRoot, path.join(projectRoot, ".opencode")]
+    .flatMap((dir) => ["opencode.json", "opencode.jsonc"].map((f) => path.join(dir, f)));
   const sources: Array<{ filePath: string; servers: unknown }> = [
+    ...openCodeFiles.map((filePath) => ({ filePath, servers: openCodeServers(parseJsonc(filePath)) })),
     { filePath: claudeUserFile, servers: mcpServersOf(claudeUser) },
     { filePath: path.join(projectRoot, ".mcp.json"), servers: mcpServersOf(parseJson(path.join(projectRoot, ".mcp.json"))) },
     { filePath: `${claudeUserFile}#projects`, servers: mcpServersOf(claudeUser?.projects?.[projectRoot]) },

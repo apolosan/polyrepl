@@ -124,41 +124,53 @@ helpers.def("web", "search", "Search the web: returns {title,url,snippet}[]. Use
   -- datacenter hosts; output is markdown, parsed in pure Lua.
   -- RF-WEBSEARCH-01: an OPTIONAL JINA_API_KEY authenticates the request (jina rate-limits per key instead of
   -- per IP once one is sent; keyless access keeps working, rate-limited per IP).
+  -- RF-WEBSEARCH-03: `lite` first — through jina the `html` endpoint now answers DuckDuckGo's bot
+  -- challenge (a captcha page with zero results), while `lite` still returns real SERPs.
   local opts = { timeout = 40 }
   local jina_key = (os.getenv("JINA_API_KEY") or ""):match("^%s*(.-)%s*$")
   if jina_key ~= "" then opts.headers = { Authorization = "Bearer " .. jina_key } end
-  local html, err = _G.web.fetch("https://r.jina.ai/https://html.duckduckgo.com/html/?q=" .. encoded, opts)
-  if err then
-    -- RF-WEBSEARCH-02: a 403/429 means the keyless upstream throttled or blocked this IP; say how to get out.
-    local hint = ""
-    if tostring(err):find("403", 1, true) or tostring(err):find("429", 1, true) then
-      hint = " (keyless jina access is rate-limited per IP and can be blocked; set JINA_API_KEY to authenticate, or retry later)"
-    end
-    return nil, "web.search failed: " .. err .. hint
-  end
   local results = {}
   local seen = {}
-  local last = nil
-  for tt, u in html:gmatch("%[([^%]]+)%]%(([^%)]+)%)") do
-    if not tt:find("![Image", 1, true) and u:find("uddg=", 1, true) then
-      local real = u:match("uddg=([^&]+)")
-      if real then
-        real = real:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
-        if real:match("^https?://") then
-          local title = tt:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-          if not seen[real] and title ~= "" then
-            if #title > 40 and last and last.snippet == "" then
-              last.snippet = title -- long link text = the result snippet
-            else
-              seen[real] = true
-              last = { title = title, url = real, snippet = "" }
-              results[#results + 1] = last
+  local first_err = nil
+  for _, endpoint in ipairs({ "https://lite.duckduckgo.com/lite/?q=", "https://html.duckduckgo.com/html/?q=" }) do
+    if #results == 0 then
+      local html, err = _G.web.fetch("https://r.jina.ai/" .. endpoint .. encoded, opts)
+      if err then
+        first_err = first_err or err
+      else
+        local last = nil
+        for tt, u in html:gmatch("%[([^%]]+)%]%(([^%)]+)%)") do
+          if not tt:find("![Image", 1, true) and u:find("uddg=", 1, true) then
+            local real = u:match("uddg=([^&]+)")
+            if real then
+              real = real:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+              if real:match("^https?://") then
+                local title = tt:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+                if not seen[real] and title ~= "" then
+                  if #title > 40 and last and last.snippet == "" then
+                    last.snippet = title -- long link text = the result snippet
+                  else
+                    seen[real] = true
+                    last = { title = title, url = real, snippet = "" }
+                    results[#results + 1] = last
+                  end
+                end
+              end
             end
           end
         end
       end
     end
   end
+  if #results == 0 and first_err then
+    -- RF-WEBSEARCH-02: a 403/429 means the keyless upstream throttled or blocked this IP; say how to get out.
+    local hint = ""
+    if tostring(first_err):find("403", 1, true) or tostring(first_err):find("429", 1, true) then
+      hint = " (keyless jina access is rate-limited per IP and can be blocked; set JINA_API_KEY to authenticate, or retry later)"
+    end
+    return nil, "web.search failed: " .. first_err .. hint
+  end
+
   -- RF-52: relevance guard -- drop anomaly/ads blocks that carry none of the
   -- query tokens (4+ chars); the search must return useful results or fewer,
   -- never junk.

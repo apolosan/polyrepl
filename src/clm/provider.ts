@@ -25,6 +25,7 @@ export type ClmOwner = "polyrepl" | "pi-clm";
 export type ClmProviderSource =
   | "env-override"
   | "host-claude-code"
+  | "host-opencode"
   | "detected-tool-registration"
   | "detected-pi-clm"
   | "default";
@@ -167,6 +168,10 @@ export function resolveClmProvider(input: ClmProviderInput): ClmProviderResoluti
   // polyrepl always owns the domain (its own live_context* tools are not a foreign claim).
   if (input.env?.POLYREPL_HOST === "claude-code") {
     return resolution("polyrepl", "host-claude-code", "Claude Code host — pi-clm cannot load here; polyrepl owns CLM", flag);
+  }
+  // RF-OC-CLM-OWN-01: same rule inside the OpenCode server.
+  if (input.env?.POLYREPL_HOST === "opencode") {
+    return resolution("polyrepl", "host-opencode", "OpenCode host — pi-clm cannot load here; polyrepl owns CLM", flag);
   }
   const override = (input.env?.POLYREPL_CLM_PROVIDER ?? "auto").trim().toLowerCase();
   if (override === "pi-clm") {

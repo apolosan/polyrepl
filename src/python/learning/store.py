@@ -88,6 +88,10 @@ class Store:
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
         self._migrate()
+        # RF-AE-LOAD-07: a NEW database is born in the current latent space; an existing one without the
+        # stamp predates the encoder fix and is marked "1" so universes.reencode_legacy_latents rewrites it.
+        if self.get_meta(config.LATENT_SPACE_KEY) is None:
+            self.set_meta(config.LATENT_SPACE_KEY, config.LATENT_SPACE_VERSION if first else "1")
         if first:
             try:
                 os.chmod(self.db_path, 0o600)

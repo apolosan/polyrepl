@@ -1,8 +1,18 @@
 {
   "name": "polyrepl",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "type": "module",
-  "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; the JavaScript REPL is the default everywhere (RF-140).",
+  "license": "MIT",
+  "author": "polyrepl contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/einar/polyrepl.git"
+  },
+  "homepage": "https://github.com/einar/polyrepl#readme",
+  "bugs": {
+    "url": "https://github.com/einar/polyrepl/issues"
+  },
+  "description": "pi extension: polyglot REPL execution environment (Shell + Lua + Python + JavaScript + Julia + Common Lisp) with persistent agent state, print-gating, and episodic memory. Switches via /polyrepl; the Lua REPL is the shipped default (RF-140, amended 2026-11-20).",
   "keywords": [
     "pi-package",
     "pi-extension",
@@ -49,11 +59,15 @@
     "bench:startup": "bun run bench/pi-startup.bench.ts",
     "smoke": "pi -e ./dist/index.js --print \"smoke: list your tools\"",
     "test:all": "bun run test && bun run test:py",
-    "build:claude-plugin": "bun run build && node scripts/build-claude-plugin.mjs"
+    "build:claude-plugin": "bun run build && node scripts/build-claude-plugin.mjs",
+    "build:opencode-plugin": "bun run build && node scripts/build-opencode-plugin.mjs"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "@sinclair/typebox": "*"
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.32.37",
+    "typebox": "^1.3.7"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "*",

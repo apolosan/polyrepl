@@ -114,7 +114,7 @@ export function toMcpInputSchema(schema: Schema | undefined): Schema {
 const userFacing = (notices: Notice[]) => notices.map((n) => n.message).filter(Boolean).join("\n");
 
 /** Text a pi `before_agent_start` handler hands back for the model (steering / system / message). */
-function contextFromResults(results: unknown[]): string[] {
+export function contextFromResults(results: unknown[]): string[] {
   const texts: string[] = [];
   for (const r of results as Array<Record<string, any> | undefined>) {
     if (!r || typeof r !== "object") continue;
@@ -128,7 +128,7 @@ function contextFromResults(results: unknown[]): string[] {
   return texts;
 }
 
-const blockReason = (results: unknown[]): string | undefined => {
+export const blockReason = (results: unknown[]): string | undefined => {
   for (const r of results as Array<Record<string, any> | undefined>) {
     if (r && (r.block === true || r.ok === false)) return String(r.reason ?? "blocked by polyrepl");
   }

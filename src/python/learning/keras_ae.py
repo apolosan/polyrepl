@@ -171,16 +171,17 @@ class JSONLinearAE:
 
     @staticmethod
     def _matvec(W, x, b):
-        # W is row-major [out, in] flattened; x is [in]; returns [out]
+        # RF-AE-LOAD-02: W is the trainer's [in, out] matrix flattened row-major (numpy `x @ W` and the Keras
+        # Dense kernel share this layout); x is [in]; returns x @ W + b, length [out].
         n_out = len(b)
-        n_in = len(x)
-        out = [0.0] * n_out
-        for o in range(n_out):
-            s = float(b[o])
-            row = W[o * n_in:(o + 1) * n_in]
-            for i in range(n_in):
-                s += float(row[i]) * float(x[i])
-            out[o] = s
+        out = [float(v) for v in b]
+        for i, xi in enumerate(x):
+            xi = float(xi)
+            if xi == 0.0:
+                continue
+            row = W[i * n_out:(i + 1) * n_out]
+            for o in range(n_out):
+                out[o] += float(row[o]) * xi
         return out
 
     def _normalise(self, x):
@@ -190,8 +191,9 @@ class JSONLinearAE:
         return [float(xi) * float(s) + float(m) for xi, s, m in zip(x, self.std, self.mean)]
 
     def encode(self, vec) -> list:
+        # RF-AE-LOAD-03: both trainers apply tanh to the latent layer.
         h = self._tanh(self._matvec(self.W1, self._normalise(vec), self.b1))
-        return self._matvec(self.W2, h, self.b2)
+        return self._tanh(self._matvec(self.W2, h, self.b2))
 
     def encode_batch(self, vecs) -> list:
         return [self.encode(v) for v in vecs]
@@ -428,11 +430,15 @@ def load_for_inference(project_root: str):
                 "sidecar": read_sidecar(path + ".json")}
 
 
+LOADER_VERSION = "v2"
+
+
 def encoder_identity(project_root: str) -> str:
     """RF-AE-KERAS-SPACE: identity of the encoder currently in force for this project."""
     ae, info = load_for_inference(project_root)
     if ae is not None:
-        return "ae:%s" % (info.get("fingerprint") or "unknown")
+        # RF-AE-LOAD-04: the loader version is part of the space identity (v2 = corrected [in, out] + tanh).
+        return "ae:%s:%s" % (info.get("fingerprint") or "unknown", LOADER_VERSION)
     return "fallback:%d" % _FALLBACK_SEED
 
 
@@ -441,7 +447,8 @@ def encode_for_runtime(project_root: str, vec):
     ae, info = load_for_inference(project_root)
     if ae is not None:
         try:
-            return ae.encode(vec), {"degraded": None, "latent_src": "ae:%s" % info["fingerprint"],
+            return ae.encode(vec), {"degraded": None,
+                                    "latent_src": "ae:%s:%s" % (info["fingerprint"], LOADER_VERSION),
                                     "path": info["path"]}
         except Exception as exc:
             info = dict(info, degraded="encode_failed: %s" % type(exc).__name__)

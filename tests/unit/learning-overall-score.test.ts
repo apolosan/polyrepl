@@ -28,27 +28,34 @@ function write(root: string, rel: string, value: unknown): void {
 }
 const items = (body: string): string[] => body.split("\n").filter((l) => /^[a-j]\) /.test(l));
 
-describe("RF-OS-01 computeOverallScore: OS = Sc * (ln(T + 1) + 1) * Si^2", () => {
+// RF-OS-01 amended 2026-12-08 (exception (a), AGENT_STATE.tests_modified_rf_os_normalized_2026_12_08):
+// OS = mean of the Min-Max-normalized score, log-throughput (bound TMAX) and similarity, in [0, 1].
+const TMAX = 200 * 1024;
+const norm = (sc: number, t: number, si: number): number =>
+  ((sc + 10) / 20 + Math.log(1 + t) / Math.log(1 + TMAX) + si) / 3;
+describe("RF-OS-01 computeOverallScore: OS = mean(S^, T^, Si) (amended 2026-12-08)", () => {
   it.each([
-    [8, 59 * 1024, 0.5474, 8 * (Math.log(59 * 1024 + 1) + 1) * 0.5474 ** 2],
-    [-7, 101.3 * 1024, 0.506, -7 * (Math.log(101.3 * 1024 + 1) + 1) * 0.506 ** 2],
-    [10, 90, 0.4711, 10 * (Math.log(91) + 1) * 0.4711 ** 2],
-    [0, 5000, 0.9, 0],
-    [5, 1000, 0, 0],
+    [8, 59 * 1024, 0.5474, norm(8, 59 * 1024, 0.5474)],
+    [-7, 101.3 * 1024, 0.506, norm(-7, 101.3 * 1024, 0.506)],
+    [10, 90, 0.4711, norm(10, 90, 0.4711)],
+    [0, 5000, 0.9, norm(0, 5000, 0.9)],
+    [5, 1000, 0, norm(5, 1000, 0)],
   ])("Sc=%s T=%s Si=%s -> %s", (sc, t, si, expected) => {
-    expect(computeOverallScore(sc, t, si)).toBeCloseTo(expected, 10);
+    expect(computeOverallScore(sc, t, si, { throughputMax: TMAX })).toBeCloseTo(expected, 10);
   });
 
-  it("RF-OS-13: legacy T = 0 reduces to Sc * Si^2", () => {
-    expect(computeOverallScore(8, 0, 0.5)).toBeCloseTo(2, 12);
+  it("RF-OS-13: legacy T = 0 contributes a zero throughput term", () => {
+    expect(computeOverallScore(8, 0, 0.5, { throughputMax: TMAX })).toBeCloseTo((0.9 + 0 + 0.5) / 3, 12);
   });
 
-  it("RF-OS-01: a negative score stays negative (sign never flipped)", () => {
-    expect(computeOverallScore(-7, 4096, 0.8)).toBeLessThan(0);
+  it("RF-OS-01: a negative score always ranks below the same strategy with the opposite score", () => {
+    expect(computeOverallScore(-7, 4096, 0.8, { throughputMax: TMAX })!)
+      .toBeLessThan(computeOverallScore(7, 4096, 0.8, { throughputMax: TMAX })!);
   });
 
   it("RF-OS-02: a slower strategy never outranks a faster one at equal Sc and Si", () => {
-    expect(computeOverallScore(9, 10, 0.9)!).toBeLessThan(computeOverallScore(9, 10_000, 0.9)!);
+    expect(computeOverallScore(9, 10, 0.9, { throughputMax: TMAX })!)
+      .toBeLessThan(computeOverallScore(9, 10_000, 0.9, { throughputMax: TMAX })!);
   });
 
   it.each([[Number.NaN], [Number.POSITIVE_INFINITY], [-5]])(
@@ -99,11 +106,12 @@ describe("RF-OS-05/06 [RECOMMENDED_ACTIONS] item layout", () => {
   it("RF-OS-05: item = `<l>) Score: S | Throughput: T | Similarity: Si | Overall Score: OS -> narrative`", () => {
     write(root, REC, { active: true, lines });
     const got = items(buildRecommendedActionsBody(root)!);
-    const os1 = (8 * (Math.log(59 * 1024 + 1) + 1) * 0.5474 ** 2).toFixed(4);
+    // RF-OS-01 amended: no throughput_max in this payload -> OS = (S^ + Si) / 2.
+    const os1 = (((8 + 10) / 20 + 0.5474) / 2).toFixed(4);
     expect(got[0]).toBe(`a) Score: 8.0 | Throughput: 59 KB/s | Similarity: 0.5474 | Overall Score: ${os1} -> alpha body`);
-    const os3 = (10 * (Math.log(91) + 1) * 0.4711 ** 2).toFixed(4);
+    const os3 = ((1 + 0.4711) / 2).toFixed(4);
     expect(got[2]).toBe(`c) Score: 10.0 | Throughput: 90 B/s | Similarity: 0.4711 | Overall Score: ${os3} -> gamma body`);
-    expect(got[1]).toMatch(/^b\) Score: -7\.0 \| Throughput: 101\.3 KB\/s \| Similarity: 0\.5060 \| Overall Score: -\d+\.\d{4} -> beta body$/);
+    expect(got[1]).toMatch(/^b\) Score: -7\.0 \| Throughput: 101\.3 KB\/s \| Similarity: 0\.5060 \| Overall Score: 0\.\d{4} -> beta body$/);
   });
 
   it("RF-OS-05: the similarity is no longer a trailing suffix", () => {
@@ -118,10 +126,10 @@ describe("RF-OS-05/06 [RECOMMENDED_ACTIONS] item layout", () => {
       .toMatch(/^a\) Score: 8\.0 \| Throughput: 59 KB\/s \| Similarity: 0\.5474 \| Overall Score: \d+\.\d{4} -> alpha body$/);
   });
 
-  it("RF-OS-13: legacy item without throughput counts as T = 0 (shown, OS = Sc * Si^2)", () => {
+  it("RF-OS-13: legacy item without throughput counts as T = 0 (shown, OS = (S^ + Si) / 2 without Tmax)", () => {
     write(root, REC, { active: true, lines: [{ rank: 1, score: 9, similarity: 0.9, text: "legacy" }] });
     expect(items(buildRecommendedActionsBody(root)!)[0])
-      .toBe("a) Score: 9.0 | Throughput: 0 B/s | Similarity: 0.9000 | Overall Score: 7.2900 -> legacy");
+      .toBe("a) Score: 9.0 | Throughput: 0 B/s | Similarity: 0.9000 | Overall Score: 0.9250 -> legacy");
   });
 
   it("RNF-OS-01: item without similarity omits Similarity and Overall Score (Throughput stays)", () => {
@@ -132,7 +140,7 @@ describe("RF-OS-05/06 [RECOMMENDED_ACTIONS] item layout", () => {
   it.each([[0], [-3], ["x"], [null]])("RF-OS-13: invalid throughput %s is treated as T = 0", (t) => {
     write(root, REC, { active: true, lines: [{ rank: 1, score: 9, similarity: 0.9, throughput: t, text: "bad" }] });
     const l = items(buildRecommendedActionsBody(root)!)[0]!;
-    expect(l).toBe("a) Score: 9.0 | Throughput: 0 B/s | Similarity: 0.9000 | Overall Score: 7.2900 -> bad");
+    expect(l).toBe("a) Score: 9.0 | Throughput: 0 B/s | Similarity: 0.9000 | Overall Score: 0.9250 -> bad");
     expect(l).not.toMatch(/NaN|Infinity|undefined/);
   });
 
@@ -143,7 +151,7 @@ describe("RF-OS-05/06 [RECOMMENDED_ACTIONS] item layout", () => {
     write(root, REC, { active: true, lines: big });
     const got = items(buildRecommendedActionsBody(root)!);
     expect(got).toHaveLength(7);
-    for (const l of got) expect(l).toMatch(/^[a-g]\) Score: 5\.0 \| Throughput: 1000 B\/s \| Similarity: 0\.5000 \| Overall Score: 9\.8859 -> /);
+    for (const l of got) expect(l).toMatch(/^[a-g]\) Score: 5\.0 \| Throughput: 1000 B\/s \| Similarity: 0\.5000 \| Overall Score: 0\.6250 -> /);
   });
 });
 

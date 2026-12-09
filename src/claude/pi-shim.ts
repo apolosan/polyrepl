@@ -4,6 +4,7 @@
 // shim, so every registration, lifecycle handler and in-memory state (helpers re-arm,
 // CLM snapshot, tool-activation guard, goal inference) is the pi code path — not a
 // re-implementation. Claude Code hooks are forwarded here as pi events.
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { HostRegistryLike } from "../rlm/backend.js";
@@ -31,13 +32,17 @@ export interface ShimCommand {
   handler: (args: string, ctx: unknown) => Promise<unknown> | unknown;
 }
 export interface Notice { message: string; level: string }
-export interface QueuedMessage { text: string; triggerTurn: boolean }
+export interface QueuedMessage { text: string; triggerTurn: boolean; sessionId?: string }
 
 export interface PiShimOptions {
   projectRoot: string;
   sessionId: () => string;
+  /** Session owning a message/notice raised now; undefined = unowned (the next session that drains gets it). Defaults to sessionId. */
+  ownerSessionId?: () => string | undefined;
   registry: HostRegistryLike | null;
   model: unknown;
+  /** The running host's built-in tool family; defaults to Claude Code's. */
+  builtinTools?: readonly string[];
 }
 
 /** Map a Claude Code tool name to the name the extension knows (own tools lose the MCP prefix). */
@@ -50,10 +55,19 @@ export function createPiShim(opts: PiShimOptions) {
   const commands = new Map<string, ShimCommand>();
   const handlers = new Map<string, Array<(e: unknown, ctx?: unknown) => unknown>>();
   /** Host tools seen so far (Claude Code built-ins + foreign MCP tools), by source. */
-  const hostTools = new Map<string, "builtin" | "extension">(CC_BUILTIN_TOOLS.map((n) => [n, "builtin"]));
+  const hostTools = new Map<string, "builtin" | "extension">((opts.builtinTools ?? CC_BUILTIN_TOOLS).map((n) => [n, "builtin"]));
   /** null = every known tool is active (pi's initial state). */
   let active: Set<string> | null = null;
-  let notices: Notice[] = [];
+  /** Notices of the emit() running on this async path; raised outside emit they wait in their session's bucket. */
+  const emitScope = new AsyncLocalStorage<Notice[]>();
+  const loose = new Map<string, Notice[]>();
+  const owner = opts.ownerSessionId ?? opts.sessionId;
+  const notify = (n: Notice) => {
+    const scoped = emitScope.getStore();
+    if (scoped) return void scoped.push(n);
+    const sid = owner() ?? "";
+    loose.set(sid, [...(loose.get(sid) ?? []), n]);
+  };
   const queued: QueuedMessage[] = [];
   /** The single pending idle-wake waiter (asyncRewake hook); a newer one supersedes it. */
   let waiter: ((text: string | null) => void) | null = null;
@@ -103,7 +117,7 @@ export function createPiShim(opts: PiShimOptions) {
         w(text);
         return;
       }
-      queued.push({ text, triggerTurn });
+      queued.push({ text, triggerTurn, sessionId: owner() });
     },
   };
 
@@ -112,7 +126,7 @@ export function createPiShim(opts: PiShimOptions) {
     hasUI: false,
     mode: "rpc",
     ui: {
-      notify: (message: string, level = "info") => notices.push({ message: String(message), level }),
+      notify: (message: string, level = "info") => notify({ message: String(message), level }),
       setStatus: () => undefined,
       setWidget: () => undefined,
     },
@@ -147,11 +161,10 @@ export function createPiShim(opts: PiShimOptions) {
     },
     /** Run every handler of a pi event; notices raised meanwhile are returned with the results. */
     async emit(event: string, payload: unknown): Promise<{ results: unknown[]; notices: Notice[] }> {
-      const outer = notices;
-      notices = [];
+      const notices: Notice[] = [];
       const results: unknown[] = [];
       const c = ctx();
-      try {
+      return emitScope.run(notices, async () => {
         for (const h of handlers.get(event) ?? []) {
           try {
             results.push(await h(payload, c));
@@ -160,15 +173,19 @@ export function createPiShim(opts: PiShimOptions) {
           }
         }
         return { results, notices };
-      } finally {
-        notices = outer;
-      }
+      });
     },
-    /** Drain notices raised outside emit() (e.g. by a slash command). */
-    takeNotices(): Notice[] {
-      const n = notices;
-      notices = [];
-      return n;
+    /** Drain notices raised outside emit() (e.g. by a slash command): one session's plus unowned ones, or all. */
+    takeNotices(sessionId?: string): Notice[] {
+      if (sessionId !== undefined) {
+        const n = [...(loose.get("") ?? []), ...(loose.get(sessionId) ?? [])];
+        loose.delete("");
+        loose.delete(sessionId);
+        return n;
+      }
+      const all = [...loose.values()].flat();
+      loose.clear();
+      return all;
     },
     /** Resolve with the next triggerTurn message, or null on timeout / when superseded. */
     waitForWake(timeoutMs: number): Promise<string | null> {
@@ -185,8 +202,14 @@ export function createPiShim(opts: PiShimOptions) {
         waiter = settle;
       });
     },
-    takeQueued(): QueuedMessage[] {
-      return queued.splice(0);
+    /** Drain pi's queued messages: one session's plus unowned ones, or all. */
+    takeQueued(sessionId?: string): QueuedMessage[] {
+      if (sessionId === undefined) return queued.splice(0);
+      const isMine = (q: QueuedMessage) => q.sessionId === undefined || q.sessionId === sessionId;
+      const mine = queued.filter(isMine);
+      const rest = queued.filter((q) => !isMine(q));
+      queued.splice(0, queued.length, ...rest);
+      return mine;
     },
     hasHandlers: (event: string) => (handlers.get(event)?.length ?? 0) > 0,
   };

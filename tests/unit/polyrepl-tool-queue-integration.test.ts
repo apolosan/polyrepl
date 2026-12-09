@@ -18,6 +18,9 @@ describe("polyreplTool integration with serializeSession", () => {
     resetSessionQueueForTests();
     vi.resetModules();
     const mod = await import("../../src/tools/polyrepl.js");
+    // Restriction 15 exception (b), user-authorized 2026-12-02: this test exercises the Python
+    // kernel (`pass`, warm-up); since RF-140 (amended) the default REPL is Lua, so pin Python in ROOT.
+    mod.rememberLanguage("python", ROOT);
     (globalThis as { __polyreplTool?: { execute: (...args: unknown[]) => unknown } }).__polyreplTool =
       mod.polyreplTool as { execute: (...args: unknown[]) => unknown };
   });

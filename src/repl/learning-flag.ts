@@ -26,6 +26,8 @@ export type LearningToggle =
   | { kind: "learning"; state: "min-samples"; value: number }
   // RF-785: ranker mode knob — `/polyrepl learning mode knn|xmeans`.
   | { kind: "learning"; state: "mode"; mode: "knn" | "xmeans" }
+  // RF-OS-25: Overall Score weights — `/polyrepl learning weights <score> <throughput> <similarity>`.
+  | { kind: "learning"; state: "weights"; weights: OverallWeights }
   | { kind: "none" };
 
 /**
@@ -41,6 +43,11 @@ export function parseLearningToggle(raw: string | undefined): LearningToggle {
     const verb = tokens[1]!.toLowerCase();
     if (verb === "on") return { kind: "learning", state: "on" };
     if (verb === "off") return { kind: "learning", state: "off" };
+  }
+  if (tokens.length === 5 && tokens[1]!.toLowerCase() === "weights") {
+    const [score, throughput, similarity] = tokens.slice(2).map(Number);
+    const weights = normalizeWeights({ score, throughput, similarity });
+    if (weights) return { kind: "learning", state: "weights", weights };
   }
   if (tokens.length === 3) {
     const knob = tokens[1]!.toLowerCase();
@@ -149,6 +156,33 @@ export function recallLearningMode(projectRoot?: string): LearningMode {
 export function rememberLearningMode(mode: LearningMode, projectRoot?: string): LearningMode {
   writeStatePatch(projectRoot, { [LEARNING_MODE_KEY]: mode }, `learner mode "${mode}"`);
   return mode;
+}
+
+/** RF-OS-25: Overall Score weights (score, throughput, similarity); equal by default (no a-priori preference). */
+export const OS_WEIGHTS_KEY = "__polyrepl_learning_os_weights__";
+export interface OverallWeights { score: number; throughput: number; similarity: number }
+export const OS_WEIGHTS_DEFAULT: Readonly<OverallWeights> = Object.freeze({ score: 1, throughput: 1, similarity: 1 });
+
+/** Three finite non-negative weights with a positive sum, else undefined (callers fall back to the default). */
+export function normalizeWeights(raw: unknown): OverallWeights | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const vals = [r.score, r.throughput, r.similarity];
+  if (!vals.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)) return undefined;
+  const [score, throughput, similarity] = vals as [number, number, number];
+  return score + throughput + similarity > 0 ? { score, throughput, similarity } : undefined;
+}
+
+/** RF-OS-25: persisted weights > equal defaults (absent or corrupt values never apply). */
+export function recallLearningWeights(projectRoot?: string): OverallWeights {
+  return normalizeWeights(readState(projectRoot ?? process.cwd())[OS_WEIGHTS_KEY]) ?? { ...OS_WEIGHTS_DEFAULT };
+}
+
+/** Persist the weights with the RF-634 merge discipline; invalid input persists the defaults. */
+export function rememberLearningWeights(weights: OverallWeights, projectRoot?: string): OverallWeights {
+  const applied = normalizeWeights(weights) ?? { ...OS_WEIGHTS_DEFAULT };
+  writeStatePatch(projectRoot, { [OS_WEIGHTS_KEY]: applied }, "learner Overall Score weights");
+  return applied;
 }
 
 /** Persist one learner knob, preserving every sibling key (the RF-634 merge discipline shared with

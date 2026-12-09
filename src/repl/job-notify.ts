@@ -43,19 +43,23 @@ export async function notifyCompletedJobs(
   // RF-3282: guard against pushing when the agent already has a pending turn
   if (host.hasPendingMessages()) return;
 
-  // RF-3285: mark all as notified atomically in the event loop before any push
-  for (const record of completed) {
-    record.notified = true;
-    const metaPath = path.join(projectRoot, ".agent", "jobs", record.id, "meta.json");
-    try {
-      const meta = JSON.parse(await fs.promises.readFile(metaPath, "utf8")) as JobRecord;
-      meta.notified = true;
-      meta.seq += 1;
-      await writeMetaAtomic(metaPath, meta);
-    } catch {
-      /* if we can't persist the flag, the in-memory flag still prevents re-push */
-    }
-  }
+  // RF-3285: mark all as notified atomically in the event loop before any push.
+  // RNF-3280: one batched await, not one per record — a per-record await yields to the
+  // host event loop 20 times and turns a 2 ms pass into tens of ms inside a busy worker.
+  for (const record of completed) record.notified = true;
+  await Promise.all(
+    completed.map(async (record) => {
+      const metaPath = path.join(projectRoot, ".agent", "jobs", record.id, "meta.json");
+      try {
+        const meta = JSON.parse(await fs.promises.readFile(metaPath, "utf8")) as JobRecord;
+        meta.notified = true;
+        meta.seq += 1;
+        await writeMetaAtomic(metaPath, meta);
+      } catch {
+        /* if we can't persist the flag, the in-memory flag still prevents re-push */
+      }
+    }),
+  );
 
   for (const record of completed) {
     const deliverAs = record.kind === "test" ? "followUp" : "nextTurn";
