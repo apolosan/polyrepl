@@ -1,0 +1,9 @@
+# Python bytecode and build caches must never ship
+**/__pycache__
+**/*.pyc
+
+# vendored deps inside the plugin tree
+**/node_modules
+
+**/.DS_Store
+**/*.log

@@ -14,7 +14,7 @@ The same engine also runs as a **Claude Code plugin** and an **OpenCode V2 plugi
 | Default backend | Lua (`DEFAULT_REPL`, `src/tools/repl-toggle.ts`) |
 | Persistent state | `AGENT_STATE` + `.agent/snapshots/agent_state.json` |
 | Learning store | `.agent/learning/learning.sqlite` |
-| Version | 1.1.2 |
+| Version | 1.1.3 |
 
 ---
 
@@ -58,7 +58,7 @@ Each `polyrepl` call produces one **envelope** rendered in the TUI and mirrored 
 
 ```
 [ENV]        turn=#41 locale=en-us clm=on learning=on/knn strict-follow=off async=off goal=off
-             lang=lua lua=5.5.1 rep="lua5.5 -i" polyrepl=1.1.2
+             lang=lua lua=5.5.1 rep="lua5.5 -i" polyrepl=1.1.3
 [MCP]        (conditional) native MCP surface state
 [HELPERS]    one-shot helper catalog
 [SITUATION]  what the execution environment was — model-written

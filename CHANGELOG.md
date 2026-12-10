@@ -1,4 +1,7 @@
 ## [Unreleased]
+## [1.1.3] - 2026-12-09
+### Fixed
+- **`pi install npm:polyrepl` could not load the tool at all** — 1.1.2 moved `typebox` and `@sinclair/typebox` to `peerDependencies`, but the host suppresses automatic peer installation for managed npm packages, so `dist/tools/turn-pipeline.js` (and the CLM tools) died with `Cannot find package 'typebox'` and no `polyrepl` tool was registered. Both are `dependencies` again; `peerDependencies` keeps only `@earendil-works/pi-coding-agent`. The pi loader's duplicate-module warning is the accepted cost of a package that actually loads. Guarded by `tests/unit/runtime-deps-resolvable.test.ts` (RNF-809).
 ## [1.1.2] - 2026-12-09
 ### Fixed
 - **Manifest violated the host-dependency contract, so every session loaded with a warning and the pi gallery never listed the package** — `@sinclair/typebox` and `typebox` sat in `dependencies`, which `docs/packages.md` forbids for host-provided packages and `HOST_PROVIDED_EXTENSION_PACKAGES` (pi's `resource-loader`) flags. Both moved to `peerDependencies` with a `"*"` range (kept in `devDependencies` for local builds), and `dependencies` is now empty: the pi loader no longer reports the duplicate-module warning. The npm `description` also drops the internal requirement id.
