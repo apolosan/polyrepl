@@ -1,4 +1,7 @@
 ## [Unreleased]
+## [1.1.6] - 2026-12-10
+### Fixed
+- **`1.1.5` was published without `dist/`, so `pi install npm:@apolosan/polyrepl` registered neither the `polyrepl` tool nor the `/polyrepl` command** — `dist/` is gitignored and nothing built it on the publish path, while `files: ["dist", …]`, `main` and `pi.extensions` all point at `./dist/index.js`. The registry artifact held 2960 files (12.7 MB, 12.7 MB of which were `plugin/` and its vendored `node_modules`) and zero `package/dist` entries; the entry point therefore failed with `ERR_MODULE_NOT_FOUND` before the extension could register anything. The publish path now builds first via `"prepack": "bun run build && node scripts/build-claude-plugin.mjs"`, so `npm pack` and `npm publish` always ship the entry point, and the bundled Claude Code plugin is re-assembled from the same build so its `package.json`/`plugin.json` version cannot drift from the package version (1.1.5 shipped a plugin bundle stamped 1.1.5 while the package claimed to be publishable as-is). Guarded by `tests/unit/publish-manifest.test.ts` (RF-PKG-01), and `e2e/install/run.sh` now asserts `package/dist/index.js` is present in the tarball it packs.
 ## [1.1.5] - 2026-12-10
 ### Changed
 - **The npm package is now `@apolosan/polyrepl` and the unscoped `polyrepl` publication is retired** — one registry identity going forward: publish with `npm publish --access public` and install with `pi install npm:@apolosan/polyrepl`. No runtime behavior change; the tool name stays `polyrepl`.

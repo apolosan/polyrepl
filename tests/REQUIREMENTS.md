@@ -1090,6 +1090,7 @@ Batteries: `tests/unit/python/libhub_sync_install.test.py` (23), `tests/unit/pyt
 | **RNF-810** | Full suite stays <5 s; unit <10 ms; spawned-process tests isolated in `tests/integration`. | CI + local `bun run test` |
 | **RNF-811** | Security: untrusted-input limits identical to lua/python paths (exec timeout, max script size, output caps); `sh.run` keeps destructive-command approval contract. | `tests/unit/js-limits.test.ts` |
 | **RNF-812** | Locale carve-out (`__polyrepl_ui_locale__`) behaves identically for JS turns (Restriction 13). | existing i18n tests (must pass unmodified) |
+| **RF-PKG-01** | **Publishing produces a loadable tarball** — the packed entry point (`main` and every `pi.extensions` entry, all under `dist/`) is rebuilt on the publish path by `prepack`, `files` ships that tree, and `.npmignore` never excludes it; a tree whose `dist/` is absent (gitignored, never built) cannot be published broken. | `tests/unit/publish-manifest.test.ts` |
 
 ## v3 learner — turn bookkeeping (2026-10-01)
 

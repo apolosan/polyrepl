@@ -30,6 +30,11 @@ mkdir -p "$ART/marketplace/.claude-plugin"
 
 echo "== npm pack (the exact tarball a publish would upload)"
 TARBALL=$(npm pack --silent | tail -1)
+[ -f "$TARBALL" ] || TARBALL=$(ls -t ./*.tgz | head -1)
+if ! tar tzf "$TARBALL" | grep -qx 'package/dist/index.js'; then
+  echo "FATAL: $TARBALL has no package/dist/index.js — the pi entry point would be missing (RF-PKG-01)" >&2
+  exit 1
+fi
 mv "$TARBALL" "$ART/polyrepl.tgz"
 
 cp -R plugin "$ART/plugin"
