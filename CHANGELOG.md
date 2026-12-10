@@ -1,5 +1,7 @@
 ## [Unreleased]
 ## [1.1.5] - 2026-12-10
+### Changed
+- **The npm package is now `@apolosan/polyrepl` and the unscoped `polyrepl` publication is retired** — one registry identity going forward: publish with `npm publish --access public` and install with `pi install npm:@apolosan/polyrepl`. No runtime behavior change; the tool name stays `polyrepl`.
 ### Fixed
 - **pi closed with `MODULE_NOT_FOUND` while rendering every framed envelope on a published install** — `piTui()` (`src/tools/pi-host.ts`) resolved `@earendil-works/pi-tui` with `createRequire` from the installed copy, whose `node_modules` chain never reaches pi's own install tree, so the throw surfaced inside `FramedEnvelope.render` (via `renderTurnFrame` → `renderEnvelopeFrames`) and killed the whole TUI on every framed tool result. `piTui()` now degrades to a built-in fallback surface (`Text`, `Markdown`, `visibleWidth`, `wrapTextWithAnsi`, `truncateToWidth`, `matchesKey`; the real module still wins whenever it resolves), so the host renderer can no longer be taken down by an unresolvable host dependency. The peer list stays exactly `{"@earendil-works/pi-coding-agent": "*"}` per RNF-809 (the host suppresses automatic peer installation, so a pi-tui peer would never be installed anyway). Guarded by `tests/unit/tools/pi-host-tui-fallback.test.ts` (RF-PI-TUI-FB-01..04).
 ## [1.1.3] - 2026-12-09

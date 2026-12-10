@@ -132,7 +132,7 @@ The payoff is the one the papers predict: fewer hallucinations and fewer failure
 ## Installation
 
 ```bash
-pi install npm:polyrepl          # from the registry (recommended)
+pi install npm:@apolosan/polyrepl # from the registry (recommended)
 ```
 
 From a checkout:

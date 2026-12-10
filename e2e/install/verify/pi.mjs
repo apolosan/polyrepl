@@ -1,4 +1,4 @@
-// pi: install the published tarball the way `pi install npm:polyrepl` will, then prove the
+// pi: install the published tarball the way `pi install npm:@apolosan/polyrepl` will, then prove the
 // agent can actually use the tool.
 import { existsSync } from "node:fs";
 import { run, step, assert, finish } from "./lib.mjs";
@@ -8,7 +8,7 @@ const TARBALL = "/tmp/polyrepl.tgz";
 const NPM_ROOT = "/opt/npm";
 const INSTALLED = `${NPM_ROOT}/node_modules/polyrepl`;
 const WORK = "/work";
-// Install source override: after the first publish, set POLYREPL_INSTALL_SOURCE=npm:polyrepl.
+// Install source override: after the first publish, set POLYREPL_INSTALL_SOURCE=npm:@apolosan/polyrepl.
 const INSTALL_SOURCE = process.env.POLYREPL_INSTALL_SOURCE ?? INSTALLED;
 
 // RF-E2E-PI-01: npm resolves the package's own dependencies (a peer-only typebox used to
