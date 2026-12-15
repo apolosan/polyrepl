@@ -1,0 +1,139 @@
+const DEFAULT_TIMEOUT_MS = 30000;
+const roots = new Map();
+export function getSessionQueueDepth(root) {
+    return roots.get(root)?.depth ?? 0;
+}
+export function getSessionQueueWaitMs(root) {
+    const s = roots.get(root);
+    if (!s || s.waitSamples === 0)
+        return 0;
+    return s.cumulativeWaitMs / s.waitSamples;
+}
+export function resetSessionQueueForTests() {
+    roots.clear();
+}
+function ensureRoot(root) {
+    let s = roots.get(root);
+    if (!s) {
+        s = { tail: Promise.resolve(), depth: 0, cumulativeWaitMs: 0, waitSamples: 0 };
+        roots.set(root, s);
+    }
+    return s;
+}
+function recordWait(state, waitMs) {
+    state.cumulativeWaitMs += waitMs;
+    state.waitSamples += 1;
+}
+function coerceAbortReason(sig) {
+    const raw = sig?.reason;
+    if (raw === undefined || raw === null)
+        return new Error("aborted");
+    if (raw instanceof Error) {
+        const nm = raw.name;
+        const isPlatformDom = nm === "AbortError" ||
+            (typeof globalThis !== "undefined" &&
+                typeof globalThis.DOMException !== "undefined" &&
+                raw instanceof globalThis
+                    .DOMException);
+        if (isPlatformDom) {
+            const msg = raw.message ?? "aborted";
+            const wrapped = new Error(msg);
+            wrapped.name = "AbortError";
+            return wrapped;
+        }
+        return raw;
+    }
+    return new Error(String(raw));
+}
+export async function serializeSession(root, fn, opts = {}) {
+    const state = ensureRoot(root);
+    state.depth += 1;
+    const previousTail = state.tail;
+    // Bind both resolve and reject up front so the tail settles in all exit
+    // paths (RF-QA-04c: error propagation must not break the tail).
+    let release;
+    const myTail = new Promise((resolve) => {
+        release = () => resolve();
+    });
+    state.tail = myTail;
+    // Track aborted state. A Promise rejection with no .catch leaks as an
+    // UnhandledRejection in Node — to avoid that, we never throw raw through
+    // the await on fn(): we wrap fn() so that any rejection is captured
+    // by an internal Promise that we then observe via try/catch.
+    const sig = opts.signal;
+    let aborted = false;
+    let abortReason = null;
+    let onAbort = () => {
+        if (aborted)
+            return;
+        aborted = true;
+        abortReason = coerceAbortReason(sig);
+    };
+    if (sig) {
+        if (sig.aborted) {
+            onAbort();
+        }
+        else {
+            sig.addEventListener("abort", onAbort, { once: true });
+        }
+    }
+    try {
+        const waitStart = performance.now();
+        await previousTail.catch(() => undefined);
+        const waitMs = performance.now() - waitStart;
+        recordWait(state, waitMs);
+        try {
+            opts.onQueueWait?.(waitMs);
+        }
+        catch {
+            /* an observer never breaks the queue */
+        }
+        if (aborted) {
+            throw abortReason;
+        }
+        // RF-QA-09: gate timer starts AFTER the queue wait completes. It measures
+        // ONLY fn() execution time, not the time spent waiting for prior calls on
+        // the same projectRoot. Without this, a queued call would inherit the
+        // prior call's wall-clock budget (cold-start, slow script) and be killed
+        // before its own fn() got a chance to run.
+        const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        let gateTimer = null;
+        if (timeoutMs > 0) {
+            gateTimer = setTimeout(() => {
+                if (aborted)
+                    return;
+                aborted = true;
+                abortReason = new Error(`serializeSession timeout after ${timeoutMs}ms`);
+            }, timeoutMs);
+        }
+        // Run fn() and capture any rejection synchronously so we never leak
+        // an unhandled rejection when the caller cancels during the call.
+        let result;
+        try {
+            result = await fn();
+        }
+        catch (err) {
+            // Caller-cancelled, timeout, or fn-throw — all are normal control flow.
+            throw err;
+        }
+        if (gateTimer !== null)
+            clearTimeout(gateTimer);
+        if (aborted) {
+            throw abortReason;
+        }
+        return result;
+    }
+    finally {
+        if (sig) {
+            try {
+                sig.removeEventListener("abort", onAbort);
+            }
+            catch {
+                // ignore
+            }
+        }
+        if (release)
+            release();
+        state.depth = Math.max(0, state.depth - 1);
+    }
+}
