@@ -1,7 +1,7 @@
 // RNF-809: a published tarball must resolve every bare runtime import it ships.
-// Regression guard for 1.1.2, where leaving `typebox` only in peerDependencies made
-// `pi install npm:polyrepl` load dist/tools/turn-pipeline.js and die with
-// "Cannot find package 'typebox'" (the host suppresses automatic peer installation).
+// Exception (e), 2026-12-09: the host now provides `typebox` and `@sinclair/typebox`
+// (HOST_PROVIDED_EXTENSION_PACKAGES in the pi resource-loader) and warns when they ship
+// in `dependencies`; they must be declared as peerDependencies with "*".
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -42,7 +42,7 @@ const isBare = (spec: string) =>
 
 describe("published runtime imports are installable (RNF-809)", () => {
   it("RNF-809: every bare value import of src/ is a runtime dependency or a host peer", () => {
-    const deps = PKG.dependencies ?? {};
+    const deps = { ...(PKG.peerDependencies ?? {}), ...(PKG.dependencies ?? {}) };
     const unresolved: string[] = [];
     for (const file of sourceFiles(join(ROOT, "src"))) {
       for (const spec of valueImports(readFileSync(file, "utf8"))) {
@@ -56,11 +56,10 @@ describe("published runtime imports are installable (RNF-809)", () => {
     expect(unresolved).toEqual([]);
   });
 
-  it("RNF-809: typebox and @sinclair/typebox ship as dependencies, never as peers", () => {
-    expect(PKG.dependencies?.["typebox"]).toMatch(/^[\^~]?\d/);
-    expect(PKG.dependencies?.["@sinclair/typebox"]).toMatch(/^[\^~]?\d/);
-    expect(PKG.peerDependencies?.["typebox"]).toBeUndefined();
-    expect(PKG.peerDependencies?.["@sinclair/typebox"]).toBeUndefined();
-    expect(Object.keys(PKG.peerDependencies ?? {})).toEqual(["@earendil-works/pi-coding-agent"]);
+  it("RNF-809: typebox and @sinclair/typebox are host peers with '*' and never dependencies", () => {
+    expect(PKG.peerDependencies?.["typebox"]).toBe("*");
+    expect(PKG.peerDependencies?.["@sinclair/typebox"]).toBe("*");
+    expect(PKG.dependencies?.["typebox"]).toBeUndefined();
+    expect(PKG.dependencies?.["@sinclair/typebox"]).toBeUndefined();
   });
 });

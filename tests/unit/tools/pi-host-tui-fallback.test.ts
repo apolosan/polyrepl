@@ -81,6 +81,11 @@ describe("RF-PI-TUI-FB-04: the package keeps its documented peer contract; the f
     const pkg = JSON.parse(
       readFileSync(fileURLToPath(new URL("../../../package.json", import.meta.url)), "utf8"),
     ) as { peerDependencies?: Record<string, string> };
-    expect(Object.keys(pkg.peerDependencies ?? {})).toEqual(["@earendil-works/pi-coding-agent"]);
+    expect(pkg.peerDependencies?.["@earendil-works/pi-tui"]).toBeUndefined();
+    expect(Object.keys(pkg.peerDependencies ?? {})).toEqual([
+      "@earendil-works/pi-coding-agent",
+      "@sinclair/typebox",
+      "typebox",
+    ]);
   });
 });
